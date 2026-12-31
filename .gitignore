@@ -1,0 +1,48 @@
+# 비밀 열쇠: 보기 파일(.env.example)만 올린다
+.env*
+!.env.example
+*.pem
+*service-account*.json
+credentials*.json
+client_secret*.json
+
+# 만든 결과물: 데이터베이스, 음성, 이미지, 영상. 저장소 안에서는 data 폴더만 쓴다
+/data*/
+/output*/
+/renders/
+/projects/
+*.db
+*.db-*
+*.sqlite*
+# 다른 폴더에 잘못 저장해도 영상과 음성은 올리지 않는다. 시험용 짧은 소재와 예시 영상의 자료만 예외
+*.mp4
+*.mov
+*.webm
+*.mp3
+*.wav
+*.m4a
+!/tests/fixtures/**/*.mp4
+!/tests/fixtures/**/*.wav
+!/tests/fixtures/**/*.mp3
+!/samples/*/assets/*.mp4
+!/docs/design/media/*.mp4
+!/src/web/sample/*.mp4
+
+# 설치한 부품과 자동으로 생기는 파일
+node_modules/
+/.next/
+/out/
+/build/
+/coverage/
+*.tsbuildinfo
+next-env.d.ts
+*.log
+
+# 이 PC에서만 쓰는 설정
+.claude/settings.local.json
+CLAUDE.local.md
+.DS_Store
+Thumbs.db
+
+# 깃허브에 올리는 사본
+/github/

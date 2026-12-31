@@ -1,0 +1,298 @@
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import {checkPick} from '../ai/checks.ts';
+import {message} from '../ai/message.ts';
+import {ask, type Content} from './connect/claude.ts';
+import type {ScenePatch} from '../schema.ts';
+import {search, type Found, type Source} from './connect/found.ts';
+import {addDrawn, planDrawn} from './drawn.ts';
+import {ff} from './ffmpeg.ts';
+import {AppError, editPart, patchProject, print, projectDir, readPart, readProject} from './files.ts';
+import type {Work} from './jobs.ts';
+import {addFound, dropUnused, receive, type Item} from './media.ts';
+import {saveLines, sourcesOf, twice} from './story.ts';
+import {allowed, fromLibrary, isLocked, partsOf, printPick, printScript, readAsks, viewOf, type Scene} from './view.ts';
+
+/** 장면마다 후보를 찾아 고른다. 자료 시험(P5) 뒤에 바뀔 값은 모두 여기에 있다. 밖에서는 pickScenes만 부른다 */
+
+/** 검색 순서. 번호는 장면의 검색어 자리와 결과의 쪽이다. 첫 번에 맞는 것이 없으면 두 번째를 한다 */
+const ROUNDS: {query: number; page: number}[][] = [[{query: 0, page: 1}, {query: 1, page: 1}], [{query: 2, page: 1}, {query: 0, page: 2}]];
+/** 거르는 조건: 긴 쪽의 픽셀 수 */
+const LONG_SIDE = 1000;
+/** 한 장면에 보일 후보와, 그 가운데 영상 클립의 수. 클립은 받아서 그림을 뽑아야 해 적게 한다 */
+const CANDIDATES = 8, CLIPS = {any: 1, photo: 0, clip: 3} as const;
+/** 조사하면서 찾아 둔 자료에서 넣는 수 */
+const FROM_LIBRARY = 3;
+/** AI에게 한 번에 보일 장면 수와 함께 부르는 수 */
+const SCENES = 4, AT_ONCE = 2;
+/** 고르기 AI에게 보일 그림의 크기. 이 안에 들어가게 줄인다 */
+export const SHEET = {width: 448, height: 252};
+/** 작은 그림의 명암 차례가 이만큼만 다르면 같은 사진으로 본다(64칸 가운데) */
+const SAME = 5;
+
+const NAMES = {commons: '위키미디어', nasa: 'NASA', pixabay: 'Pixabay', mine: '내 파일', made: '직접 제작'} as const;
+type Candidate = Scene['candidates'][number];
+type Look = {id: string; images: string[]; start: number};
+
+/* ───────── 그림 ───────── */
+
+const small = new Map<string, string>();
+/** 그림 파일이나 영상 클립의 한때를 작은 그림으로. 파일 이름이 내용의 지문이라 같은 것은 다시 줄이지 않는다 */
+async function shrink(file: string, at: number | null): Promise<string | null> {
+  const key = `${path.basename(file)} ${at}`, made = small.get(key) ?? await shrinkNow(file, at);
+  if (made === null) return null;
+  small.set(key, made);
+  if (small.size > 300) small.delete(small.keys().next().value!);
+  return made;
+}
+async function shrinkNow(file: string, at: number | null): Promise<string | null> {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'studio-')), out = path.join(dir, 'a.jpg'), {width, height} = SHEET;
+  try {
+    await ff('ffmpeg', ['-y', '-v', 'error', ...(at === null ? [] : ['-ss', at.toFixed(2)]), '-i', file, '-frames:v', '1', '-vf', `scale=${width}:${height}:force_original_aspect_ratio=decrease:force_divisible_by=2`, '-q:v', '4', out]);
+    return fs.readFileSync(out).toString('base64');
+  } catch {
+    return null;
+  } finally {
+    fs.rmSync(dir, {recursive: true, force: true, maxRetries: 5});
+  }
+}
+/** AI에게 보일 그림. 영상 클립은 이 장면에 실제로 나올 구간의 처음, 가운데, 끝이다. 볼 수 없으면 null */
+export async function lookAt(project: string, m: Item, seconds: number, start: number | null = null): Promise<Look | null> {
+  const dir = projectDir(project);
+  if (m.kind !== 'clip') {
+    const image = m.thumb && !m.drawn ? await shrink(path.join(dir, 'thumbs', m.thumb), null) : null;
+    return image === null ? null : {id: m.id, images: [image], start: 0};
+  }
+  if (!m.file || !m.seconds) return null;
+  // 긴 클립의 앞은 제목이나 빈 화면인 일이 많아 가운데를 쓴다
+  const from = start ?? (m.seconds > seconds * 2 ? Math.round((m.seconds - seconds) * 5) / 10 : 0), end = Math.min(m.seconds, from + seconds) - 0.15, images: string[] = [];
+  for (const at of [from + 0.05, (from + end) / 2, end]) {
+    const image = await shrink(path.join(dir, 'assets', m.file), Math.max(0, at));
+    if (image === null) return null;
+    images.push(image);
+  }
+  return {id: m.id, images, start: from};
+}
+export const picture = (name: string, data: string): Content => [{type: 'text', text: name}, {type: 'image', source: {type: 'base64', media_type: 'image/jpeg', data}}];
+export const PARTS = ['처음', '가운데', '끝'];
+
+const marks = new Map<string, string>();
+/** 그림의 밝고 어두운 차례. 크기만 다른 같은 사진을 알아보는 데 쓴다 */
+async function markOf(project: string, {thumb}: Item): Promise<string | null> {
+  if (!thumb || thumb.endsWith('.svg')) return null;
+  const old = marks.get(thumb);
+  if (old !== undefined) return old;
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'studio-')), out = path.join(dir, 'a.gray');
+  try {
+    await ff('ffmpeg', ['-y', '-v', 'error', '-i', path.join(projectDir(project), 'thumbs', thumb), '-frames:v', '1', '-vf', 'scale=9:8', '-pix_fmt', 'gray', '-c:v', 'rawvideo', '-f', 'image2', out]);
+    const p = fs.readFileSync(out), mark = Array.from({length: 64}, (_, i) => { const at = Math.floor(i / 8) * 9 + (i % 8); return p[at]! > p[at + 1]! ? '1' : '0'; }).join('');
+    marks.set(thumb, mark);
+    return mark;
+  } catch {
+    return null;
+  } finally {
+    fs.rmSync(dir, {recursive: true, force: true, maxRetries: 5});
+  }
+}
+const alike = (a: string, b: string) => { let n = 0; for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) n++; return n <= SAME; };
+
+/* ───────── 고르기 ───────── */
+
+const bigEnough = (m: Pick<Item, 'width' | 'height' | 'kind' | 'source'> & {file?: string | null}) => Math.max(m.width, m.height) >= LONG_SIDE || (m.source === 'nasa' && m.kind === 'clip' && !m.file);
+const kindFits = (kind: Item['kind'], scene: Scene) => (kind === 'photo' && scene.media !== 'clip') || (kind === 'clip' && scene.media !== 'photo');
+
+function shuffle<T>(list: T[]): T[] {
+  const out = [...list];
+  for (let i = out.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [out[i], out[j]] = [out[j]!, out[i]!]; }
+  return out;
+}
+
+export async function pickScenes(work: Work, ids: string[], sources: Source[]): Promise<void> {
+  const {project} = work, broken = new AbortController(), signal = AbortSignal.any([work.signal, broken.signal]);
+  const {board} = viewOf(partsOf(readProject(project))), numberOf = (id: string) => board.findIndex((b) => b.id === id) + 1, all = () => readPart(project, 'scenes').scenes, library = () => readPart(project, 'media').media;
+  const sceneOf = new Map(all().map((s) => [s.id, s])), todo = ids.flatMap((id) => sceneOf.get(id) ?? []);
+  /** 다른 장면이 쓰는 자료. 고르는 순간 여기에 넣어 함께 도는 쪽이 같은 것을 고르지 못하게 한다 */
+  const taken = new Set(all().filter((s) => !ids.includes(s.id)).flatMap((s) => [s.pick, s.insert?.media ?? null]).filter((x) => x !== null));
+  const seen = new Map<string, Candidate[]>(todo.map((s) => [s.id, []])), starts = new Map<string, number>(), clips = new Set<string>(), unsearched = new Set<string>();
+  let done = 0, resting = 0;
+  const step = () => work.step(resting ? 'Pixabay 대기' : '자료 검색', board.length - todo.length + done, board.length);
+  step();
+
+  /** 고르는 사이에 이용자가 바꾼 장면은 건드리지 않는다 */
+  const save = (scene: Scene, change: Partial<Scene>, text: string) => {
+    editPart(project, 'scenes', ({scenes}) => ({scenes: scenes.map((s) => (s.id === scene.id && printPick(s) === printPick(scene) && !isLocked(s) ? {...s, candidates: seen.get(s.id)!, ...change} : s))}));
+    done++;
+    work.log(`${numberOf(scene.id)}번. ${text}`);
+    step();
+  };
+  const choose = (scene: Scene, m: Item, sure: boolean, reason: string, focus: number[] | null = null) =>
+    save(scene, {pick: m.id, first_pick: m.id, pick_by: 'ai', pick_from: printPick(scene), sure, reason, start: starts.get(`${scene.id} ${m.id}`) ?? 0, focus: focus && [focus[0]!, focus[1]!], reviewed: null},
+      `${m.drawn ? {map: '지도를', document: '문서 화면을', number: '숫자 화면을'}[m.kind as 'map'] + ' 만들었습니다' : `${NAMES[m.source]}의 “${m.title.slice(0, 40)}” 자료를 골랐습니다`}${sure ? '' : '. 확인이 필요합니다'}`);
+
+  async function gather(scene: Scene, round: number): Promise<Item[]> {
+    const lists: Item[][] = [round ? [] : fromLibrary(scene, library()).slice(0, FROM_LIBRARY)];
+    for (const {query, page} of ROUNDS[round]!) {
+      const q = scene.queries[query];
+      if (!q) continue;
+      const source = sources.includes(q.source) ? q.source : sources[0];
+      if (!source) continue;
+      const {state, items} = await search(project, source, q.q, signal, {page, kind: scene.media, onRest: (on) => { if (source !== 'pixabay') return; resting += on ? 1 : -1; step(); }});
+      if (state === 'busy' || state === 'failed') { unsearched.add(scene.id); work.log(`${numberOf(scene.id)}번. ${NAMES[source]}에서 “${q.q}” 검색을 하지 못했습니다`); }
+      const good = items.filter((f: Found) => allowed({...f, allowed: false}) && bigEnough(f) && kindFits(f.kind, scene)).slice(0, CANDIDATES);
+      await addFound(project, good, signal);
+      const rows = library();
+      lists.push(good.flatMap((f) => rows.find((m) => m.source === f.source && m.source_id === f.source_id) ?? []));
+    }
+    const out: Item[] = [], tried = new Set(seen.get(scene.id)!.map((c) => c.media)), known: string[] = [];
+    for (const m of library()) if (taken.has(m.id) || tried.has(m.id)) { const mark = await markOf(project, m); if (mark) known.push(mark); }
+    let film = 0;
+    // 검색어마다 앞의 것부터 번갈아 넣는다
+    for (const m of Array.from({length: CANDIDATES}, (_, i) => lists.flatMap((l) => l[i] ?? [])).flat()) {
+      if (out.length >= CANDIDATES) break;
+      if (taken.has(m.id) || tried.has(m.id) || out.some((x) => x.id === m.id) || !allowed(m) || !bigEnough(m) || !kindFits(m.kind, scene) || (m.kind === 'clip' && film >= CLIPS[scene.media])) continue;
+      const mark = await markOf(project, m);
+      if (mark && known.some((k) => alike(k, mark))) continue;
+      if (mark) known.push(mark);
+      if (m.kind === 'clip') film++;
+      out.push(m);
+    }
+    return out;
+  }
+
+  /** 후보를 보이고 고르게 한다. 고르지 못한 장면을 돌려준다 */
+  async function judge(scenes: Scene[], round: number): Promise<Scene[]> {
+    const groups: {scene: Scene; looks: Look[]}[] = [];
+    for (const scene of scenes) {
+      const looks: Look[] = [], seconds = board.find((b) => b.id === scene.id)?.seconds ?? 3;
+      for (const found of await gather(scene, round)) {
+        signal.throwIfAborted();
+        let m: Item | null = found;
+        if (found.kind === 'clip') {
+          if (!found.file) clips.add(found.id);
+          m = await receive(project, found.id, signal);
+          if (!m || !bigEnough(m)) continue;
+        }
+        const look = await lookAt(project, m, seconds);
+        if (look) { looks.push(look); starts.set(`${scene.id} ${m.id}`, look.start); }
+      }
+      groups.push({scene, looks: shuffle(looks)});
+    }
+    const shown = groups.filter((g) => g.looks.length), rest = groups.filter((g) => !g.looks.length).map((g) => g.scene);
+    if (!shown.length) return rest;
+    const label = (i: number) => String.fromCharCode(65 + i), rows = library(), text = (i: number) => board[i]?.text;
+    const pictures = shown.flatMap(({scene, looks}) => looks.flatMap(({images}, i) => images.flatMap((data, n) => picture(`장면 ${scene.id} / 후보 ${label(i)}${images.length > 1 ? ` / ${PARTS[n]}` : ''}`, data))));
+    const given = {scenes: shown.map(({scene: {id, text: said, shows, want, must_match, prefer, avoid}}) => { const at = numberOf(id) - 1; return {id, text: said, before: text(at - 1), after: text(at + 1), shows, want, must_match, prefer, avoid}; })};
+    const about = {candidates: shown.flatMap(({scene, looks}) => looks.map(({id}, i) => { const m = rows.find((x) => x.id === id)!; return {scene: scene.id, label: label(i), kind: m.kind, title: m.title, description: m.description.slice(0, 500), date: m.date}; }))};
+    const screen = readProject(project).format === 'long' ? '16:9 가로' : '9:16 세로';
+    const {answer} = await twice(
+      (note) => ask('pick', [...pictures, {type: 'text', text: message({...given, screen}, about, `장면마다 후보를 하나 고르거나 없다고 답한다.${note}`)}], {project, signal}),
+      (a) => checkPick(a, shown.map(({scene, looks}) => ({id: scene.id, want: scene.want, labels: looks.map((_, i) => label(i))}))),
+    );
+    for (const {scene, looks} of shown) {
+      const got = answer.picks.find((p) => p.phrase_id === scene.id), judged = (got?.candidates ?? []).flatMap((c) => { const look = looks[c.label.charCodeAt(0) - 65]; return look && c.label.length === 1 ? [{...c, media: look.id}] : []; });
+      seen.get(scene.id)!.push(...judged.map(({media, relation, verdict, sees, problem}) => ({media, relation, verdict, sees, problem})));
+      const fits = judged.filter((c) => c.verdict === 'fit' && c.problem === null && (scene.want !== 'real' || c.relation === 'real')), first = fits.find((c) => c.label === got?.choice);
+      let chosen = false;
+      // AI가 고른 것을 다른 장면이 먼저 썼거나 받지 못하면, 맞다고 한 다음 것을 쓴다
+      for (const c of first ? [first, ...fits.filter((x) => x !== first)] : []) {
+        if (taken.has(c.media)) continue;
+        taken.add(c.media);
+        const m = await receive(project, c.media, signal), twin = m?.sha256 && library().some((x) => x.id !== m.id && x.sha256 === m.sha256 && taken.has(x.id));
+        if (!m?.file || twin) { taken.delete(c.media); continue; }
+        choose(scene, m, got!.sure, c === first ? got!.reason : `먼저 고른 자료를 쓸 수 없어 다음으로 맞는 것을 골랐습니다. ${c.sees}`, c === first ? got!.focus : null);
+        chosen = true;
+        break;
+      }
+      if (!chosen) { rest.push(scene); noneWhy.set(scene.id, got?.choice === null ? got.reason : '맞는 자료를 다른 장면에서 이미 쓰고 있습니다'); }
+    }
+    return rest;
+  }
+  const noneWhy = new Map<string, string>();
+
+  async function group(scenes: Scene[]) {
+    const find: Scene[] = [], research = readPart(project, 'research');
+    for (const scene of scenes) {
+      const plan = scene.method === 'draw' ? planDrawn(scene.draw, research) : null;
+      if (!plan) { find.push(scene); continue; }
+      const id = addDrawn(project, plan, research.materials);
+      if (taken.has(id)) { find.push(scene); continue; }
+      taken.add(id);
+      choose(scene, library().find((m) => m.id === id)!, true, '자료 카드의 내용으로 직접 만들었습니다');
+    }
+    let rest = find;
+    for (let round = 0; round < ROUNDS.length && rest.length; round++) rest = await judge(rest, round);
+    for (const scene of rest) {
+      // 찾아보지 못한 곳이 있으면 없다고 정하지 않고 다음에 다시 찾는다
+      const missed = unsearched.has(scene.id), none = noneWhy.get(scene.id) ?? '검색어를 바꿔 찾아도 조건에 맞는 자료가 없습니다';
+      // 조건을 바꿔 다시 찾은 것이면 앞의 자료를 지우지 않고 확인할 장면으로 둔다
+      if (scene.pick && !taken.has(scene.pick)) {
+        taken.add(scene.pick);
+        save(scene, {pick_from: missed ? scene.pick_from : printPick(scene), sure: false, reason: `새 조건에 맞는 자료를 찾지 못해 이전 자료를 두었습니다. ${none}`}, '새로 찾지 못해 이전 자료를 두었습니다. 확인이 필요합니다');
+        continue;
+      }
+      save(scene, {pick: null, first_pick: null, pick_by: null, pick_from: missed ? null : printPick(scene), sure: false, reason: missed ? '' : none}, missed ? '찾아보지 못한 곳이 있어 남겨 두었습니다' : '맞는 자료를 찾지 못했습니다');
+    }
+  }
+
+  const queue = Array.from({length: Math.ceil(todo.length / SCENES)}, (_, i) => todo.slice(i * SCENES, (i + 1) * SCENES));
+  const worker = async () => { for (let next = queue.shift(); next; next = queue.shift()) { signal.throwIfAborted(); await group(next); } };
+  try {
+    // 한쪽이 실패하면 다른 쪽도 멈추고, 둘 다 끝난 뒤에 알린다
+    const ends = await Promise.allSettled(Array.from({length: AT_ONCE}, () => worker().catch((e: unknown) => { broken.abort(); throw e; })));
+    const errors = ends.flatMap((e) => (e.status === 'rejected' ? [e.reason as unknown] : []));
+    if (errors.length) throw errors.find((e) => (e as Error).name !== 'AbortError') ?? errors[0];
+  } finally {
+    dropUnused(project, [...clips]);
+  }
+}
+
+/** 장면 편집에서 고친 칸. 되돌리기도 이것으로 한다 */
+export function patchScenes(project: string, changes: (ScenePatch & {id: string})[]) {
+  const {media} = readPart(project, 'media'), byId = new Map(changes.map(({id, ...change}) => [id, change]));
+  for (const id of changes.flatMap((c) => [c.pick, c.insert?.media])) {
+    if (!id) continue;
+    const m = media.find((x) => x.id === id);
+    if (!m || !allowed(m) || (!m.file && !m.drawn)) throw new AppError('not_ready', '아직 쓸 수 없는 자료입니다', '자료를 다시 골라 주세요.');
+  }
+  const wrong = () => new AppError('changed', '그 사이에 장면이 바뀌었습니다', '화면을 새로 고친 뒤 다시 시도해 주세요.');
+  if (changes.some((c) => c.text !== undefined)) sayLines(project, new Map(changes.flatMap((c) => (c.text === undefined ? [] : [[c.id, c.text]]))));
+  editPart(project, 'scenes', ({scenes}) => {
+    if ([...byId.keys()].some((id) => !scenes.some((s) => s.id === id))) throw wrong();
+    return {scenes: scenes.map((s) => { const {text: _, ...change} = byId.get(s.id) ?? {}; return {...s, ...change}; })};
+  });
+}
+
+/** 장면의 대사를 고친다. 대본의 문장도 함께 바뀐다. 장면은 다시 나누지 않는다. 사실을 말하는 문장이면 그 문장만 사실 확인을 다시 받는다 */
+function sayLines(project: string, texts: Map<string, string>) {
+  const p = readProject(project), {script} = partsOf(p), confirmed = p.confirmed.script?.from === printScript(script.lines), said = new Map<string, string>();
+  editPart(project, 'scenes', ({scenes}) => {
+    const next = scenes.map((s) => (texts.has(s.id) ? {...s, text: `${texts.get(s.id)!.replace(/\s+/g, ' ')}${/\s$/.exec(s.text)?.[0] ?? ''}`} : s));
+    for (const s of next) if (texts.has(s.id)) said.set(s.line_id, next.filter((x) => x.line_id === s.line_id).map((x) => x.text).join('').trim());
+    return {scenes: next.map((s) => (said.has(s.line_id) ? {...s, from: print(said.get(s.line_id))} : s))};
+  });
+  const {lines} = saveLines(project, print(script.lines), script.lines.map((l) => { const text = said.get(l.id); return text === undefined ? l : {...l, text}; }));
+  if (confirmed) patchProject(project, {confirmed: {...p.confirmed, script: {at: new Date().toISOString(), from: printScript(lines)}}});
+}
+
+/** 이용자가 고른 자료를 장면에 넣는다. 그 뒤로 AI가 바꾸지 않는다 */
+export async function putMedia(project: string, sceneId: string, mediaId: string, /** 장면의 이 초부터 끝까지만 잠깐 보인다 */ at?: number) {
+  const scene = readPart(project, 'scenes').scenes.find((s) => s.id === sceneId), m = readPart(project, 'media').media.find((x) => x.id === mediaId);
+  if (!scene || !m) throw new AppError('not_found', '없는 장면이나 자료입니다', '화면을 새로 고쳐 주세요.');
+  if (!allowed(m)) throw new AppError('not_ready', '이용 조건을 확인하지 않은 자료입니다', '다른 자료를 골라 주세요.');
+  const got = await receive(project, mediaId, new AbortController().signal);
+  if (!got?.file && !got?.drawn) throw new AppError('not_ready', '이 자료를 받지 못했습니다', '다른 자료를 고르거나 잠시 뒤 다시 시도해 주세요.');
+  editPart(project, 'scenes', ({scenes}) => ({scenes: scenes.map((s) => (s.id !== sceneId ? s : at !== undefined ? {...s, insert: {media: mediaId, at}} : {...s, pick: mediaId, pick_by: 'user', pick_from: printPick(s), sure: true, reason: '직접 골랐습니다', start: 0, focus: null, reviewed: null}))}));
+}
+
+/** 장면 편집에서 하는 검색. AI를 부르지 않고 찾은 그대로 보인다 */
+export async function searchFor(project: string, q: string) {
+  const {signal} = new AbortController(), asks = readAsks(project), space = readPart(project, 'research').searches.some((s) => s.source === 'nasa');
+  const sources = sourcesOf(asks).filter((s) => asks.sources !== 'auto' || s !== 'nasa' || space);
+  return Promise.all(sources.map(async (source) => {
+    const {state, items} = await search(project, source, q, signal), good = items.filter((f) => bigEnough(f)).slice(0, CANDIDATES);
+    await addFound(project, good, signal);
+    const {media} = readPart(project, 'media');
+    return {source, state, ids: good.flatMap((f) => media.find((m) => m.source === f.source && m.source_id === f.source_id)?.id ?? [])};
+  }));
+}

@@ -1,0 +1,57 @@
+/* 색, 글꼴, 바탕. 색 번호는 이 파일에만 적는다 */
+@font-face{font-family:Pretendard;font-weight:400;src:url(../video/fonts/Pretendard-Regular.woff2) format("woff2")}
+@font-face{font-family:Pretendard;font-weight:600;src:url(../video/fonts/Pretendard-SemiBold.woff2) format("woff2")}
+@font-face{font-family:Pretendard;font-weight:700;src:url(../video/fonts/Pretendard-Bold.woff2) format("woff2")}
+
+@font-face{font-family:"Noto Serif KR";font-weight:700;src:url(../video/fonts/NotoSerifKR-Bold.otf) format("opentype")}
+
+:root{
+  /* 바탕 네 가지가 구역의 뜻이다. 이동: nav, 읽고 쓰기: work, 고르고 정하기: pane, 그림: stage */
+  --nav:#ECEEF1; --work:#FFF; --pane:#F6F7F8; --board:#DEE1E6; --stage:#15171B; --stage2:#24272E; --screen:#23272E;
+  /* 글자 */
+  --ink:#1A1D21; --sub:#565C66; --quiet:#3C424B; --hint:#686E78; --off:#6A707A; --on-dark:#FFF; --on-dark-sub:#B4BBC7;
+  /* 선 */
+  --line:#D2D6DC; --edge:#868D98; --edge-soft:#B9BFC8; --strong:#59606B; --step:#9AA1AC; --slot:#A2A9B4;
+  /* 뜻이 있는 색 */
+  --pri:#0D665B; --prih:#0A5249; --prid:#073D36; --soft:#DCEDEA; --glow:rgba(13,102,91,.18);
+  --asks:#FFF2D2; --asks-ink:#4C3200; --bad:#B3261E; --bads:#FBE8E6; --bads-ink:#6E140E; --link-dark:#7FDCCD;
+  /* 누르는 것 */
+  --hov:rgba(26,29,33,.07); --press:#D3D7DD; --nav-on:#D5DAE0; --btn-hov:#F0F2F4; --btn-press:#E3E6EA; --off-bg:#E9EBEE; --off-line:#DADDE2;
+  --seg:#E4E7EB; --seg-ink:#3F454E; --seg-hov:rgba(255,255,255,.45); --note:#E9ECF0; --meter:#EDEFF2; --play:#2A2E35; --play-off:#C3C8D0; --badge:rgba(15,17,20,.82); 
+  --toast-hov:#363B44; --backdrop:rgba(15,17,21,.5); --added:#CFE9E4; --band:rgba(16,19,28,.72); --covered:rgba(200,50,58,.3); --shade:rgba(10,12,16,.4); --lift:rgba(0,0,0,.18); --scroll:#B4BAC4; --caption-line:#000;
+  --ask:#E5A71F; --ask-ink:#231700; --warn-line:#C98F12; --warn-ink:#5E3C00; --warn-hov:#FFE7AE; --mark:#FFE29A; --mark-bad:#F7C6C1;
+  /* 어두운 구역(그림) 안의 버튼과 선 */
+  --dark-btn:#30343D; --dark-edge:#565D6A; --dark-hov:#3F4550; --dark-off:#646B77; --dark-line:#444B57; --dark-cell:#3A3F49; --dark-cap:#2A2E36; --head:#C8323A; --wave:#7FAFA6; --inner:#F4D35E;
+  /* 자료의 종류 */
+  --real:#D5E3F3; --real-ink:#143E6B; --ref:#FBE3CF; --ref-ink:#6B3200; --ai-note:#EDF0F3; --ai-ink:#46505C;
+  /* 칸과 줄 */
+  --planned:#F1F3F5; --planned-line:#98A0AC; --planned-ink:#454C56; --bone:#DDE1E6; --bone2:#CDD2D9; --meter-off:#CFD4DB; --paper-line:#C6CBD3; --row-hov:#E9ECF0; --clip-on:#B9DAD4; --me:#DDE3EA; --step-done:#4A505A; --sec-line:#7C8490; --round:rgba(255,255,255,.92); --paper:rgba(20,24,30,.1);
+  /* 움직임 */
+  --in:cubic-bezier(0,0,.38,.9); --mv:cubic-bezier(.2,0,.38,.9);
+}
+
+*{box-sizing:border-box;margin:0}
+html,body,#root{height:100%;overflow:hidden}
+body{font:400 14px/1.5 Pretendard,"Malgun Gothic",sans-serif;color:var(--ink);background:var(--nav);word-break:keep-all;overflow-wrap:break-word;font-variant-numeric:tabular-nums}
+button,input,textarea,select{font:inherit;color:inherit}
+button{cursor:pointer}
+b,h1,h2,h3{font-weight:600}
+h1{font-size:22px;line-height:1.35;font-weight:700}
+h2{font-size:16px;line-height:1.4}
+h3{font-size:14px}
+a{color:var(--prih)}
+img,video{display:block}
+code{font:13px Consolas,monospace;background:var(--meter);padding:1px 5px;border-radius:3px}
+kbd{font:600 12px/18px Pretendard;border:1px solid currentColor;border-radius:3px;padding:0 5px;opacity:.75}
+summary{cursor:pointer}
+summary::marker{color:var(--sub)}
+:focus-visible{outline:2px solid var(--pri);outline-offset:2px;border-radius:4px}
+::-webkit-scrollbar{width:10px;height:10px}
+::-webkit-scrollbar-thumb{background:var(--scroll);border-radius:5px;border:2px solid transparent;background-clip:padding-box}
+::-webkit-scrollbar-thumb:hover{background-color:var(--edge)}
+
+/* 화면이 바뀔 때 구역은 제자리에서 커지고 줄어든다 */
+::view-transition{pointer-events:none}
+::view-transition-group(*){animation-duration:.32s;animation-timing-function:var(--mv)}
+::view-transition-old(*),::view-transition-new(*),::view-transition-group(root){animation-duration:.2s}
+@media(prefers-reduced-motion:reduce){*,::before,::after,::view-transition-group(*),::view-transition-old(*),::view-transition-new(*){animation:none!important;transition:none!important}}

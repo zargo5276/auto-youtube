@@ -1,0 +1,47 @@
+{
+  "name": "auto-youtube",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=26"
+  },
+  "scripts": {
+    "start": "node src/server/main.ts",
+    "dev": "node src/server/main.ts --dev",
+    "make": "node src/server/make.ts",
+    "typecheck": "tsc",
+    "test": "node --test tests/dub-alone.ts && node --test --test-concurrency=4 \"tests/*.test.ts\"",
+    "test:film": "vite build --logLevel warn && node --test tests/render.ts",
+    "test:screens": "vite build --logLevel warn && node --test --test-concurrency=2 tests/screens.ts tests/screens-make.ts tests/screens-ask.ts tests/screens-edit.ts tests/screens-film.ts && node --test tests/screens-scenes.ts",
+    "docs": "node docs/make-html.mjs"
+  },
+  "dependencies": {
+    "@hono/node-server": "2.2.0",
+    "@hono/zod-validator": "0.9.3",
+    "@remotion/bundler": "4.0.552",
+    "@remotion/fonts": "4.0.552",
+    "@remotion/media": "4.0.552",
+    "@remotion/player": "4.0.552",
+    "@remotion/renderer": "4.0.552",
+    "@remotion/web-renderer": "4.0.552",
+    "@tanstack/react-query": "5.109.0",
+    "hono": "5.0.7",
+    "playwright-core": "1.66.1",
+    "react": "19.3.1",
+    "react-dom": "19.3.1",
+    "remotion": "4.0.552",
+    "sherpa-onnx-node": "2.0.4",
+    "wouter": "3.13.0",
+    "zod": "4.6.7"
+  },
+  "devDependencies": {
+    "@types/node": "26.6.12",
+    "@types/react": "19.3.4",
+    "@types/react-dom": "19.3.0",
+    "@vitejs/plugin-react": "6.4.0",
+    "marked": "18.4.5",
+    "typescript": "6.0.3",
+    "vite": "8.4.6"
+  }
+}

@@ -1,0 +1,5 @@
+화면에서 영상 템플릿의 모양을 보여 주는 예시 자료. 모두 NASA 자료이고 출처를 화면에 적는다.
+이용 지침: https://www.nasa.gov/nasa-brand-center/images-and-media/
+s65-23485.jpg   우주복을 입은 존 영, https://images.nasa.gov/details/s65-23485
+s65-10971.jpg   제미니 3호의 우주 음식, https://images.nasa.gov/details/s65-10971
+clip-launch.mp4, launch.jpg   제미니 3호 발사. Mercury Gemini Apollo Resource Reel 1 (HD 049)에서 잘라 내고 소리를 뺌

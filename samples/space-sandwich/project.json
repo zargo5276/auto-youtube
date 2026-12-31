@@ -1,0 +1,33 @@
+{
+  "v": 1,
+  "id": "20261230-samp",
+  "created": "2026-12-30T03:00:00.000Z",
+  "updated": "2026-12-30T03:00:00.000Z",
+  "title": "우주로 간 샌드위치",
+  "topic": "우주로 간 샌드위치",
+  "detail": "",
+  "original": null,
+  "understood": null,
+  "suggestions": [],
+  "format": "long",
+  "target_seconds": 30,
+  "style": {
+    "name": "story",
+    "pace": "mid"
+  },
+  "direction": null,
+  "pasted": false,
+  "voice": {
+    "kind": "basic",
+    "speaker": 0,
+    "speed": 1,
+    "pitch": 0,
+    "gap": 0.3
+  },
+  "confirmed": {
+    "script": null,
+    "asks": null,
+    "watched": null
+  },
+  "publish": null
+}

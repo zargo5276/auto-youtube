@@ -1,0 +1,21 @@
+{
+  "v": 1,
+  "layout": "full",
+  "logo": {
+    "kind": "text",
+    "text": "한 입 역사",
+    "file": null,
+    "corner": "tl",
+    "width": 9,
+    "opacity": 100
+  },
+  "caption_size": 1,
+  "motion": 1,
+  "transition": {
+    "kind": "cut",
+    "seconds": 0.5
+  },
+  "grade": true,
+  "grain": true,
+  "credit": true
+}

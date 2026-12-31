@@ -1,0 +1,258 @@
+import {createHash, randomBytes} from 'node:crypto';
+import fs from 'node:fs';
+import path from 'node:path';
+import {Readable, Transform} from 'node:stream';
+import {pipeline} from 'node:stream/promises';
+import type {ReadableStream} from 'node:stream/web';
+import type {Media} from '../schema.ts';
+import {download} from './connect/download.ts';
+import type {Found} from './connect/found.ts';
+import {clipsOfNasa} from './connect/nasa.ts';
+import {ff} from './ffmpeg.ts';
+import {AppError, DATA, editPart, isFull, projectDir, readPart, saveLogo, sha256} from './files.ts';
+
+/** 자료 표(media.json)와 그림 파일 */
+
+export type Item = Media['media'][number];
+export type Kind = 'jpg' | 'png' | 'mp4' | 'webm';
+
+/** 이름이나 보낸 쪽의 말이 아니라 파일의 앞부분으로 종류를 정한다. SVG와 HTML은 여기에 없어 거절된다 */
+export function kindOf(head: Buffer): Kind | null {
+  if (head.subarray(0, 3).equals(Buffer.from([0xff, 0xd8, 0xff]))) return 'jpg';
+  if (head.subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]))) return 'png';
+  if (head.subarray(4, 8).toString('latin1') === 'ftyp') return /^(heic|heix|mif1|avif)/.test(head.subarray(8, 12).toString('latin1')) ? null : 'mp4';
+  if (head.subarray(0, 4).equals(Buffer.from([0x1a, 0x45, 0xdf, 0xa3]))) return 'webm';
+  return null;
+}
+
+export const nextId = (letter: string, used: {id: string}[]) => {
+  let n = used.reduce((max, {id}) => Math.max(max, Number(new RegExp(`^${letter}(\\d+)$`).exec(id)?.[1] ?? 0)), 0);
+  return () => `${letter}${++n}`;
+};
+
+/** 찾은 것을 표에 더하고 작은 그림을 받는다. 이미 있는 것은 다시 받지 않는다. 표에 있는 번호를 모두 돌려준다 */
+export async function addFound(project: string, found: Found[], signal: AbortSignal): Promise<string[]> {
+  const same = (m: Item, f: Found) => m.source === f.source && m.source_id === f.source_id, ids: string[] = [];
+  const queue = found.filter((f, i) => found.findIndex((g) => g.source === f.source && g.source_id === f.source_id) === i);
+  const worker = async () => {
+    for (let f = queue.shift(); f; f = queue.shift()) {
+      const {thumb_url, ...about} = f, old = readPart(project, 'media').media.find((m) => same(m, about as Found));
+      if (old) { ids.push(old.id); continue; }
+      const thumb = await saveThumb(project, thumb_url, signal);
+      if (!thumb) continue; // 그림을 볼 수 없으면 고를 수도 없다
+      editPart(project, 'media', ({media}) => {
+        const id = nextId('m', media)();
+        ids.push(id);
+        return {media: [...media, {...about, id, thumb, file: null, sha256: null, received: null, relation: null, relation_reason: null, keep: false, allowed: false, drawn: null}]};
+      });
+    }
+  };
+  await Promise.all(Array.from({length: 4}, worker));
+  return ids;
+}
+
+async function saveThumb(project: string, url: string, signal: AbortSignal) {
+  try {
+    const {status, bytes} = await download(url, {bytes: 3 * 1024 * 1024, seconds: 20, signal}), kind = kindOf(bytes);
+    if (status !== 200 || (kind !== 'jpg' && kind !== 'png')) return null;
+    const name = `${sha256(bytes).slice(0, 16)}.${kind}`, dir = path.join(projectDir(project), 'thumbs');
+    fs.mkdirSync(dir, {recursive: true});
+    fs.writeFileSync(path.join(dir, name), bytes);
+    return name;
+  } catch (e) {
+    signal.throwIfAborted();
+    if (!(e instanceof AppError)) throw e;
+    return null;
+  }
+}
+
+const PHOTO_MB = 40, CLIP_MB = 80;
+/** 고른 자료의 원본을 받는다. 받지 못하면 null이다. 영상 클립은 후보로 보일 때 미리 받는다 */
+export async function receive(project: string, id: string, signal: AbortSignal): Promise<Item | null> {
+  const m = readPart(project, 'media').media.find((x) => x.id === id);
+  if (!m || m.file || m.drawn) return m ?? null;
+  const dir = path.join(projectDir(project), 'assets'), clip = m.kind === 'clip';
+  try {
+    const urls = m.source === 'nasa' && clip ? await clipsOfNasa(m.source_id!, signal) : m.file_url ? [m.file_url] : [];
+    for (const url of urls) {
+      // 너무 큰 것은 받지 않고 다음 크기로 넘어간다
+      const got = await download(url, {bytes: (clip ? CLIP_MB : PHOTO_MB) * 1024 * 1024, seconds: 120, signal}).catch((e: unknown) => { if (e instanceof AppError) return null; throw e; });
+      const kind = got?.status === 200 ? kindOf(got.bytes) : null;
+      if (!got || !kind || clip !== (kind === 'mp4' || kind === 'webm')) continue;
+      const part = path.join(dir, `${randomBytes(8).toString('hex')}.part.${kind}`);
+      fs.mkdirSync(dir, {recursive: true});
+      let kept: Awaited<ReturnType<typeof settle>> & {name: string; sha: string};
+      try {
+        fs.writeFileSync(part, got.bytes);
+        const settled = await settle(part, kind), sha = await hashOf(settled.file), name = `${sha.slice(0, 16)}.${settled.kind}`;
+        fs.renameSync(settled.file, path.join(dir, name));
+        kept = {...settled, name, sha};
+      } finally {
+        fs.rmSync(part, {force: true});
+      }
+      const {name, sha, width, height, seconds} = kept;
+      editPart(project, 'media', ({media}) => ({media: media.map((x) => (x.id === id ? {...x, file: name, sha256: sha, received: new Date().toISOString().slice(0, 10), width, height, seconds: clip ? seconds : null} : x))}));
+      return readPart(project, 'media').media.find((x) => x.id === id) ?? null;
+    }
+  } catch (e) {
+    signal.throwIfAborted();
+    if (isFull(e)) throw e;
+    if (!(e instanceof AppError)) console.error(`자료를 받지 못했습니다: ${(e as Error).name}`);
+  }
+  return null;
+}
+/** 보려고 받았지만 쓰지 않는 영상 클립의 파일을 지운다. 다시 고르면 다시 받는다 */
+export function dropUnused(project: string, ids: string[]) {
+  const used = new Set(readPart(project, 'scenes').scenes.flatMap((s) => [s.pick, s.insert?.media]));
+  const gone = readPart(project, 'media').media.filter((m) => ids.includes(m.id) && !used.has(m.id) && m.file);
+  const {media} = editPart(project, 'media', (old) => ({media: old.media.map((m) => (gone.some((g) => g.id === m.id) ? {...m, file: null, sha256: null, received: null} : m))}));
+  for (const {file} of gone) if (!media.some((m) => m.file === file)) fs.rmSync(path.join(projectDir(project), 'assets', file!), {force: true});
+}
+
+/* ───────── 내 파일 ───────── */
+
+const BIGGEST = 500 * 1024 * 1024;
+const notOurs = () => new AppError('bad_file', '사용할 수 없는 파일입니다', 'JPG, PNG 사진이나 MP4, MOV, WebM 영상 클립을 넣어 주세요.');
+
+/** 이용자가 고른 파일. 메모리에 통째로 올리지 않고 받는 대로 쓴다 */
+export async function addFile(project: string, body: ReadableStream<Uint8Array>, about: {title: string; allowed: boolean; credit: string}) {
+  const dir = path.join(projectDir(project), 'assets'), part = path.join(dir, `${randomBytes(8).toString('hex')}.part`);
+  fs.mkdirSync(dir, {recursive: true});
+  try {
+    let size = 0;
+    const limit = new Transform({transform(chunk: Buffer, _, next) { size += chunk.length; next(size > BIGGEST ? new AppError('bad_file', '파일이 너무 큽니다', '500MB보다 작은 파일을 넣어 주세요.') : null, chunk); }});
+    await pipeline(Readable.fromWeb(body), limit, fs.createWriteStream(part));
+    return await keepFile(project, part, {...about, page_url: null});
+  } finally {
+    fs.rmSync(part, {force: true});
+  }
+}
+
+/** 이용자가 붙여넣은 그림 주소. 이용 조건을 모르므로 물어볼 것으로 둔다 */
+export async function addFromUrl(project: string, url: string) {
+  const {status, bytes} = await download(url, {bytes: 20 * 1024 * 1024, seconds: 30});
+  if (status !== 200) throw new AppError('broken', '주소를 열지 못했습니다', '주소를 확인해 주세요.');
+  if (!['jpg', 'png'].includes(kindOf(bytes) ?? '')) throw new AppError('bad_file', '사진 파일의 주소가 아닙니다', '사진에서 마우스 오른쪽 버튼을 눌러 이미지 주소를 복사하거나, 파일로 추가해 주세요.');
+  const dir = path.join(projectDir(project), 'assets'), part = path.join(dir, `${randomBytes(8).toString('hex')}.part`);
+  fs.mkdirSync(dir, {recursive: true});
+  try {
+    fs.writeFileSync(part, bytes);
+    return await keepFile(project, part, {title: new URL(url).hostname, allowed: false, credit: '', page_url: url});
+  } finally {
+    fs.rmSync(part, {force: true});
+  }
+}
+
+type About = {title: string; allowed: boolean; credit: string; page_url: string | null};
+async function keepFile(project: string, part: string, about: About): Promise<Item> {
+  const head = Buffer.alloc(16), file = fs.openSync(part, 'r');
+  fs.readSync(file, head, 0, 16, 0);
+  fs.closeSync(file);
+  const kind = kindOf(head);
+  if (!kind) throw notOurs();
+  // Remotion에 든 ffmpeg는 파일의 확장자를 보고 여는 것이 있다
+  const probed = `${part}.${kind}`;
+  fs.renameSync(part, probed);
+  try {
+    return await register(project, probed, kind, about);
+  } finally {
+    fs.rmSync(probed, {force: true});
+  }
+}
+
+/** 그림이나 영상 클립의 크기와 길이. 열 수 없는 파일이면 오류다 */
+export async function measure(file: string) {
+  const {stdout} = await ff('ffprobe', ['-v', 'error', '-select_streams', 'v:0', '-show_entries', 'stream=width,height:format=duration', '-of', 'json', file]);
+  const probe = JSON.parse(stdout) as {streams?: {width?: number; height?: number}[]; format?: {duration?: string}}, size = probe.streams?.[0];
+  if (!size?.width || !size.height) throw notOurs();
+  return {width: size.width, height: size.height, seconds: Number(probe.format?.duration) || null};
+}
+
+/** 브라우저와 예비 방식이 모두 재생하는 것. HEVC는 PC에 따라 다르고, ProRes와 10비트는 열리지 않는다 */
+const PLAYS = ['h264', 'vp8', 'vp9', 'av1'], COLORS = ['yuv420p', 'yuvj420p'];
+type Looked = {streams?: {codec_name?: string; pix_fmt?: string; side_data_list?: {rotation?: number}[]}[]; frames?: {side_data_list?: {side_data_type?: string}[]}[]};
+async function look(file: string) {
+  const {stdout} = await ff('ffprobe', ['-v', 'error', '-select_streams', 'v:0', '-read_intervals', '%+#1', '-show_frames', '-show_entries', 'stream=codec_name,pix_fmt:stream_side_data=rotation:frame=width:frame_side_data=side_data_type', '-of', 'json', file]);
+  const {streams, frames} = JSON.parse(stdout) as Looked, s = streams?.[0];
+  return {plays: PLAYS.includes(s?.codec_name ?? '') && COLORS.includes(s?.pix_fmt ?? ''), turned: Boolean(s?.side_data_list?.some((d) => d.rotation) || frames?.[0]?.side_data_list?.some((d) => d.side_data_type?.includes('displaymatrix')))};
+}
+/** 만들기 전에 다시 본다. 이 확인이 없던 때에 넣은 파일이 있을 수 있다 */
+export const canPlay = (file: string) => look(file).then((x) => x.plays, () => false);
+
+/** 어디서 그려도 똑같이 보이게 다듬는다. 돌려 찍었다는 표시는 그림에 적용하고(그리는 쪽마다 다르게 읽는다), 재생할 수 없는 영상은 H.264로 바꾼다. 다듬을 것이 없으면 그대로 둔다 */
+async function settle(file: string, kind: Kind) {
+  const clip = kind === 'mp4' || kind === 'webm', {plays, turned} = await look(file).catch(() => { throw notOurs(); });
+  if (!turned && (plays || !clip)) return {file, kind, ...(await measure(file))};
+  const to: Kind = clip ? 'mp4' : kind, out = `${file}.new.${to}`;
+  try {
+    // ffmpeg는 읽을 때 돌리라는 표시를 스스로 적용한다
+    await ff('ffmpeg', ['-y', '-v', 'error', '-i', file, ...(clip ? ['-map', '0:v:0', '-an', '-vf', "scale=w='min(iw,1920)':h='min(ih,1920)':force_original_aspect_ratio=decrease:force_divisible_by=2", '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '18', '-pix_fmt', 'yuv420p', '-movflags', '+faststart'] : ['-frames:v', '1', '-q:v', '2']), out]);
+    const size = await measure(out);
+    fs.rmSync(file);
+    return {file: out, kind: to, ...size};
+  } catch (e) {
+    fs.rmSync(out, {force: true});
+    if (isFull(e)) throw e;
+    throw clip ? new AppError('bad_file', '이 영상을 재생할 수 있는 형식으로 바꾸지 못했습니다', 'H.264로 저장한 MP4 파일로 다시 넣어 주세요.') : notOurs();
+  }
+}
+async function hashOf(file: string) {
+  const hash = createHash('sha256');
+  await pipeline(fs.createReadStream(file), hash);
+  return hash.digest('hex');
+}
+
+async function register(project: string, given: string, givenKind: Kind, {title, allowed, credit, page_url}: About): Promise<Item> {
+  const {file: part, kind, ...size} = await settle(given, givenKind), sha = await hashOf(part), name = `${sha.slice(0, 16)}.${kind}`, dir = projectDir(project), clip = kind === 'mp4' || kind === 'webm';
+  const thumb = `${sha.slice(0, 16)}.jpg`;
+  fs.mkdirSync(path.join(dir, 'thumbs'), {recursive: true});
+  await ff('ffmpeg', ['-y', '-v', 'error', '-i', part, '-frames:v', '1', '-vf', "scale='min(500,iw)':-2", path.join(dir, 'thumbs', thumb)]).catch((e: unknown) => { fs.rmSync(part, {force: true}); throw isFull(e) ? e : notOurs(); });
+  fs.renameSync(part, path.join(dir, 'assets', name));
+  let made!: Item;
+  editPart(project, 'media', ({media}) => {
+    const old = media.find((m) => m.sha256 === sha);
+    // 다시 올리며 허락이나 출처를 적었으면 기록에 더한다. 적었던 것을 빼지는 않는다
+    const more = old && {allowed: old.allowed || allowed, ...(old.source === 'mine' && {credit: credit || old.credit, ...(allowed && {use: 'ok' as const, license: '사용 허락 확인함'})})};
+    made = old ? {...old, ...more} : {
+      id: nextId('m', media)(), kind: clip ? 'clip' : 'photo', source: 'mine', source_id: null, title: title.slice(0, 200) || '내 파일', description: '', date: null, author: null, page_url,
+      license: allowed ? '사용 허락 확인함' : '이용 조건 모름', use: allowed ? 'ok' : 'ask', credit, file_url: null, thumb, width: size.width, height: size.height, seconds: clip ? size.seconds : null,
+      file: name, sha256: sha, received: new Date().toISOString().slice(0, 10), relation: null, relation_reason: null, keep: true, allowed, drawn: null,
+    };
+    return {media: old ? media.map((m) => (m === old ? made : m)) : [...media, made]};
+  });
+  return made;
+}
+
+/** 로고 이미지. PNG와 JPG만 받는다. SVG에는 실행되는 글이 들어갈 수 있어 받지 않는다 */
+export async function addLogo(bytes: Buffer) {
+  const kind = kindOf(bytes), wrong = () => new AppError('bad_file', '사용할 수 없는 로고 이미지입니다', '배경이 투명한 PNG나 JPG를 올려 주세요.');
+  if (kind !== 'png' && kind !== 'jpg') throw wrong();
+  const part = path.join(DATA, `logo-${randomBytes(8).toString('hex')}.${kind}`);
+  try {
+    fs.writeFileSync(part, bytes);
+    const {width, height} = await measure(part).catch(() => { throw wrong(); });
+    return saveLogo(bytes, {width, height, kind});
+  } finally {
+    fs.rmSync(part, {force: true});
+  }
+}
+
+/* ───────── 화면에 보내기 ───────── */
+
+const TYPES: Record<string, string> = {jpg: 'image/jpeg', png: 'image/png', svg: 'image/svg+xml', mp4: 'video/mp4', webm: 'video/webm', wav: 'audio/wav', srt: 'text/plain; charset=utf-8'};
+
+/** 파일을 보낸다. 건너뛰며 들을 수 있게 구간 요청(Range)을 받는다 */
+export function sendFile(file: string, range: string | undefined, more: Record<string, string> = {}): Response {
+  const size = fs.statSync(file, {throwIfNoEntry: false})?.size;
+  if (size === undefined) throw new AppError('not_found', '파일을 찾을 수 없습니다', '다시 만들거나 다시 찾아 주세요.');
+  const asked = /^bytes=(\d*)-(\d*)$/.exec(range ?? ''), headers: Record<string, string> = {'content-type': TYPES[path.extname(file).slice(1)] ?? 'application/octet-stream', 'accept-ranges': 'bytes', 'cache-control': 'private, max-age=3600', ...more};
+  let start = 0, end = size - 1;
+  if (asked && (asked[1] || asked[2])) {
+    start = asked[1] ? Number(asked[1]) : Math.max(0, size - Number(asked[2]));
+    if (asked[1] && asked[2]) end = Math.min(end, Number(asked[2]));
+    if (start > end) return new Response(null, {status: 416, headers: {'content-range': `bytes */${size}`}});
+    headers['content-range'] = `bytes ${start}-${end}/${size}`;
+  }
+  headers['content-length'] = String(end - start + 1);
+  return new Response(Readable.toWeb(fs.createReadStream(file, {start, end})) as unknown as globalThis.ReadableStream, {status: headers['content-range'] ? 206 : 200, headers});
+}

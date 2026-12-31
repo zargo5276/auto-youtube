@@ -1,0 +1,12 @@
+시안에 쓴 자료의 출처 (2026-12-30에 받음)
+
+s65-*.jpg          NASA Image and Video Library, 파일 이름이 NASA 번호다. https://images.nasa.gov/details/<번호>
+                   크기만 줄였다. 색은 시안 안에서 입힌다.
+clip-*.mp4, .jpg   NASA Image and Video Library, "Mercury Gemini Apollo Resource Reel 1" (HD 049).
+                   launch 29분 13초, award 29분 59초, parade 30분 14초쯤에서 4초 남짓씩 잘랐다. 소리는 뺐다.
+지도               Natural Earth 1:50m 주 경계 (퍼블릭 도메인). https://www.naturalearthdata.com/about/terms-of-use/
+샌드위치 그림 2장   이 시안을 위해 직접 그렸다.
+
+NASA 자료의 이용 안내: https://www.nasa.gov/nasa-brand-center/images-and-media/
+NASA 이름을 출처로 적는다. 광고에 쓰거나 NASA가 추천하는 것처럼 보이게 쓰지 않는다.
+사진 속 사람의 얼굴과 NASA 로고에는 따로 지킬 것이 있다.

@@ -1,0 +1,4 @@
+.list{width:100%;border-collapse:collapse}
+.list td{padding:9px 0;border-bottom:1px solid var(--line)}
+.list td:last-child{text-align:right}
+.list kbd{margin-left:4px}

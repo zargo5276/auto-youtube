@@ -1,0 +1,242 @@
+{
+  "v": 1,
+  "from": null,
+  "status": "ok",
+  "premise": null,
+  "pages": [
+    {
+      "id": "nasa-history",
+      "url": "https://www.nasa.gov/missions/gemini/gemini-iii/fallout-from-the-unauthorized-gemini-iii-space-sandwich/",
+      "title": "NASA History, Fallout from the Unauthorized Gemini III Space Sandwich",
+      "why": "2026-12-30에 열어 확인함",
+      "text": null,
+      "by": "user",
+      "state": "ok"
+    },
+    {
+      "id": "nasa-gemini3",
+      "url": "https://www.nasa.gov/mission/gemini-iii/",
+      "title": "NASA, Gemini III",
+      "why": "2026-12-30에 열어 확인함",
+      "text": null,
+      "by": "user",
+      "state": "ok"
+    },
+    {
+      "id": "smithsonian",
+      "url": "https://airandspace.si.edu/stories/editorial/how-astronaut-smuggled-sandwich-space",
+      "title": "Smithsonian, How an Astronaut Smuggled a Sandwich into Space",
+      "why": "2026-12-30에 열어 확인함",
+      "text": null,
+      "by": "user",
+      "state": "ok"
+    },
+    {
+      "id": "nasa-images",
+      "url": "https://images.nasa.gov/details/s65-20428",
+      "title": "NASA Image and Video Library, S65-20428",
+      "why": "2026-12-30에 열어 확인함",
+      "text": null,
+      "by": "user",
+      "state": "ok"
+    }
+  ],
+  "searches": [],
+  "materials": [
+    {
+      "id": "c1",
+      "page_id": "nasa-images",
+      "claim": "S65-20428 설명: 발사 약 두 시간 전에 나온 스테이크 아침",
+      "quote": "S65-20428 설명: 발사 약 두 시간 전에 나온 스테이크 아침",
+      "quote_ko": "S65-20428 설명: 발사 약 두 시간 전에 나온 스테이크 아침",
+      "publisher": "NASA Image and Video Library",
+      "published": null,
+      "source_type": "official",
+      "verified": false,
+      "by": "user"
+    },
+    {
+      "id": "c2",
+      "page_id": "nasa-history",
+      "claim": "발사대로 가면서 우주복 주머니에 넣었다",
+      "quote": "발사대로 가면서 우주복 주머니에 넣었다",
+      "quote_ko": "발사대로 가면서 우주복 주머니에 넣었다",
+      "publisher": "NASA History",
+      "published": null,
+      "source_type": "official",
+      "verified": false,
+      "by": "user"
+    },
+    {
+      "id": "c3",
+      "page_id": "nasa-history",
+      "claim": "그리섬이 훈련 때 먹던 음식에 싫증을 냈다",
+      "quote": "그리섬이 훈련 때 먹던 음식에 싫증을 냈다",
+      "quote_ko": "그리섬이 훈련 때 먹던 음식에 싫증을 냈다",
+      "publisher": "NASA History",
+      "published": null,
+      "source_type": "official",
+      "verified": false,
+      "by": "user"
+    },
+    {
+      "id": "c4",
+      "page_id": "smithsonian",
+      "claim": "그리섬이 정해진 음식에 싫증을 냈다",
+      "quote": "그리섬이 정해진 음식에 싫증을 냈다",
+      "quote_ko": "그리섬이 정해진 음식에 싫증을 냈다",
+      "publisher": "Smithsonian",
+      "published": null,
+      "source_type": "official",
+      "verified": false,
+      "by": "user"
+    },
+    {
+      "id": "c5",
+      "page_id": "nasa-history",
+      "claim": "예비 조 선장 월리 시라가 샀다",
+      "quote": "예비 조 선장 월리 시라가 샀다",
+      "quote_ko": "예비 조 선장 월리 시라가 샀다",
+      "publisher": "NASA History",
+      "published": null,
+      "source_type": "official",
+      "verified": false,
+      "by": "user"
+    },
+    {
+      "id": "c6",
+      "page_id": "smithsonian",
+      "claim": "코코아비치의 식당에서 준비했다",
+      "quote": "코코아비치의 식당에서 준비했다",
+      "quote_ko": "코코아비치의 식당에서 준비했다",
+      "publisher": "Smithsonian",
+      "published": null,
+      "source_type": "official",
+      "verified": false,
+      "by": "user"
+    },
+    {
+      "id": "c7",
+      "page_id": "nasa-gemini3",
+      "claim": "1965년 3월 23일 19번 발사대에서 발사",
+      "quote": "1965년 3월 23일 19번 발사대에서 발사",
+      "quote_ko": "1965년 3월 23일 19번 발사대에서 발사",
+      "publisher": "NASA",
+      "published": null,
+      "source_type": "official",
+      "verified": false,
+      "by": "user"
+    },
+    {
+      "id": "c8",
+      "page_id": "nasa-history",
+      "claim": "비행 두 시간이 거의 됐을 때 꺼내 선장에게 권했다",
+      "quote": "비행 두 시간이 거의 됐을 때 꺼내 선장에게 권했다",
+      "quote_ko": "비행 두 시간이 거의 됐을 때 꺼내 선장에게 권했다",
+      "publisher": "NASA History",
+      "published": null,
+      "source_type": "official",
+      "verified": false,
+      "by": "user"
+    },
+    {
+      "id": "c9",
+      "page_id": "nasa-history",
+      "claim": "한 입 먹자 호밀빵이 부스러졌다",
+      "quote": "한 입 먹자 호밀빵이 부스러졌다",
+      "quote_ko": "한 입 먹자 호밀빵이 부스러졌다",
+      "publisher": "NASA History",
+      "published": null,
+      "source_type": "official",
+      "verified": false,
+      "by": "user"
+    },
+    {
+      "id": "c10",
+      "page_id": "smithsonian",
+      "claim": "빵 부스러기가 선실을 떠다녔다",
+      "quote": "빵 부스러기가 선실을 떠다녔다",
+      "quote_ko": "빵 부스러기가 선실을 떠다녔다",
+      "publisher": "Smithsonian",
+      "published": null,
+      "source_type": "official",
+      "verified": false,
+      "by": "user"
+    },
+    {
+      "id": "c11",
+      "page_id": "smithsonian",
+      "claim": "그리섬이 남은 비행 동안 주머니에 넣어 뒀다",
+      "quote": "그리섬이 남은 비행 동안 주머니에 넣어 뒀다",
+      "quote_ko": "그리섬이 남은 비행 동안 주머니에 넣어 뒀다",
+      "publisher": "Smithsonian",
+      "published": null,
+      "source_type": "official",
+      "verified": false,
+      "by": "user"
+    },
+    {
+      "id": "c12",
+      "page_id": "nasa-history",
+      "claim": "이야기하고 먹은 시간은 약 30초",
+      "quote": "이야기하고 먹은 시간은 약 30초",
+      "quote_ko": "이야기하고 먹은 시간은 약 30초",
+      "publisher": "NASA History",
+      "published": null,
+      "source_type": "official",
+      "verified": false,
+      "by": "user"
+    },
+    {
+      "id": "c13",
+      "page_id": "nasa-history",
+      "claim": "돌아온 뒤 의회와 NASA 국장의 화를 샀다",
+      "quote": "돌아온 뒤 의회와 NASA 국장의 화를 샀다",
+      "quote_ko": "돌아온 뒤 의회와 NASA 국장의 화를 샀다",
+      "publisher": "NASA History",
+      "published": null,
+      "source_type": "official",
+      "verified": false,
+      "by": "user"
+    },
+    {
+      "id": "c14",
+      "page_id": "nasa-history",
+      "claim": "제미니 4호부터 물건 목록을 내야 했다",
+      "quote": "Starting with Gemini IV, flight crews had to present a list of items they planned to take on their missions. Prohibited items naturally included sandwiches",
+      "quote_ko": "제미니 4호부터 물건 목록을 내야 했다",
+      "publisher": "NASA History",
+      "published": null,
+      "source_type": "official",
+      "verified": true,
+      "by": "user"
+    },
+    {
+      "id": "c15",
+      "page_id": "nasa-history",
+      "claim": "정식 징계를 받지 않았다",
+      "quote": "정식 징계를 받지 않았다",
+      "quote_ko": "정식 징계를 받지 않았다",
+      "publisher": "NASA History",
+      "published": null,
+      "source_type": "official",
+      "verified": false,
+      "by": "user"
+    },
+    {
+      "id": "c16",
+      "page_id": "nasa-history",
+      "claim": "처음으로 여섯 번 우주에 간 사람이다",
+      "quote": "처음으로 여섯 번 우주에 간 사람이다",
+      "quote_ko": "처음으로 여섯 번 우주에 간 사람이다",
+      "publisher": "NASA History",
+      "published": null,
+      "source_type": "official",
+      "verified": false,
+      "by": "user"
+    }
+  ],
+  "directions": [],
+  "missing": [],
+  "notes": []
+}
