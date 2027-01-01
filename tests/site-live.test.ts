@@ -63,7 +63,7 @@ test('서버의 기록과 오류에 비밀번호, 열쇠, 쿠키가 없다', asy
 });
 
 test('설정이 빠지면 main.ts가 까닭을 알리고 켜지지 않는다', () => {
-  const run = (more: Record<string, string>, args: string[] = []) => spawnSync(process.execPath, [path.join(import.meta.dirname, '../src/server/main.ts'), ...args], {env: {...process.env, DATA_DIR: path.join(dir, 'data'), PORT: '24413', ...env, ...more}, encoding: 'utf8', timeout: 60_000});
+  const run = (more: Record<string, string>, args: string[] = []) => spawnSync(process.execPath, [path.join(import.meta.dirname, '../src/server/main.ts'), ...args], {env: {...process.env, DATA_DIR: path.join(dir, 'data'), PORT: '24413', ENV_FILE: path.join(dir, '.env'), ...env, ...more}, encoding: 'utf8', timeout: 60_000});
   for (const [more, args, say] of [[{LOGIN_HASH: ''}, [], /LOGIN_HASH/], [{LOGIN_SECRET: 'x'}, [], /LOGIN_SECRET/], [{}, ['--local-ai'], /--local-ai/]] as [Record<string, string>, string[], RegExp][]) {
     const {status, stderr} = run(more, args);
     assert.equal(status, 1);

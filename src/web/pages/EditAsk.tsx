@@ -41,7 +41,7 @@ export function AskPanel({ask, e: {t, off, at}}: {ask: Ask; e: Editing}) {
       <Section title="무엇을 바꿀까요?">
         <textarea className={ui.input} rows={3} maxLength={LIMITS.request} aria-label="편집 요청" placeholder="예: 자막을 위로 올려 줘" value={ask.text} onChange={(x) => ask.setText(x.target.value)} onKeyDown={(x) => { if (x.key === 'Enter' && !x.shiftKey && !x.nativeEvent.isComposing) { x.preventDefault(); void ask.go(); } }} />
         <Line name="대상"><select className={ui.input} aria-label="요청할 대상" value={ask.target} onChange={(x) => ask.setTarget(x.target.value)}><option value="all">영상 전체</option>{t.data.script.sections.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}<option value="one">지금 장면만 ({at + 1}번)</option></select></Line>
-        <div className={css.buttons}><Button look={ask.result ? undefined : 'primary'} disabled={!ask.text.trim() || ask.busy || off} onClick={ask.go}>바뀔 장면 보기</Button>{ask.busy && <><Spinner /><span className={ui.s}>요청을 읽는 중</span></>}</div>
+        <div className={css.buttons}><Button look={ask.result ? undefined : 'primary'} disabled={!ask.text.trim() || ask.busy || off} onClick={ask.go}>바뀔 장면 보기</Button>{ask.busy && <><Spinner told /><span className={ui.s}>요청을 읽는 중</span></>}</div>
         {ask.stale && !ask.busy && <Warn><b>{ask.stale}</b><span className={css.small}>바뀐 것은 없습니다. 지금 모양으로 다시 요청해 주세요.</span><span className={css.buttons}><Button size="small" icon="redo" disabled={!ask.text.trim() || off} onClick={ask.go}>다시 요청</Button></span></Warn>}
         <p className={ui.s} style={{marginTop: 8}}>적용하기 전에 장면마다 전과 후를 보여 드립니다. {note}</p>
       </Section>

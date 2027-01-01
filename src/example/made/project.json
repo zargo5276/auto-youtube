@@ -1,0 +1,68 @@
+{
+  "v": 1,
+  "id": "20261230-look",
+  "created": "2026-12-30T03:00:00.000Z",
+  "updated": "2027-01-01T09:27:06.489Z",
+  "title": "우주로 간 샌드위치",
+  "topic": "우주로 간 샌드위치",
+  "detail": "",
+  "original": null,
+  "understood": null,
+  "suggestions": [],
+  "ideas": [],
+  "brief": null,
+  "format": "long",
+  "target_seconds": 30,
+  "style": {
+    "name": "story",
+    "pace": "mid"
+  },
+  "pace_seconds": null,
+  "direction": null,
+  "reference": null,
+  "pasted": false,
+  "origin": null,
+  "voice": {
+    "kind": "basic",
+    "speaker": 0,
+    "speed": 1,
+    "pitch": 0,
+    "gap": 0.3,
+    "mine": null
+  },
+  "confirmed": {
+    "script": {
+      "at": "2027-01-01T09:26:27.996Z",
+      "from": "1e5475397e7038ef"
+    },
+    "asks": null,
+    "watched": {
+      "at": "2027-01-01T09:27:06.487Z",
+      "from": "5734e0b6da35a051",
+      "scenes": {
+        "01a": "a8f001086719b0ca",
+        "02a": "ef1846aeae38e203",
+        "03a": "23fafbed92a4d180",
+        "04a": "265c784d3faa104d",
+        "05a": "1672ef758f5f7f78",
+        "06a": "889569019b78ec3f",
+        "07a": "c65124a0a493e1b4",
+        "08a": "8ce7dc59f2a7177d",
+        "09a": "297b22deb88d86fe",
+        "10a": "55f140649f40795f",
+        "11a": "c34677869e406733",
+        "12a": "6a7f6474a704e535",
+        "13a": "cee99d85d8f9c604"
+      }
+    }
+  },
+  "publish": {
+    "description": "1965년 3월 23일, 제미니 3호가 떠난 날의 이야기입니다. 존 영은 우주복 주머니에 샌드위치를 넣었고, 비행 두 시간쯤 뒤 선장 거스 그리섬에게 건넸습니다. 빵은 한 입 만에 부스러졌고, 그 뒤로 우주인은 가져갈 물건 목록을 내야 했습니다.",
+    "first": "1965년 3월 23일, 제미니 3호가 떠난 날의 이야기입니다. 존 영은 우주복 주머니에 샌드위치를 넣었고, 비행 두 시간쯤 뒤 선장 거스 그리섬에게 건넸습니다. 빵은 한 입 만에 부스러졌고, 그 뒤로 우주인은 가져갈 물건 목록을 내야 했습니다.",
+    "title_fix": null,
+    "title_reason": null,
+    "by": "user",
+    "from": "0000000000000000"
+  },
+  "chapters": null
+}

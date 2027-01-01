@@ -2,6 +2,7 @@ import {zValidator} from '@hono/zod-validator';
 import {serveStatic} from '@hono/node-server/serve-static';
 import {Hono, type Context, type MiddlewareHandler} from 'hono';
 import {bodyLimit} from 'hono/body-limit';
+import {compress} from 'hono/compress';
 import {HTTPException} from 'hono/http-exception';
 import {getCookie} from 'hono/cookie';
 import {streamSSE} from 'hono/streaming';
@@ -18,18 +19,19 @@ import {AiChoice, AiCustom, AiMade, Asks, BriefPatch, Edit, EffectPatch, ImageNa
 import {EFFECT_IDS} from '../sound.ts';
 import {askId, confirmAsks, moveOld, runFind, runRefine, saveAsks} from './asks.ts';
 import {aiSetup, checkKey, chooseAi, KeyPut, removeKey, setCustom, setKey} from './ai-settings.ts';
+import {account, inAccount, OWNER} from './account.ts';
 import {lastPlan, refreshPlan} from './connect/claude.ts';
 import {
-  AppError, copyProject, editPart, imageFile, forget, FULL, isFull, listProjects, patchProject, pixabayKey, projectDir, PROJECTS, readJob, readPart, readProject, readSettings, restoreProject, ROOT, lastBefore, print, readFilm, SERVER_MODE,
+  AppError, copyProject, discardProject, editPart, listTrash, imageFile, forget, FULL, isFull, listProjects, patchProject, pixabayKey, projectDir, projectsHome, readJob, readPart, readProject, readSettings, restoreProject, ROOT, lastBefore, print, readFilm, SERVER_MODE,
   saveEdit, savePixabayKey, swapBefore, storage, trashProject, writeSettings,
 } from './files.ts';
 import {backupStream} from './backup.ts';
-import {assertCanFilm, assertSure, attachment, filmFile, fileTitle, PASS, receivePart, runFilm, taskOf} from './film.ts';
+import {assertCanFilm, assertSure, attachment, filmFile, fileTitle, ownerOf, PASS, receivePart, ROOM, runFilm, taskOf} from './film.ts';
 import {assertIdle, assertNoJob, CLOSING, isClosing, listen, news, startJob, stopJob, tell, whileWriting, type News, type Runner} from './jobs.ts';
 import {assertZip, keepFilm, keptOf, zipOf} from './keep.ts';
 import {LONGEST, type Login, type Who} from './login.ts';
 import {addFile, addFromUrl, addImage, sendFile} from './media.ts';
-import {shapeOf as mapShapeOf} from './map.ts';
+import {mapOf} from './map.ts';
 import {soundFile, voiceLoudness} from './mix.ts';
 import {WATCH} from '../youtube.ts';
 import {addProof, addSound, dropSound, lostSounds, patchSound} from './sounds.ts';
@@ -37,6 +39,9 @@ import {patchScenes, putMedia, searchFor} from './pick.ts';
 import {planOf, planOfHelp, planOfSource, withPermit} from './quote.ts';
 import {makeShorts, shortsOf, suggestEnds, suggestShorts} from './shorts.ts';
 import {home, stateOf} from './state.ts';
+import {canRead, copyExample, EXAMPLE, EXAMPLE_ID, hasExample, isExample} from './example.ts';
+import {isLeaving, removeAccount, whileAnswering} from './goodbye.ts';
+import {assertFile, assertTurns, holdCopy, holdRoom, holdVideo, limitsNow, TRASH_DAYS} from './limits.ts';
 import {
   addSource, checkedPrint, checkLines, closeIssue, confirmScript, lineHelp, newSection, newTitles, pasteScript, runFacts, runMore, runOutline, runResearch, runScript,
   MOST_LINES, LONGEST_LINE, saveLines, saveSections, shapeOf, textOfScript, writePublish,
@@ -63,6 +68,28 @@ const PLAYER_STYLE = "'sha256-gv/jBVmnD9LQSRVG0n8AQ31cGwpFmZCCHvcOF0Z+Em8='";
 /** 영상을 뽑는 숨은 화면(render.html)만 더 연다. 알갱이 그림(data:)을 읽고, Remotion이 만드는 모양과 일꾼(blob:)을 쓰고, 사용 신호를 보낸다 */
 const SIGNAL = 'https://www.remotion.pro';
 
+/** 자료가 늘어나는 주소 앞에 둔다. 회원이 쓸 수 있는 용량과 서버의 빈 공간을 본다 (limits.ts) */
+const room: MiddlewareHandler<Env> = async (_c, next) => { (await holdRoom())(); await next(); };
+/** 파일을 올리는 주소 앞에 둔다. 다 받은 뒤가 아니라 받기 전에 거절하고, 받는 동안 그만큼 자리를 잡아 둔다 */
+const upload: MiddlewareHandler<Env> = async (c, next) => {
+  const length = Number(c.req.header('content-length') ?? NaN), size = Number.isInteger(length) && length >= 0 ? length : null;
+  assertFile(size);
+  const done = await holdRoom(size ?? 0);
+  try { await next(); } finally { done(); }
+};
+/** 영상이 하나 늘어나는 주소 앞에 둔다. 베낄 크기는 저마다 재어 따로 잡는다 */
+const oneMore: MiddlewareHandler<Env> = async (_c, next) => { const done = holdVideo(); try { (await holdRoom())(); await next(); } finally { done(); } };
+/** 누구로 로그인했는지의 표시. 번호 자체는 아니다. 화면은 이것이 바뀌면 앞사람의 것을 버리고 새로 연다 */
+const WHO = 'x-who';
+const readOnly = () => new AppError('read_only', '예시 영상은 볼 수만 있습니다', '“내 영상으로 복사”를 누르면 복사본을 고칠 수 있습니다.');
+/** 예시 영상의 주소면 로그인을 묻지 않고 읽기만 열어 준다. 예시가 아니면 거짓이다 */
+async function openedExample(c: Context, next: () => Promise<void>): Promise<boolean> {
+  if (!isExample(c.req.path)) return false;
+  if (!canRead(c.req.method, c.req.path)) throw ['GET', 'HEAD'].includes(c.req.method) ? new AppError('not_found', '없는 주소입니다', '화면을 새로 고쳐 주세요.') : readOnly();
+  await inAccount(EXAMPLE, next);
+  return true;
+}
+
 /** 다른 웹 페이지가 이 서버를 부르지 못하게 한다. 규칙마다의 까닭은 docs/11 4장 */
 function gate(ports: number[]): MiddlewareHandler<Env> {
   const hosts = ports.flatMap((port) => [`127.0.0.1:${port}`, `localhost:${port}`]);
@@ -73,7 +100,7 @@ function gate(ports: number[]): MiddlewareHandler<Env> {
       && (site === undefined || site === 'same-origin' || site === 'none')
       && (['GET', 'HEAD'].includes(c.req.method) || c.req.header('x-app') === '1');
     if (!safe) throw new AppError('blocked', '이 주소에서 온 요청은 받지 않습니다', '주소창에 http://127.0.0.1:24317 을 입력해 열어 주세요.');
-    await next();
+    if (!(await openedExample(c, next))) await inAccount(OWNER, next);
     protect(c);
   };
 }
@@ -89,8 +116,11 @@ type Env = {Variables: {/** 서버 모드에서 로그인한 사람 */ who: Who}
 /** 서버 모드에서만 있다. pass는 숨은 화면이 쓰는 암호다 */
 export type SiteDoor = {url: URL | null; port: number; login: Login};
 /** 상태 확인. 켜져 있다는 것 말고는 아무것도 알리지 않는다 */
-const HEALTH = '/health', LOGIN = '/api/login';
-const same = (a: string, b: string) => a.length === b.length && timingSafeEqual(Buffer.from(a), Buffer.from(b));
+const HEALTH = '/health', LOGIN = '/api/login', ACCOUNT = '/api/account', GOOGLE = '/api/login/google', PARTS = '/api/auth';
+/** Google에서 돌아오는 주소. auth.ts의 것과 같다. 로그인 부품을 쓰지 않을 때 읽지 않게 여기에도 적는다 */
+const BACK = '/api/auth/callback/google';
+/** 글자 수가 같아도 바이트 수는 다를 수 있다. 길이가 다른 것을 넘기면 오류가 난다 */
+const same = (a: string, b: string) => { const [x, y] = [Buffer.from(a), Buffer.from(b)]; return x.length === y.length && timingSafeEqual(x, y); };
 /** 숨은 화면이 여는 것. 이 밖의 주소는 암호가 맞아도 열지 않는다 */
 const forFilm = (method: string, at: string) => /^\/api\/render\/[0-9a-f]+$/.test(at) ? ['GET', 'PUT'].includes(method) : method === 'GET' && (at.startsWith('/api/media/') || !at.startsWith('/api'));
 
@@ -102,31 +132,47 @@ function siteGate({url, port, login}: SiteDoor, pass: string): MiddlewareHandler
     if (host === `127.0.0.1:${port}`) {
       // 이 프로그램이 켠 숨은 화면. 주소만으로는 믿지 않는다. 앞에 있는 프록시도 이 주소로 보낼 수 있다
       if (!same(getCookie(c, PASS) ?? '', pass) || !forFilm(method, at) || (!reading && c.req.header('x-app') !== '1')) throw shut();
-      await next();
+      if (!at.startsWith('/api')) { await next(); return protect(c); }
+      // 어느 구간을 그리는 화면인지 보고, 그 구간의 주인이 되어 그 영상의 것만 연다
+      const key = getCookie(c, ROOM) ?? '', room = ownerOf(key);
+      if (!room || (at !== `/api/render/${key}` && !at.startsWith(`/api/media/${room.project}/`))) throw shut();
+      await inAccount(room.who, next);
       return protect(c);
     }
     const origin = c.req.header('origin'), site = c.req.header('sec-fetch-site');
-    const safe = url !== null && host.toLowerCase() === url.host && (origin === undefined || origin === url.origin) && (site === undefined || site === 'same-origin' || (reading && !at.startsWith('/api') ? true : site === 'none' && reading)) && (reading || c.req.header('x-app') === '1');
+    // 남의 사이트에서 넘어오는 /api는 Google에서 돌아오는 화면 이동 하나뿐이다
+    const back = at === BACK && method === 'GET' && ['navigate', undefined].includes(c.req.header('sec-fetch-mode')) ? login.back : undefined;
+    const safe = url !== null && host.toLowerCase() === url.host && (origin === undefined || origin === url.origin) && (site === undefined || site === 'same-origin' || (reading && (back || !at.startsWith('/api')) ? true : site === 'none' && reading)) && (reading || c.req.header('x-app') === '1');
     if (!safe) throw shut();
     // https로 온 것을 프록시가 풀어서 넘긴다. http로 들어왔다면 비밀번호와 쿠키가 그대로 보이므로 옮긴다
     if (url.protocol === 'https:' && c.req.header('x-forwarded-proto') === 'http') {
       if (!reading) throw shut();
       return c.redirect(`${url.origin}${at}`, 308);
     }
-    // 화면의 파일에는 이용자의 것이 없다. /api로 시작하는 것은 로그인 하나만 빼고 모두 로그인해야 한다
-    if (at.startsWith('/api') && at !== LOGIN) {
+    // 로그인 부품의 다른 주소는 열지 않는다. 로그인했어도 없는 주소다
+    if (!back && (at === PARTS || at.startsWith(`${PARTS}/`))) throw new AppError('not_found', '없는 주소입니다', '화면을 새로 고쳐 주세요.');
+    // 화면의 파일에는 이용자의 것이 없다. /api로 시작하는 것은 로그인하는 주소만 빼고 모두 로그인해야 한다
+    const shown = isExample(at);
+    if (at.startsWith('/api') && !shown && at !== LOGIN && !back && !(at === GOOGLE && login.start)) {
       const who = await login.who(c);
-      if (!who) throw new AppError('signed_out', '로그인이 필요합니다', '비밀번호를 입력해 로그인해 주세요.');
+      if (!who) throw new AppError('signed_out', '로그인이 필요합니다', login.start ? 'Google로 로그인해 주세요.' : '비밀번호를 입력해 로그인해 주세요.');
+      if (isLeaving(who.account) && at !== ACCOUNT) throw new AppError('busy', '계정을 삭제하는 중입니다', '끝나면 첫 화면으로 돌아갑니다.');
       c.set('who', who);
     }
+    const who = c.get('who') as Who | undefined;
     if (at === '/render.html') throw new AppError('not_found', '없는 주소입니다', '화면을 새로 고쳐 주세요.');
     if (!reading && isClosing()) throw CLOSING;
-    await next();
+    // 누구인지는 로그인 기록에서만 정한다. 로그인하지 않은 요청에는 사람을 정하지 않아, 자료를 열려고 하면 멈춘다
+    if (back) c.res = await back(c);
+    else if (!shown || !(await openedExample(c, next))) await (who ? inAccount(who.account, () => (reading ? next() : whileAnswering(who.account, next))) : next());
     protect(c);
+    if (who) c.header(WHO, print('who', who.account.id));
     c.header('x-robots-tag', 'noindex, nofollow');
     c.header('cross-origin-opener-policy', 'same-origin');
     if (url.protocol === 'https:') c.header('strict-transport-security', 'max-age=31536000');
     if (at.startsWith('/api') && !c.res.headers.has('cache-control')) c.header('cache-control', 'no-store');
+    // 사진과 영상은 잠깐 남겨 두되 로그인마다 따로 찾게 한다. 로그아웃하지 않고 기한이 끝난 뒤 다른 사람이 로그인해도 앞사람의 것이 나오지 않는다
+    if (at.startsWith('/api')) c.header('vary', 'cookie', {append: true});
   };
 }
 const shut = () => new AppError('blocked', '이 주소에서 온 요청은 받지 않습니다', '주소창에 사이트의 주소를 직접 입력해 열어 주세요.');
@@ -204,10 +250,22 @@ function api({ports, jobs, site, openFolder = site ? noFolder : openInExplorer}:
   /** 이 PC에서 켠 것에는 로그인이 없다 */
   const door = () => { if (!site) throw new AppError('not_found', '없는 주소입니다', '화면을 새로 고쳐 주세요.'); return site.login; };
   return new Hono<Env>()
-    .get('/login', async (c) => c.json({in: !site || (await site.login.who(c)) !== null}))
+    // how는 로그인 화면에 무엇을 보일지다. me는 로그인한 사람 자신에게만 간다
+    .get('/login', async (c) => {
+      const who = site ? await site.login.who(c) : null;
+      return c.json({in: !site || who !== null, how: !site ? 'none' as const : site.login.start ? 'google' as const : 'password' as const, me: who && {name: who.name ?? null, email: who.email ?? null, /** 이 사이트의 운영자인가 */ owner: who.account.id === OWNER.id}});
+    })
+    // Google의 주소를 준다. 화면이 그 주소로 옮겨 가고, 끝나면 첫 화면으로 돌아온다
+    .post('/login/google', body(z.strictObject({/** 브라우저를 닫아도 로그인을 유지한다 */ keep: z.boolean()})), async (c) => {
+      const {start} = door();
+      if (!start) throw new AppError('not_found', '없는 주소입니다', '화면을 새로 고쳐 주세요.');
+      return c.json({url: await start(c, c.req.valid('json').keep)});
+    })
     .post('/login', async (c, next) => { if (!(Number(c.req.header('content-length')) <= 4096)) throw badInput(); await next(); }, body(z.strictObject({password: z.string().min(1).max(LONGEST * 2), /** 브라우저를 닫아도 로그인을 유지한다 */ keep: z.boolean()})), async (c) => {
       const {password, keep} = c.req.valid('json');
-      await door().enter(c, password, keep);
+      const {enter} = door();
+      if (!enter) throw new AppError('not_found', '없는 주소입니다', '화면을 새로 고쳐 주세요.');
+      await enter(c, password, keep);
       return c.json({ok: true});
     })
     .delete('/login', query(z.object({everywhere: z.literal('1').optional()})), async (c) => {
@@ -216,9 +274,23 @@ function api({ports, jobs, site, openFolder = site ? noFolder : openInExplorer}:
     })
     // 자료를 하나로 묶어 받는다. 비밀과 다시 만들 수 있는 것은 빠진다
     .get('/backup.tar', (c) => c.body(backupStream(), 200, {'content-type': 'application/x-tar', 'content-disposition': `attachment; filename="studio-backup-${new Date().toISOString().slice(0, 10)}.tar"`}))
-    .get('/home', (c) => c.json(home()))
-    .post('/open', (c) => { openFolder(PROJECTS); return c.json({ok: true}); })
-    .post('/projects', body(NewProject), (c) => {
+    // 회원이 자기 계정을 지운다. 되돌릴 수 없어 확인했다는 표시를 함께 받는다
+    .delete('/account', query(z.strictObject({sure: z.literal('1'), /** 음성 회사에 목소리가 남아도 지운다 */ anyway: z.literal('1').optional()})), async (c) => {
+      const {drop} = door(), who = c.get('who');
+      await removeAccount(who.account, drop ?? (() => {}), c.req.valid('query').anyway === '1', c.req.raw.signal);
+      c.header('clear-site-data', '"cache", "cookies", "storage"');
+      return c.json({ok: true});
+    })
+    // 로그인한 사람이 예시 영상을 자기 것으로 베낀다
+    .post('/example', oneMore, async (c) => {
+      if (!hasExample()) throw new AppError('not_found', '예시 영상이 없습니다', '화면을 새로 고쳐 주세요.');
+      const {id} = await copyExample();
+      tell(id);
+      return c.json({id});
+    })
+    .get('/home', (c) => c.json({...home(), /** 둘러볼 예시 영상의 번호 */ example: hasExample() ? EXAMPLE_ID : null}))
+    .post('/open', (c) => { openFolder(projectsHome()); return c.json({ok: true}); })
+    .post('/projects', oneMore, body(NewProject), (c) => {
       const {topic, format} = c.req.valid('json'), {id} = newProject(topic, format);
       tell(id);
       return c.json({id});
@@ -236,10 +308,10 @@ function api({ports, jobs, site, openFolder = site ? noFolder : openInExplorer}:
       if (before.voice.speed !== project.voice.speed || before.voice.pitch !== project.voice.pitch) retune(p).catch((e: unknown) => console.error(e));
       return c.json({project, /** 바꾸기 전의 세부 항목 */ was: before.brief});
     })
-    .post('/projects/:p/copy', inPath, async (c) => {
+    .post('/projects/:p/copy', inPath, oneMore, async (c) => {
       const {p} = c.req.valid('param');
       assertIdle(p);
-      const {id} = await copyProject(p);
+      const {id} = await whileWriting(p, async () => { const done = await holdCopy(projectDir(p)); try { return await copyProject(p); } finally { done(); } });
       tell(id);
       return c.json({id});
     })
@@ -257,7 +329,7 @@ function api({ports, jobs, site, openFolder = site ? noFolder : openInExplorer}:
       tell(p);
       return c.json(shortsOf(p));
     })
-    .post('/projects/:p/shorts', inPath, body(z.strictObject({from: Id, to: Id, seen: From, title: z.string().max(100).nullable(), question: z.string().max(300).nullable(), first: ShortsLine.nullable(), last: ShortsLine.nullable()})), async (c) => {
+    .post('/projects/:p/shorts', inPath, oneMore, body(z.strictObject({from: Id, to: Id, seen: From, title: z.string().max(100).nullable(), question: z.string().max(300).nullable(), first: ShortsLine.nullable(), last: ShortsLine.nullable()})), async (c) => {
       const {p} = c.req.valid('param');
       // 음성을 다시 맞추거나 자료를 받는 중이면 반쪽 파일을 옮길 수 있다
       assertIdle(p);
@@ -271,7 +343,7 @@ function api({ports, jobs, site, openFolder = site ? noFolder : openInExplorer}:
       const {p} = c.req.valid('param');
       assertNoJob(p);
       if (site && c.req.valid('json').open) noFolder();
-      const {folder, names} = await keepFilm(p);
+      const {folder, names} = await whileWriting(p, () => keepFilm(p));
       if (c.req.valid('json').open) openFolder(folder); else assertZip(folder, names);
       return c.json({files: names.length});
     })
@@ -288,18 +360,25 @@ function api({ports, jobs, site, openFolder = site ? noFolder : openInExplorer}:
       tell(p);
       return c.json({ok: true});
     })
+    // 되돌릴 수 없다. 휴지통에 있는 것만 지운다
+    .delete('/trash/:p', inPath, async (c) => { await discardProject(c.req.valid('param').p); tell(c.req.valid('param').p); return c.json({ok: true}); })
+    .delete('/trash', async (c) => { for (const {id} of listTrash()) { await discardProject(id); tell(id); } return c.json({ok: true}); })
     .delete('/library/:p', inPath, (c) => {
       const {p} = c.req.valid('param');
+      if (site && !home().lost.some((v) => v.id === p)) throw new AppError('not_found', '없는 영상입니다', '화면을 새로 고쳐 주세요.');
       forget(p);
       tell(p);
       return c.json({ok: true});
     })
-    .post('/projects/:p/job', inPath, body(JobOptions.extend({kind: JobKind})), (c) => {
+    .post('/projects/:p/job', inPath, body(JobOptions.extend({kind: JobKind})), async (c) => {
       const {p} = c.req.valid('param'), {kind, ...options} = c.req.valid('json'), work = run[kind];
       readProject(p);
       if (!work) throw new AppError('not_ready', '아직 만들지 않은 기능입니다', '다음 버전에서 사용할 수 있습니다.');
       if (kind === 'render') assertCanFilm(p);
       if (kind === 'dub') assertNotReading(p);
+      // 금액을 묻기 전에 본다. 음성 회사가 읽는 것은 서버의 일이 거의 없어 횟수에 넣지 않는다
+      if (kind === 'render' || (kind === 'dub' && !readProject(p).voice.mine)) assertTurns();
+      if (['find', 'dub', 'compare'].includes(kind)) (await holdRoom())();
       withPermit(c.req.header('x-pay'), {p, kind, options}, planOf(p, kind, options), () => startJob(p, kind, work, options), [], kind === 'dub' ? toSay(p) : null);
       return c.json({ok: true}, 202);
     })
@@ -393,15 +472,15 @@ function api({ports, jobs, site, openFolder = site ? noFolder : openInExplorer}:
       tell(p);
       return c.json({ok: true});
     })
-    .post('/projects/:p/lines/:l/take', inside({l: Id}), async (c) => {
+    .post('/projects/:p/lines/:l/take', inside({l: Id}), room, async (c) => {
       const {p, l} = c.req.valid('param');
       assertNotReading(p, l);
-      await withPermit(c.req.header('x-pay'), {p, take: l}, [], () => retake(p, l), [], toSay(p, l));
+      await withPermit(c.req.header('x-pay'), {p, take: l}, [], () => retake(p, l, c.req.raw.signal), [], toSay(p, l));
       return c.json({ok: true});
     })
     .patch('/projects/:p/voice', inPath, body(z.strictObject({line: Id, take: Id})), async (c) => {
       const {p} = c.req.valid('param'), {line: l, take} = c.req.valid('json');
-      await pickTake(p, l, take);
+      await whileWriting(p, () => pickTake(p, l, take));
       tell(p);
       return c.json({ok: true});
     })
@@ -447,15 +526,15 @@ function api({ports, jobs, site, openFolder = site ? noFolder : openInExplorer}:
       tell(p);
       return c.json({ok: true});
     })
-    .post('/projects/:p/scenes/:s/pick', inside({s: Id}), body(z.strictObject({media: Id, at: z.number().min(0).max(60).optional()})), async (c) => {
+    .post('/projects/:p/scenes/:s/pick', inside({s: Id}), room, body(z.strictObject({media: Id, at: z.number().min(0).max(60).optional()})), async (c) => {
       const {p, s} = c.req.valid('param'), {media, at} = c.req.valid('json');
       assertNoJob(p);
-      await putMedia(p, s, media, at);
+      await whileWriting(p, () => putMedia(p, s, media, at, c.req.raw.signal));
       tell(p);
       return c.json({ok: true});
     })
     // 유료 AI로 이미지와 영상 클립을 만든다. 금액을 확인해야 시작하고, 바로 답한 뒤 뒤에서 만든다
-    .post('/projects/:p/makes', inPath, body(z.strictObject({makes: z.array(MakeAsk).min(1).max(LIMITS.makes)})), (c) => {
+    .post('/projects/:p/makes', inPath, room, body(z.strictObject({makes: z.array(MakeAsk).min(1).max(LIMITS.makes)})), (c) => {
       const {p} = c.req.valid('param'), list = readyMakes(p, c.req.valid('json').makes);
       withPermit(c.req.header('x-pay'), {p, list}, [], () => { startMakes(p, list).catch((e: unknown) => console.error(e)); }, list);
       return c.json({ok: true}, 202);
@@ -495,11 +574,12 @@ function api({ports, jobs, site, openFolder = site ? noFolder : openInExplorer}:
       tell(p);
       return c.json(made);
     })
-    .put('/projects/:p/images', inPath, async (c) => {
+    .put('/projects/:p/images', inPath, upload, async (c) => {
       const {p} = c.req.valid('param');
       readProject(p);
       if (Number(c.req.header('content-length') ?? Infinity) > 5 * 1024 * 1024) throw new AppError('bad_file', '파일이 너무 큽니다', '5MB보다 작은 이미지를 올려 주세요.');
-      return c.json({file: await addImage(p, Buffer.from(await c.req.arrayBuffer()))});
+      const bytes = Buffer.from(await c.req.arrayBuffer());
+      return c.json({file: await whileWriting(p, () => addImage(p, bytes))});
     })
     .post('/projects/:p/search', inPath, body(z.strictObject({q: z.string().trim().min(1).max(100)})), async (c) => {
       const {p} = c.req.valid('param'), groups = await searchFor(p, c.req.valid('json').q);
@@ -508,8 +588,8 @@ function api({ports, jobs, site, openFolder = site ? noFolder : openInExplorer}:
     })
     .get('/projects/:p/waves', inPath, (c) => c.json({lines: wavesOf(c.req.valid('param').p)}))
     .get('/projects/:p/maps/:m', inside({m: Id}), (c) => {
-      const {p, m} = c.req.valid('param'), drawn = readPart(p, 'media').media.find((x) => x.id === m)?.drawn;
-      return c.json({shape: (drawn && 'region_at' in drawn && mapShapeOf(drawn)) || null});
+      const {p, m} = c.req.valid('param'), made = readPart(p, 'media').media.find((x) => x.id === m);
+      return c.json({shape: (made && mapOf(made)) ?? null});
     })
     .patch('/projects/:p/media/:m', inside({m: Id}), body(z.strictObject({keep: z.boolean(), /** 이용 조건을 확인하고 쓰기로 했다 */ allowed: z.boolean(), /** 완성 영상에 "AI로 만든 이미지"를 적는가 */ label: z.boolean()}).partial()), (c) => {
       const {p, m} = c.req.valid('param'), {label, ...change} = c.req.valid('json');
@@ -517,14 +597,14 @@ function api({ports, jobs, site, openFolder = site ? noFolder : openInExplorer}:
       tell(p);
       return c.json({ok: true});
     })
-    .post('/projects/:p/media', inPath, body(z.strictObject({url: z.url().max(2000)})), async (c) => {
-      const {p} = c.req.valid('param'), {id} = await addFromUrl(p, c.req.valid('json').url);
+    .post('/projects/:p/media', inPath, room, body(z.strictObject({url: z.url().max(2000)})), async (c) => {
+      const {p} = c.req.valid('param'), {id} = await whileWriting(p, () => addFromUrl(p, c.req.valid('json').url));
       tell(p);
       return c.json({id});
     })
     // 파일은 그대로 보낸다. 묶음 양식(multipart)은 통째로 메모리에 올라간다(docs/11 3장)
     // 적은 것은 주소에 담는다. 본문은 파일 그대로라 메모리에 올리지 않고 받는다
-    .put('/projects/:p/sounds', inPath, query(z.object({kind: z.enum(['music', 'effect']), allowed: z.literal('1'), info: z.string().max(4000)})), async (c) => {
+    .put('/projects/:p/sounds', inPath, upload, query(z.object({kind: z.enum(['music', 'effect']), allowed: z.literal('1'), info: z.string().max(4000)})), async (c) => {
       const {p} = c.req.valid('param'), {kind, info} = c.req.valid('query'), told = SoundInfo.safeParse(jsonOf(info));
       if (!c.req.raw.body || !told.success) throw badInput();
       const made = await whileWriting(p, () => addSound(p, c.req.raw.body as unknown as NodeStream<Uint8Array>, kind, told.data, c.req.raw.signal));
@@ -537,10 +617,10 @@ function api({ports, jobs, site, openFolder = site ? noFolder : openInExplorer}:
       tell(p);
       return c.json(all(p));
     })
-    .put('/projects/:p/sounds/:s/proof', inside({s: Id}), async (c) => {
+    .put('/projects/:p/sounds/:s/proof', inside({s: Id}), upload, async (c) => {
       const {p, s} = c.req.valid('param');
       if (!c.req.raw.body) throw badInput();
-      await whileWriting(p, () => addProof(p, s, c.req.raw.body as unknown as NodeStream<Uint8Array>));
+      await whileWriting(p, () => addProof(p, s, c.req.raw.body as unknown as NodeStream<Uint8Array>, c.req.raw.signal));
       tell(p);
       return c.json({ok: true});
     })
@@ -558,10 +638,10 @@ function api({ports, jobs, site, openFolder = site ? noFolder : openInExplorer}:
       return c.json({lufs: await voiceLoudness(ready).catch((e: unknown) => { console.error(e); return null; })});
     })
     // tool과 scene이 있으면 이용자가 밖의 AI로 만들어 온 것이다. 그 장면의 주문 글을 함께 기록한다
-    .put('/projects/:p/files', inPath, query(z.object({name: z.string().max(200), allowed: z.enum(['0', '1']), credit: z.string().trim().max(120).default(''), tool: AiMade.shape.tool.optional(), scene: Id.optional()})), async (c) => {
+    .put('/projects/:p/files', inPath, upload, query(z.object({name: z.string().max(200), allowed: z.enum(['0', '1']), credit: z.string().trim().max(120).default(''), tool: AiMade.shape.tool.optional(), scene: Id.optional()})), async (c) => {
       const {p} = c.req.valid('param'), {name, allowed, credit, tool, scene} = c.req.valid('query'), ai = tool && scene ? madeOutside(p, scene, tool) : undefined;
       if (!c.req.raw.body || Boolean(tool) !== Boolean(scene)) throw badInput();
-      const {id} = await addFile(p, c.req.raw.body as NodeStream, {title: name, allowed: allowed === '1', credit, ai});
+      const {id} = await whileWriting(p, () => addFile(p, c.req.raw.body as NodeStream, {title: name, allowed: allowed === '1', credit, ai}, c.req.raw.signal));
       tell(p);
       return c.json({id});
     })
@@ -574,7 +654,8 @@ function api({ports, jobs, site, openFolder = site ? noFolder : openInExplorer}:
     .get('/media/:p/keep.zip', inPath, async (c) => {
       const {p} = c.req.valid('param');
       assertNoJob(p);
-      const {folder, names} = await keepFilm(p), {size, body} = await zipOf(folder, names, fileTitle(p));
+      // 읽는 주소지만 폴더에 파일을 쓴다. 계정을 지우거나 영상을 옮기는 일이 끝나기를 기다리게 한다
+      const {size, body} = await whileWriting(p, async () => { const {folder, names} = await keepFilm(p); return zipOf(folder, names, fileTitle(p)); });
       return c.body(body, 200, {'content-type': 'application/zip', 'content-length': String(size), 'content-disposition': attachment(p, '.zip')});
     })
     // 숨은 화면만 쓴다. key는 구간마다 바뀌는 암호다
@@ -606,7 +687,7 @@ function api({ports, jobs, site, openFolder = site ? noFolder : openInExplorer}:
     })
     // 내 목소리. 녹음을 밖으로 보내는 것은 clones 하나뿐이고, 확인했다는 표시 둘이 없으면 받지 않는다
     .get('/my-voices', (c) => c.json(myVoices()))
-    .put('/my-voices', query(MyVoice.pick({name: true, owner: true, source: true, script: true}).extend({/** 내 목소리이거나 허락받았다 */ agreed: z.literal('1')})), async (c) => {
+    .put('/my-voices', upload, query(MyVoice.pick({name: true, owner: true, source: true, script: true}).extend({/** 내 목소리이거나 허락받았다 */ agreed: z.literal('1')})), async (c) => {
       const {agreed: _, ...about} = c.req.valid('query'), {body} = c.req.raw;
       if (!body) throw badInput();
       return c.json(await addVoice(body as NodeStream<Uint8Array>, about, c.req.raw.signal));
@@ -623,7 +704,7 @@ function api({ports, jobs, site, openFolder = site ? noFolder : openInExplorer}:
       return c.json({ok: true});
     })
     .get('/my-voices/:v/try/:maker/:model', zValidator('param', ReaderIn.extend({v: MyVoiceId}), (r) => { if (!r.success) throw badInput(); }), (c) => { const {v, ...reader} = c.req.valid('param'); voiceOf(v); return sendFile(tryFile(v, reader), c.req.header('range')); })
-    .get('/voices/:speaker', zValidator('param', z.object({speaker: z.coerce.number().int().min(0).max(9)}), (r) => { if (!r.success) throw badInput(); }), async (c) => sendFile(await sample(c.req.valid('param').speaker), c.req.header('range')))
+    .get('/voices/:speaker', zValidator('param', z.object({speaker: z.coerce.number().int().min(0).max(9)}), (r) => { if (!r.success) throw badInput(); }), async (c) => sendFile(await sample(c.req.valid('param').speaker, c.req.raw.signal), c.req.header('range')))
     // 내 글이나 이전 대본의 구조. AI를 부르지 않고 센다
     .post('/shape', body(z.union([z.strictObject({text: z.string().min(1).max(60_000)}), z.strictObject({project: ProjectId})])), (c) => {
       const json = c.req.valid('json');
@@ -646,6 +727,7 @@ function api({ports, jobs, site, openFolder = site ? noFolder : openInExplorer}:
     // 받아서 재고 지운다. 저장하는 것은 없고, 화면을 떠나면 멈춘다
     .put('/templates/video', query(z.object({allowed: z.literal('1')})), async (c) => {
       if (!c.req.raw.body) throw badInput();
+      assertFile(Number(c.req.header('content-length')) || null);
       return c.json(await measureVideo(c.req.raw.body as unknown as NodeStream<Uint8Array>, Number(c.req.header('content-length')) || null, c.req.raw.signal));
     })
     // 내려받지 않는다. 주소를 Gemini 무료에 보내 읽은 것만 돌려준다
@@ -659,7 +741,7 @@ function api({ports, jobs, site, openFolder = site ? noFolder : openInExplorer}:
     .delete('/templates/:t', inTemplate, (c) => { removeTemplate(c.req.valid('param').t); return c.json(templates()); })
     .post('/templates/:t/use', inTemplate, (c) => { useTemplate(c.req.valid('param').t); return c.json(templates()); })
     .get('/templates/:t/image/:file', (c) => sendFile(templateImage(c.req.param('t'), c.req.param('file')), c.req.header('range')))
-    .get('/settings', async (c) => c.json({settings: readSettings(), pixabay: pixabayKey() !== null, ai: aiSetup(), voice: hasVoiceModel(), storage: await storage()}))
+    .get('/settings', async (c) => c.json({settings: readSettings(), pixabay: pixabayKey() !== null, ai: aiSetup(), voice: hasVoiceModel(), storage: await storage(), /** 회원의 한도와 지금 쓴 양. 운영자와 이 PC에는 없다 */ limits: await limitsNow(), /** 휴지통을 저절로 비우는 날. 이 PC에서는 비우지 않는다 */ trash_days: site ? TRASH_DAYS : null}))
     .patch('/settings', body(SettingsPatch), (c) => {
       const settings = {...readSettings(), ...c.req.valid('json')};
       writeSettings(settings);
@@ -680,11 +762,11 @@ function api({ports, jobs, site, openFolder = site ? noFolder : openInExplorer}:
     .post('/usage/refresh', async (c) => c.json({plan: await refreshPlan()}))
     .get('/events', (c) => streamSSE(c, async (stream) => {
       // 로그아웃하거나 기한이 끝나면 열려 있던 알림도 끊는다
-      const who = c.get('who'), end = Promise.withResolvers<void>(), ok = () => { const yes = !site || site.login.alive(who); if (!yes) end.resolve(); return yes; };
+      const who = c.get('who'), me = account(), end = Promise.withResolvers<void>(), ok = () => { const yes = !site || site.login.alive(who); if (!yes) end.resolve(); return yes; };
       const send = (n: News) => { if (ok()) void stream.writeSSE({data: JSON.stringify(n)}); };
       // 붙는 순간 지금 상태를 통째로 보낸다. 그래서 끊긴 사이의 알림을 따로 모아 두지 않는다
-      send(news());
-      const leave = listen(send), beat = setInterval(() => { if (ok()) void stream.write(': \n\n'); }, 25_000);
+      send(news(me));
+      const leave = listen(me, send), beat = setInterval(() => { if (ok()) void stream.write(': \n\n'); }, 25_000);
       stream.onAbort(() => end.resolve());
       await end.promise;
       clearInterval(beat);
@@ -697,9 +779,13 @@ export type Api = ReturnType<typeof api>;
 export function createApp(options: AppOptions) {
   const app = new Hono<Env>(), pass = randomBytes(32).toString('hex'), {site} = options;
   if (SERVER_MODE !== Boolean(site)) throw new Error('서버 모드의 설정이 맞지 않습니다');
+  // 글로 된 것만 줄여 보낸다. 영상과 사진은 이미 줄어 있고, 알림은 모아 두면 늦게 닿고, 백업은 커서 서버가 오래 걸린다
+  if (site) app.use(compress({contentTypeFilter: /^(text\/(?!event-stream)|application\/(json|javascript)|image\/svg\+xml)/}));
   app.use(site ? siteGate(site, pass) : gate(options.ports));
   app.onError((e, c) => {
     if (isFull(e)) return c.json({error: FULL.body}, FULL.status);
+    // 이용자가 기다리다 떠난 것은 고장이 아니다. 답을 받을 사람도 없다
+    if (c.req.raw.signal.aborted && e === c.req.raw.signal.reason) e = new AppError('changed', '요청을 취소했습니다', '다시 시도해 주세요.');
     if (!(e instanceof AppError) && !(e instanceof HTTPException && e.status < 500)) console.error(e);
     const known = e instanceof AppError ? e : e instanceof HTTPException && e.status < 500 ? badInput() : new AppError('broken', '작업실에서 오류가 났습니다', '다시 시도해 주세요. 계속되면 작업실을 껐다 켜 주세요.');
     // 막힌 요청의 답도 어디에 남겨 두지 않는다
@@ -710,14 +796,17 @@ export function createApp(options: AppOptions) {
   // 가장 긴 대본(600문장)도 2MB쯤이다. 올리는 파일은 JSON이 아니고 저마다 한도가 있다
   const small = bodyLimit({maxSize: 8 * 1024 ** 2, onError: () => { throw new AppError('too_large', '보낸 내용이 너무 큽니다', '내용을 나눠 저장해 주세요.'); }});
   app.use('/api/*', (c, next) => (c.req.header('content-type')?.toLowerCase().includes('json') ? small(c, next) : next()));
+  // 영상의 주소는 보낸 내용을 보기 전에 이 사람의 것인지부터 본다. 새 주소를 만들며 확인을 빠뜨려도 남의 번호는 여기서 "없는 영상"이 된다
+  if (site) app.use('/api/projects/:p/*', async (c, next) => { projectDir(c.req.param('p')); await next(); });
   app.route('/api', api(options, pass));
   // 화면이 서버 모드인지 처음부터 알게 표시를 넣는다
   if (site) {
     const page = fs.readFileSync(path.join(DIST, 'index.html'), 'utf8').replace('<head>', '<head>\n<meta name="site" content="server">');
     app.use(async (c, next) => (c.req.path === '/render.html' || /^\/(assets\/[^/]+|[\w-]+\.(?:svg|js))$/.test(c.req.path) ? next() : c.html(page, 200, {'cache-control': 'no-cache'})));
   }
-  app.use(serveStatic({root: DIST}));
+  // 이름에 내용의 지문이 들어 있어 바뀌면 이름도 바뀐다. 이용자의 것이 없는 이 파일들만 오래, 누구나 나눠 쓰게 둔다
+  app.use(serveStatic({root: DIST, onFound: (file, c) => { if (/[\\/]assets[\\/][^\\/]+$/.test(file)) c.header('cache-control', 'public, max-age=31536000, immutable'); }}));
   // 화면 안의 주소로 바로 열거나 새로 고쳐도 같은 화면이 나온다
-  app.get('*', serveStatic({root: DIST, path: 'index.html'}));
+  app.get('*', serveStatic({root: DIST, path: 'index.html', onFound: (_file, c) => { c.header('cache-control', 'no-cache'); }}));
   return app;
 }

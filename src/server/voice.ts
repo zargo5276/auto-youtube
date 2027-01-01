@@ -3,8 +3,10 @@ import fs from 'node:fs';
 import path from 'node:path';
 import sherpa from 'sherpa-onnx-node';
 import {ff, normalize} from './ffmpeg.ts';
+import {own} from './account.ts';
 import {AppError, DATA, editPart, patchProject, print, projectDir, readBefore, readPart, readProject, readSettings, sha256} from './files.ts';
-import {assertNoJob, busy, tell, whileWriting, type Work} from './jobs.ts';
+import {inHeavy} from './heavy.ts';
+import {assertNoJob, busy, heavyPart, tell, whileWriting, type Work} from './jobs.ts';
 import {reviewScript, splitScenes} from './story.ts';
 import {assertReader, speakMine, talk, TRY, tryFile, voiceOf} from './my-voices.ts';
 import {readerName, type Reader} from '../models.ts';
@@ -115,13 +117,13 @@ function assertVoice({mine}: Voice) { if (mine) assertReader(mine.id, mine); els
 const folderOf = (id: string) => path.join(projectDir(id), 'voice');
 
 /** 속도와 높낮이를 적용한 파일. AI를 다시 부르지 않는다. 바꾸지 않았으면 만든 음성을 그대로 쓴다 */
-async function tune(id: string, take: {id: string; file: string; seconds: number}, {speed, pitch}: {speed: number; pitch: number}) {
+async function tune(id: string, take: {id: string; file: string; seconds: number}, {speed, pitch}: {speed: number; pitch: number}, signal?: AbortSignal) {
   const from = print(take.id, speed, pitch), dir = folderOf(id);
   if (speed === 1 && pitch === 0) return {file: take.file, seconds: take.seconds, from};
   const file = `${take.id}-${from.slice(0, 6)}.wav`, full = path.join(dir, file), rate = sherpa.readWave(path.join(dir, take.file)).sampleRate, up = 2 ** (pitch / 12);
   if (!fs.existsSync(full)) {
     const part = `${full.slice(0, -4)}.part.wav`;
-    await ff('ffmpeg', ['-y', '-v', 'error', '-i', path.join(dir, take.file), '-af', `asetrate=${Math.round(rate * up)},aresample=${rate},atempo=${(speed / up).toFixed(6)}`, '-c:a', 'pcm_s16le', part]);
+    await ff('ffmpeg', ['-y', '-v', 'error', '-i', path.join(dir, take.file), '-af', `asetrate=${Math.round(rate * up)},aresample=${rate},atempo=${(speed / up).toFixed(6)}`, '-c:a', 'pcm_s16le', part], {signal});
     fs.renameSync(part, full);
   }
   const {samples, sampleRate} = sherpa.readWave(full);
@@ -141,7 +143,7 @@ async function readLine(id: string, lineId: string, signal?: AbortSignal) {
   }), take = {id: takeId, file, seconds, from, made: new Date().toISOString()};
   // 회사가 읽은 것은 그쪽에서 센다
   if (!voice.mine) record({project: id, tool: 'voice', task: 'dub', role: null, ok: true, count: 1, chars: text.length, seconds, took: (Date.now() - started) / 1000});
-  const out = await tune(id, take, readProject(id).voice);
+  const out = await tune(id, take, readProject(id).voice, voice.mine ? undefined : signal);
   editPart(id, 'voice', ({lines}) => {
     // 읽는 사이에 같은 문장을 또 읽었을 수 있다
     const now = lines.find((v) => v.line_id === lineId)?.takes.filter((t) => t.from === from).slice(-2) ?? [];
@@ -165,15 +167,18 @@ export function toSay(id: string, lineId?: string): ToSay | null {
 }
 
 /** 지금 하나씩 읽고 있는 문장. 읽는 사이에 전체 더빙이나 같은 문장을 또 시작하면 요금이 두 번 나간다 */
-const reading = new Set<string>();
+const reading = new Set<string>(), readKey = (id: string, lineId: string) => `${own(id)} ${lineId}`;
 export function assertNotReading(id: string, lineId?: string) {
   assertNoJob(id);
-  if (lineId ? reading.has(`${id} ${lineId}`) : [...reading].some((x) => x.startsWith(`${id} `))) throw busy();
+  if (lineId ? reading.has(readKey(id, lineId)) : [...reading].some((x) => x.startsWith(readKey(id, '')))) throw busy();
 }
-export async function retake(id: string, lineId: string) {
+/** 문장 하나를 다시 읽는다. signal은 이용자가 화면을 떠나 요청이 끊긴 것이다 */
+export async function retake(id: string, lineId: string, signal: AbortSignal) {
   assertNotReading(id, lineId);
-  reading.add(`${id} ${lineId}`);
-  try { await whileWriting(id, () => readLine(id, lineId)); } finally { reading.delete(`${id} ${lineId}`); }
+  const key = readKey(id, lineId);
+  reading.add(key);
+  // 회사가 읽는 것은 이 서버가 하는 일이 거의 없어 줄을 세우지 않는다. 시킨 순간 요금이 나가므로 화면을 떠나도 끝까지 받아 저장한다
+  try { await whileWriting(id, () => (readProject(id).voice.mine ? readLine(id, lineId) : inHeavy(() => readLine(id, lineId, signal), {signal, once: true}))); } finally { reading.delete(key); }
   tell(id);
 }
 
@@ -207,11 +212,16 @@ export async function runDub(work: Work) {
     throw new AppError('not_ready', '검토에서 수정할 문장을 찾아 더빙을 멈췄습니다', '표시한 문장을 고치거나 그대로 사용을 누른 뒤 다시 시작해 주세요.');
   }
   await splitScenes(work);
+  const reads = () => readAll(work);
+  await (readProject(id).voice.mine ? reads() : heavyPart(work, 'dub', reads));
+  clean(id);
+}
+async function readAll({project: id, signal, step}: Work) {
   const {lines} = readPart(id, 'script');
   let made = 0;
   for (const [i, line] of lines.entries()) {
     signal.throwIfAborted();
-    work.step('더빙', i, lines.length);
+    step('더빙', i, lines.length);
     if (isRead(id, line.id)) continue;
     await readLine(id, line.id, signal).catch((e: unknown) => {
       if (!(e instanceof AppError)) throw e;
@@ -219,9 +229,8 @@ export async function runDub(work: Work) {
     });
     made++;
   }
-  work.step('더빙', lines.length, lines.length);
+  step('더빙', lines.length, lines.length);
   await retune(id);
-  clean(id);
 }
 
 /** 쓰지 않는 음성 파일을 지운다 */
@@ -232,10 +241,11 @@ function clean(id: string) {
 }
 
 /** 목소리 견본. 한 번 만들면 다시 쓴다 */
-export async function sample(speaker: number) {
+export async function sample(speaker: number, signal: AbortSignal) {
   const file = path.join(DATA, 'cache', `voice-${speaker}.wav`);
   fs.mkdirSync(path.dirname(file), {recursive: true});
-  if (!fs.existsSync(file)) await read('안녕하세요. 이 목소리로 대본을 처음부터 끝까지 읽어 드립니다.', speaker, file);
+  // 줄에서 기다리는 사이에 앞사람이 같은 견본을 만들었을 수 있다
+  if (!fs.existsSync(file)) await inHeavy(async () => { if (!fs.existsSync(file)) await read('안녕하세요. 이 목소리로 대본을 처음부터 끝까지 읽어 드립니다.', speaker, file, signal); }, {signal, once: true});
   return file;
 }
 

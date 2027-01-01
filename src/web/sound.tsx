@@ -36,7 +36,7 @@ export function SoundDialog({kind, file, old, onClose, onDone}: {kind: Sound['ki
     if (made) { await onDone(made.id, made.unsure); onClose(); } else setBusy(false);
   };
   return (
-    <Dialog title={old ? `${name}의 출처 고치기` : `${name}의 출처`} width={560} onClose={close} foot={<><Button look="primary" icon="check" disabled={busy || checking || !allowed || no !== null || badUrl || !info.received} onClick={save}>{old ? '저장' : `${name} 넣기`}</Button><Button onClick={close}>{busy && !old ? '올리기 취소' : '취소'}</Button>{busy && <><Spinner /><span className={ui.s}>{old ? '저장하는 중' : '파일을 읽고 크기를 재는 중'}</span></>}</>}>
+    <Dialog title={old ? `${name}의 출처 고치기` : `${name}의 출처`} width={560} onClose={close} foot={<><Button look="primary" icon="check" disabled={busy || checking || !allowed || no !== null || badUrl || !info.received} onClick={save}>{old ? '저장' : `${name} 넣기`}</Button><Button onClick={close}>{busy && !old ? '올리기 취소' : '취소'}</Button>{busy && <><Spinner told /><span className={ui.s}>{old ? '저장하는 중' : '파일을 읽고 크기를 재는 중'}</span></>}</>}>
       {file && <p className={ui.s}>{file.name.normalize('NFC')}</p>}
       {failed && <div style={{margin: '10px 0'}}><Notice tone="bad" icon="warn" title={failed.message}>{failed.next}</Notice></div>}
       {again && <div style={{margin: '10px 0'}}><Notice title="전에 올린 파일입니다">그때 적은 출처를 채웠습니다. 고치면 그 내용이 바뀝니다.</Notice></div>}

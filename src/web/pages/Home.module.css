@@ -1,39 +1,58 @@
 .page{overflow:auto;background:var(--work);padding:22px 28px 32px}
-.make{display:grid;grid-template-columns:minmax(0,1fr) auto auto;gap:10px;align-items:center;border:1.5px solid var(--strong);border-radius:8px;padding:7px 8px 7px 16px;background:var(--work)}
+.inner{max-width:1180px}
+.make{display:grid;grid-template-columns:minmax(0,1fr) auto auto;gap:10px;align-items:center;border:1.5px solid var(--strong);border-radius:6px;padding:7px 8px 7px 16px;background:var(--work)}
 .make:focus-within{border-color:var(--pri);box-shadow:inset 0 0 0 1px var(--pri),0 0 0 3px var(--glow)}
 .make input{border:0;outline:0;font-size:17px;min-width:0;height:40px;background:none}
 .make input::placeholder{color:var(--hint);opacity:1}
 .big{padding:12px 12px 12px 20px}
 
-/* 최근에 작업한 영상 */
-.latest{display:grid;grid-template-columns:minmax(0,1.12fr) minmax(0,1fr);border-radius:8px;overflow:hidden;border:1px solid var(--line);margin-top:22px;background:var(--pane)}
-.screen{position:relative;background:var(--stage);color:var(--on-dark-sub);aspect-ratio:16/9;display:grid;place-content:center;justify-items:center;gap:8px;text-align:center;text-decoration:none}
+/* 방금 시작한 영상 한 줄 */
+.started{display:flex;align-items:center;gap:14px;margin-top:14px;padding:10px 8px 10px 16px;border:1px solid var(--line);border-radius:6px;background:var(--pane)}
+.started>div{flex:1;min-width:0;display:flex;align-items:baseline;gap:12px}
+.started h2{font-size:15px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.started div>span{color:var(--sub);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0;flex:0 1 auto}
+.started span b{font-weight:400}
+.go{display:flex;align-items:center;gap:2px;font-weight:600;white-space:nowrap}
+.go svg{width:16px;height:16px}
+
+/* 최근에 작업한 영상. 그림이 먼저고 상자로 묶지 않는다 */
+.hero{display:grid;grid-template-columns:minmax(0,460px) minmax(0,1fr);gap:32px;margin-top:22px;align-items:start}
+.screen{display:block;position:relative;background:var(--stage);aspect-ratio:16/9;border-radius:3px;overflow:hidden;transition:box-shadow .15s}
+.screen:hover{box-shadow:0 0 0 2px var(--strong)}
+.screen>span{position:absolute;right:6px;bottom:6px}
+.frames{display:flex;gap:2px;height:30px;margin-top:4px}
+.frames span{flex:1;min-width:0;background:var(--bone);overflow:hidden}
+.frames img{width:100%;height:100%;object-fit:cover}
 .picture{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;border-radius:inherit}
 .tall{left:50%;width:auto;aspect-ratio:9/16;transform:translateX(-50%);border-radius:0}
-.about{padding:20px 22px;display:flex;flex-direction:column;min-width:0}
-.about h1{margin-top:10px;overflow:hidden;display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical}
-.progress{margin-top:12px}
-.progress>span{display:block;height:6px;background:var(--line);border-radius:3px;overflow:hidden}
-.progress i{display:block;height:100%;background:var(--pri)}
+.about{display:grid;justify-items:start;gap:8px;min-width:0;padding-top:6px}
+.about h1{font-size:26px;line-height:1.3;overflow:hidden;display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical}
+.meta{color:var(--sub)}
+.now{color:var(--sub);max-width:520px}
+.now b{color:var(--ink)}
+.progress{width:min(320px,100%);height:6px;background:var(--line);border-radius:3px;overflow:hidden}
+.progress i{display:block;height:100%;background:var(--step-done)}
+.acts{display:flex;align-items:center;gap:8px;margin-top:10px}
+.shorts{margin-top:2px}
 
-.heading{display:flex;align-items:center;gap:12px;margin-top:26px}
-.from{display:flex;align-items:center;gap:6px;margin-top:6px;font-size:13px;color:var(--sub)}
-.from svg{width:15px;height:15px}
-.grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:18px 16px;margin-top:12px}
+.heading{display:flex;align-items:center;gap:12px;margin-top:30px}
+.from{margin-top:26px;font-size:13px;color:var(--sub)}
+.grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:20px 16px;margin-top:12px}
+.grid:empty{display:none}
 .asks{font-size:13px}
 .card{position:relative;min-width:0;align-self:start}
 .open{display:block;text-align:left;color:inherit;text-decoration:none}
-.open b,.lost b{display:block;margin-top:8px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.thumb{position:relative;aspect-ratio:16/9;border-radius:6px;background:var(--screen);color:var(--on-dark-sub);display:grid;place-items:center;transition:box-shadow .15s}
+.words{display:block;min-width:0;margin-top:8px}
+.words b{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.thumb{position:relative;aspect-ratio:16/9;border-radius:3px;background:var(--screen);color:var(--on-dark-sub);display:grid;place-items:center;transition:box-shadow .15s}
+.blank{background:var(--bone);color:var(--sub)}
 .open:hover .thumb{box-shadow:0 0 0 2px var(--strong)}
 .thumb>span{z-index:1;position:absolute;right:5px;bottom:5px}
-.missing{border:1.5px dashed var(--edge)}
+.missing{background:none;border:1px dashed var(--edge);color:var(--sub)}
 .line{display:block;font-size:13px;color:var(--sub);padding-right:28px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .bad{color:var(--bad)}
 .menu{position:absolute;right:0;bottom:-3px;width:28px;height:28px}
-.small{display:flex;gap:6px;margin-top:6px}
-.new{border:1.5px dashed var(--edge);border-radius:6px;aspect-ratio:16/9;background:none;display:grid;place-content:center;justify-items:center;gap:6px;width:100%;transition:background .1s}
-.new:hover{background:var(--pane);border-color:var(--ink)}
+.small{display:flex;flex-wrap:wrap;gap:6px;margin-top:6px}
 .list{width:100%;border-collapse:collapse;margin-top:8px}
 .list td,.list th{text-align:left;padding:8px 12px 8px 0;border-bottom:1px solid var(--line)}
 .list th{font-size:13px;color:var(--sub);font-weight:600}
@@ -53,10 +72,19 @@
 .pane>h2{height:46px;padding:0 16px;display:flex;align-items:center;border-bottom:1px solid var(--line);font-size:14px}
 .pane>div{overflow:auto;padding:14px 16px}
 .pane>p{border-top:1px solid var(--line);padding:10px 12px}
-.sample{border-radius:4px;overflow:hidden;aspect-ratio:16/9}
+.sample{border-radius:3px;overflow:hidden;aspect-ratio:16/9}
 .default{display:grid;grid-template-columns:20px minmax(0,1fr) auto;gap:12px;align-items:center;padding:7px 8px;border-radius:6px;margin:10px -8px 0;color:inherit;text-decoration:none}
 a.default:hover{background:var(--hov)}
 .default b,.default span span{display:block}
+
+/* 처음 홈의 예시. 그림을 먼저 두고 안에 든 것을 눌러 바로 열게 한다 */
+.first>.hero{margin-top:0;grid-template-columns:minmax(0,1fr) minmax(300px,1fr);gap:28px}
+.first>.own{margin:28px 0 2px;font-size:18px}
+.inside{list-style:none;padding:0;width:100%;border-top:1px solid var(--line);margin-top:4px}
+.inside li{border-bottom:1px solid var(--line)}
+.inside a{display:grid;grid-template-columns:20px minmax(0,1fr) auto;gap:12px;align-items:center;padding:8px 4px;color:inherit;text-decoration:none}
+.inside a:hover{background:var(--hov)}
+.inside b,.inside span span{display:block}
 
 /* 창 */
 .actions{display:grid;gap:6px}
@@ -66,7 +94,38 @@ a.default:hover{background:var(--hov)}
 .folder p+p{padding-left:28px}
 .points{list-style:none;padding:0}
 .points li{display:grid;grid-template-columns:20px minmax(0,1fr);gap:9px;padding:8px 0;border-bottom:1px solid var(--line)}
-.points svg{width:16px;height:16px;margin-top:2px;color:var(--pri)}
+.points svg{width:16px;height:16px;margin-top:2px;color:var(--sub)}
 
 @media(max-width:1340px){.two{grid-template-columns:minmax(0,1fr) 380px}}
-@media(max-height:780px){.page{padding-top:16px}.latest{margin-top:16px}}
+@media(max-height:780px){.page{padding-top:16px}.hero{margin-top:16px}.hero{grid-template-columns:minmax(0,416px) minmax(0,1fr)}}
+
+@media(max-width:760px){
+  .page{padding:16px 16px 32px}
+  .make{grid-template-columns:minmax(0,1fr) auto;padding:6px 6px 6px 14px}
+  .make input{grid-column:1/-1;height:44px}
+  .make button{min-height:38px}
+  .started{flex-wrap:wrap;gap:6px 10px;padding:12px 6px 6px 14px}
+  .started>div{flex:1 1 100%;order:1;display:block}
+  .started h2,.started div>span{white-space:normal}
+  .started div>span{display:block}
+  .started .go{order:2;flex:1;min-height:44px}
+  .started>button{order:3;width:44px;height:44px}
+  .hero{grid-template-columns:minmax(0,1fr);gap:14px}
+  .about h1{font-size:22px}
+  .acts{flex-wrap:wrap}
+  .acts button{height:44px;min-width:44px}
+  .heading{flex-wrap:wrap;gap:8px}
+  /* 편집과 쇼츠는 PC에서만 연다 */
+  .looks,.pc{display:none}
+  .grid{grid-template-columns:minmax(0,1fr);gap:14px}
+  .card:not(.lost) .open,.lost{display:grid;grid-template-columns:112px minmax(0,1fr);gap:12px}
+  .words{margin:0;padding-right:36px}
+  .words b{white-space:normal;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical}
+  .line{padding:0;white-space:normal}
+  .card .menu{bottom:auto;top:0;width:44px;height:44px;margin:-8px -8px 0 0}
+  .two{grid-template-columns:minmax(0,1fr);overflow:auto;align-content:start}
+  .first{padding:24px 16px;overflow:visible}
+  .first>.hero{grid-template-columns:minmax(0,1fr);gap:14px}
+  .how{grid-template-columns:minmax(0,1fr)}
+  .pane{border-left:0;border-top:1px solid var(--line)}
+}

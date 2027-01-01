@@ -3,8 +3,10 @@
 .s{font-size:13px;color:var(--sub)}
 .m{color:var(--sub)}
 .icon{width:18px;height:18px;flex:none;fill:none;stroke:currentColor;stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round;display:block}
-.spin{width:16px;height:16px;border-radius:50%;border:2px solid var(--scroll);border-top-color:var(--pri);animation:spin .8s linear infinite;flex:none}
+.spin{width:16px;height:16px;border-radius:50%;border:2px solid var(--scroll);border-top-color:var(--step-done);animation:spin .8s linear infinite;flex:none}
 @keyframes spin{to{transform:rotate(1turn)}}
+.spin i{display:none}
+@media(prefers-reduced-motion:reduce){.spin{width:auto;height:auto;border:0;border-radius:0}.spin i{display:inline;font-style:normal;font-size:13px;font-weight:400;color:var(--sub);white-space:nowrap}.told{display:none}}
 
 /* 버튼 */
 .button{display:inline-flex;align-items:center;justify-content:center;gap:7px;height:34px;padding:0 13px;border:1px solid var(--edge-soft);border-radius:6px;background:var(--work);font-weight:600;white-space:nowrap;transition:background .1s,border-color .1s,transform .07s}
@@ -29,11 +31,11 @@
 .link{border:0;background:none;padding:0;text-decoration:underline;text-underline-offset:3px;color:var(--prih)}
 
 /* 나란히 고르기: 바탕이 미끄러져 옮겨 간다 */
-.segmented{display:inline-grid;grid-auto-flow:column;grid-auto-columns:1fr;background:var(--seg);border-radius:7px;padding:3px;position:relative;isolation:isolate}
-.segmented button{border:0;background:none;height:28px;padding:0 12px;border-radius:5px;display:flex;align-items:center;justify-content:center;gap:6px;white-space:nowrap;color:var(--seg-ink);transition:color .15s}
+.segmented{display:inline-grid;grid-auto-flow:column;grid-auto-columns:1fr;background:var(--seg);border-radius:6px;padding:3px;position:relative;isolation:isolate}
+.segmented button{border:0;background:none;height:28px;padding:0 12px;border-radius:6px;display:flex;align-items:center;justify-content:center;gap:6px;white-space:nowrap;color:var(--seg-ink);transition:color .15s}
 .segmented button:hover{color:var(--ink);background:var(--seg-hov)}
 .segmented button[aria-pressed=true]{font-weight:600;color:var(--ink)}
-.segmented::before{content:"";position:absolute;z-index:-1;top:3px;bottom:3px;left:3px;width:calc((100% - 6px)/var(--count));background:var(--work);border-radius:5px;box-shadow:0 1px 2px var(--lift);transform:translateX(calc(100%*var(--at)));transition:transform .2s var(--mv)}
+.segmented::before{content:"";position:absolute;z-index:-1;top:3px;bottom:3px;left:3px;width:calc((100% - 6px)/var(--count));background:var(--work);border-radius:6px;box-shadow:0 1px 2px var(--lift);transform:translateX(calc(100%*var(--at)));transition:transform .2s var(--mv)}
 .wide{display:grid}
 .square{grid-auto-flow:row;grid-template-columns:1fr 1fr}
 .square::before{display:none}
@@ -50,9 +52,11 @@ textarea.input{display:block;resize:none;line-height:1.55}
 
 .tag{display:inline-flex;align-items:center;gap:4px;font-size:13px;font-weight:600;line-height:20px;padding:0 6px;border-radius:3px;white-space:nowrap;background:var(--seg);color:var(--quiet)}
 .tag svg{width:13px;height:13px}
-.tagGood{background:var(--soft);color:var(--prih)}
+.tagGood{background:var(--seg);color:var(--ink)}
 .tagBad{background:var(--bad);color:var(--on-dark)}
-.tagAsk{background:var(--ask);color:var(--ask-ink)}
+.tagAsk{background:var(--asks);color:var(--warn-ink)}
+/* 그림 위의 확인 필요 */
+.tagFlag{background:var(--ask-line);color:var(--on-dark)}
 .tagDark{background:var(--badge);color:var(--on-dark)}
 
 .notice{display:flex;gap:9px;padding:10px 12px;border-radius:6px;background:var(--note)}
@@ -76,12 +80,12 @@ textarea.input{display:block;resize:none;line-height:1.55}
 @keyframes rise{from{opacity:0;transform:translateY(10px) scale(.985)}}
 @keyframes fade{from{opacity:0}}
 
-.toast{position:fixed;inset:auto auto calc(var(--strip) + 14px) 50%;margin:0;border:0;transform:translateX(-50%);background:var(--ink);color:var(--on-dark);border-radius:7px;padding:9px 10px 9px 16px;display:flex;gap:14px;align-items:center;z-index:50;animation:toast .22s var(--in);max-width:80vw}
+.toast{position:fixed;inset:auto auto calc(var(--strip) + 14px) 50%;margin:0;border:0;transform:translateX(-50%);background:var(--ink);color:var(--on-dark);border-radius:6px;padding:9px 10px 9px 16px;display:flex;gap:14px;align-items:center;z-index:50;animation:toast .22s var(--in);max-width:80vw}
 /* 알림에 가린 버튼도 누를 수 있다 */
 .toast{pointer-events:none}
 .toast button{pointer-events:auto}
 .toast:not(:has(button)){padding-right:16px}
-.toast button{background:none;border:0;color:var(--link-dark);font-weight:600;padding:5px 8px;border-radius:4px}
+.toast button{background:none;border:0;color:var(--link-dark);font-weight:600;padding:5px 8px;border-radius:3px}
 .toast button:hover{background:var(--toast-hov)}
 @keyframes toast{from{opacity:0;transform:translate(-50%,10px)}}
 

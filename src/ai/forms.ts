@@ -91,7 +91,10 @@ export const Line = z.strictObject({
 });
 
 /** 장면 나누기와 장면마다 찾을 것 */
+const City = z.strictObject({country: z.string(), region: z.string(), place: z.string(), label: z.string()});
 const Draw = z.discriminatedUnion('kind', [
+  /** 두 곳 사이의 길. path는 들른 곳을 아는가(stops), 간 방향만 아는가(direction) */
+  z.strictObject({kind: z.literal('route'), source_id: z.string(), quote_part: z.string(), from: City, to: City, via: z.array(City), path: z.enum(['stops', 'direction'])}),
   z.strictObject({kind: z.literal('map'), country: z.string(), region: z.string(), place: z.string(), region_label: z.string(), place_label: z.string()}),
   z.strictObject({kind: z.literal('document'), source_id: z.string(), highlight: z.string(), translation: z.string()}),
   z.strictObject({kind: z.literal('number'), source_id: z.string(), label: z.string(), value: z.string(), quote_part: z.string(),
@@ -152,6 +155,8 @@ export const Pick = z.strictObject({
     choice: z.string().nullable(),
     /** 잘라 낼 때 남길 자리 [가로, 세로]. 0~1 */
     focus: z.array(z.number().min(0).max(1)).length(2).nullable(),
+    /** 여럿 가운데 하나를 말할 때 그것을 가리키는 표시. 제안일 뿐이고 사람이 확인해야 영상에 나온다. 이 칸이 없던 때의 답은 null */
+    mark: z.strictObject({kind: z.enum(['ring', 'underline', 'line']), at: z.array(z.number().min(0).max(1)).length(2), size: z.array(z.number().min(0).max(1)).length(2), name: z.string(), evidence: z.string()}).nullable().default(null),
     sure: z.boolean(),
     reason: z.string(),
   })),

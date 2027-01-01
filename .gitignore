@@ -48,3 +48,6 @@ Thumbs.db
 
 # 깃허브에 올리는 사본
 /github/
+
+# 에이전트가 쓰는 작업 폴더
+/.claude/worktrees/

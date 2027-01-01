@@ -8,6 +8,7 @@ import {build} from 'vite';
 import {ff} from '../src/server/ffmpeg.ts';
 import type {FilmProps} from '../src/video/Film.tsx';
 import type {TextBox} from '../src/video/layout.ts';
+import {listenAnywhere} from '../src/server/port.ts';
 
 /** 틀(Film)만 여는 페이지. draw는 미리보기처럼 그려 글자의 자리를 재고, frames는 mp4를 뽑는 것과 같은 방식(web-renderer)으로 그린 그림을 돌려준다 */
 const TYPES: Record<string, string> = {'.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.jpg': 'image/jpeg', '.png': 'image/png', '.mp4': 'video/mp4'};
@@ -25,7 +26,7 @@ export async function filmPage(dir: string, {files = '', big = false}: {files?: 
     res.writeHead(range ? 206 : 200, {'content-type': TYPES[path.extname(file)] ?? 'application/octet-stream', 'accept-ranges': 'bytes', 'content-length': to - from + 1, ...(range && {'content-range': `bytes ${from}-${to}/${size}`})});
     fs.createReadStream(file, {start: from, end: to}).on('error', () => res.destroy()).pipe(res);
   });
-  await new Promise<void>((done) => server.listen(0, '127.0.0.1', done));
+  await listenAnywhere(server, '127.0.0.1');
   const browser = await chromium.launch({channel: 'msedge'}), page = await browser.newPage({viewport: big ? {width: 1920, height: 1920} : {width: 100, height: 100}});
   page.on('pageerror', (e) => wrong.push(e.message));
   await page.goto(`http://127.0.0.1:${(server.address() as AddressInfo).port}/`);

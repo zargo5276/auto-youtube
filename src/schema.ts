@@ -300,6 +300,13 @@ const Written = z.strictObject({text: z.string().trim().min(1).max(LIMITS.order)
 const Order = z.strictObject({/** 이 장면에서 더 원하는 것. 실제 인물이나 사건의 장면에서는 대신 보여 줄 것 */ wish: z.string().max(LIMITS.wish), /** 영상의 분위기를 함께 보낸다 */ mood: z.boolean(), image: Written, clip: Written});
 const candidate = ai.Pick.shape.picks.element.shape.candidates.element.shape;
 const Break = z.int().positive().nullable();
+/** 사진 위 표시. ring 고리, underline 밑줄, line 가리키는 선. 자리와 크기는 사진에서의 비율이다. ok는 사람이 자리를 확인했다는 뜻이고, 그 전에는 영상에 나오지 않는다 */
+export const Mark = z.strictObject({
+  kind: z.enum(['ring', 'underline', 'line']), /** 자리를 정한 사진. 사진이 바뀌면 이 표시는 쓰지 않는다 */ media: z.string(),
+  at: z.tuple([Ratio, Ratio]), size: z.tuple([z.number().min(0.01).max(1), z.number().min(0.01).max(1)]),
+  name: z.string().trim().max(LIMITS.markName), /** 이름이 적힌 자료 설명의 대목. 직접 적은 이름이면 비어 있다 */ evidence: z.string().max(500), by: By, ok: z.boolean(),
+});
+export type Mark = z.infer<typeof Mark>;
 export const Scenes = z.strictObject({
   v,
   scenes: z.array(ai.Shots.shape.phrases.element.extend({
@@ -320,6 +327,8 @@ export const Scenes = z.strictObject({
     /** 영상 클립의 시작 지점(초) */
     start: z.number().min(0),
     focus: z.tuple([Ratio, Ratio]).nullable(),
+    /** 사진 위에 그리는 표시. 이 칸이 없던 때의 장면은 null */
+    mark: Mark.nullable().default(null),
     insert: z.strictObject({media: z.string(), at: z.number().min(0)}).nullable(),
     /** AI 이미지 주문. null이면 장면의 조건으로 만든 글을 그대로 쓴다 */
     order: Order.nullable().default(null),
@@ -334,7 +343,7 @@ export const ScenePatch = z.strictObject({
   pick: scene.pick, pick_by: scene.pick_by, pick_from: scene.pick_from, sure: scene.sure, reason: scene.reason, kept: scene.kept, reviewed: Print.nullable(),
   /** 대사. 바꾸면 대본의 문장도 함께 바뀌고 음성을 다시 만들어야 한다 */
   text: z.string().trim().min(1).max(LIMITS.caption),
-  motion: scene.motion, transition: scene.transition, look: SceneLook.nullable(), shift: scene.shift, start: scene.start, focus: scene.focus, insert: scene.insert, caption: scene.caption, order: Order.nullable(),
+  motion: scene.motion, transition: scene.transition, look: SceneLook.nullable(), shift: scene.shift, start: scene.start, focus: scene.focus, mark: Mark.nullable(), insert: scene.insert, caption: scene.caption, order: Order.nullable(),
 }).partial();
 export type ScenePatch = z.infer<typeof ScenePatch>;
 
@@ -349,9 +358,13 @@ export const Trials = z.strictObject({
 export type Trials = z.infer<typeof Trials>;
 
 const LonLat = z.tuple([z.number(), z.number()]);
+/** 이 말을 하는 때에 지점이나 형광 칠이 나타난다. 없는 것은 1.1까지 만든 화면이고, 그때처럼 정한 때에 나타난다 */
+const SaidWord = z.string().optional();
 const Drawn = z.union([
-  z.strictObject({region_label: z.string(), place_label: z.string(), highlight: z.string(), region_at: LonLat, point_at: LonLat.nullable(), from: LonLat, to: LonLat}),
-  z.strictObject({heading: z.string(), highlight: z.string(), translation: z.string(), source_id: z.string()}),
+  z.strictObject({region_label: z.string(), place_label: z.string(), highlight: z.string(), region_at: LonLat, point_at: LonLat.nullable(), from: LonLat, to: LonLat, said: SaidWord}),
+  /** 지도 경로. 출발, 들른 곳, 도착의 차례다. solid가 거짓이면 실제 길을 몰라 점선으로 그린다 */
+  z.strictObject({stops: z.array(z.strictObject({label: z.string(), highlight: z.string(), at: LonLat})).min(2).max(4), solid: z.boolean(), quote_part: z.string(), source_id: z.string()}),
+  z.strictObject({heading: z.string(), highlight: z.string(), translation: z.string(), source_id: z.string(), said: SaidWord}),
   z.strictObject({label: z.string(), value: z.string(), quote_part: z.string(), source_id: z.string(), /** 견줄 대상. 이 둘이 없는 것은 1.1 전에 만든 화면이고 그때 모양 그대로 그린다 */ versus: z.strictObject({label: z.string(), value: z.string()}).nullable().default(null), /** 뒤에 깐 사진의 번호 */ back: z.string().nullable().default(null)}),
 ]);
 /** AI로 만든 것의 기록. label은 완성 영상의 화면에 "AI로 만든 이미지"를 적는가 */
@@ -468,6 +481,8 @@ export const Job = z.strictObject({
   step: z.string(), done: z.int().min(0), total: z.int().min(0),
   log: z.array(z.strictObject({at: Time, text: z.string()})).max(50),
   started: Time, updated: Time, resets_at: Time.nullable(),
+  /** 서버에서 차례를 기다리는 동안 앞에 있는 사람의 수. 기다리지 않으면 null이다 */
+  ahead: z.int().min(0).nullable().default(null),
   /** 멈춘 뒤 "이어서 하기"가 시킬 일 */
   resume: z.strictObject({kind: JobKind, options: JobOptions}).nullable().default(null),
   error: z.strictObject({code: z.string(), message: z.string(), next: z.string()}).nullable(),
@@ -542,7 +557,7 @@ const Count = z.int().min(0);
 /** usage.jsonl의 한 줄 */
 export const UsageLine = z.strictObject({
   v, at: Time, project: ProjectId.nullable(),
-  tool: z.enum(['claude', 'voice', 'film', 'commons', 'nasa', 'pixabay', 'gemini', 'gemini_paid', 'openai', 'anthropic', 'custom', 'tavily', 'qwen', 'elevenlabs']), task: z.string(), role: z.enum(['기획', '대본', '자료', '검토']).nullable(),
+  /** server는 회원의 하루 한도를 세는 줄이다. 쓴 양과 금액에는 들지 않는다 */ tool: z.enum(['claude', 'server', 'voice', 'film', 'commons', 'nasa', 'pixabay', 'gemini', 'gemini_paid', 'openai', 'anthropic', 'custom', 'tavily', 'qwen', 'elevenlabs']), task: z.string(), role: z.enum(['기획', '대본', '자료', '검토']).nullable(),
   /** 거짓이면 답이 오지 않은 호출이다 */
   ok: z.boolean(), count: Count,
   chars: Count.optional(), seconds: z.number().min(0).optional(), took: z.number().min(0).optional(),

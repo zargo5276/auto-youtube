@@ -122,7 +122,9 @@ export function answerFor(task: string, input: string): unknown {
     case 'pick': return {
       picks: (given(input, 'scenes') as Row[]).map((s) => {
         const mine = (given(input, 'candidates') as Row[]).filter((c) => c.scene === s.id);
-        return {phrase_id: s.id, choice: mine[0]!.label, focus: [0.3, 0.4], sure: !s.text.includes('불룩'), reason: s.text.includes('불룩') ? '주머니가 잘 보이지 않아 확인이 필요합니다.' : '그날의 존 영이 크게 보입니다.', candidates: mine.map((c) => ({label: c.label, sees: '우주복을 입은 사람', relation: 'real', verdict: 'fit', problem: null}))};
+        return {phrase_id: s.id, choice: mine[0]!.label, focus: [0.3, 0.4], sure: !s.text.includes('불룩'), reason: s.text.includes('불룩') ? '주머니가 잘 보이지 않아 확인이 필요합니다.' : '그날의 존 영이 크게 보입니다.', candidates: mine.map((c) => ({label: c.label, sees: '우주복을 입은 사람', relation: 'real', verdict: 'fit', problem: null})),
+          // 검사가 부탁한 장면에서만 표시할 자리를 짚는다. 이름은 설명에 없는 것이다
+          mark: s.prefer?.includes('표시') ? {kind: 'ring', at: [0.3, 0.4], size: [0.2, 0.3], name: '주머니', evidence: '설명에 없는 말'} : null};
       }),
     };
     case 'shorts': {

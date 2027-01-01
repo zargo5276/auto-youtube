@@ -3,7 +3,7 @@ import {FPS} from '../../video/input.ts';
 import {LIMITS} from '../../look.ts';
 import type {Try} from '../../video/rows.ts';
 import {act, server, upload} from '../api.ts';
-import {canPlay, Extend, groupsOf, mediaOf, NextAction, Order, readAgain, toCheck, type Row, type Scene} from '../board.tsx';
+import {canPlay, Extend, groupsOf, mediaOf, NextAction, LeftToCheck, readAgain, toCheck, type Row, type Scene} from '../board.tsx';
 import {ProjectFrame} from '../frame.tsx';
 import {useKeys} from '../keys.tsx';
 import {AiMark, KINDS, part, RELATIONS, SOURCES, Thumb, useDraft, usePlaces} from '../parts.tsx';
@@ -12,6 +12,7 @@ import {useCurrent, type Media} from '../project.tsx';
 import {FilmStrip} from '../timeline.tsx';
 import {Button, clock, cx, Dialog, Icon, IconButton, Notice, Segmented, Spinner, toast, ui} from '../ui.tsx';
 import {MadeFacts, MakeTab} from './MakeTab.tsx';
+import {PhotoMark} from './PhotoMark.tsx';
 import css from './Material.module.css';
 
 /** 확인 완료로 넘길 수 없는 까닭 */
@@ -58,7 +59,7 @@ export function Material() {
         <Map at={row.id} onPick={t.setScene} />
         <section className={stage.stage} aria-label="미리보기">
           <div className={stage.bar}>
-            <b>{at + 1}번 장면</b><span className={stage.quiet}>{clock(now.from / FPS)}, {(now.frames / FPS).toFixed(1)}초</span>{hover && <span className={cx(ui.tag, ui.tagAsk)}>비교 중</span>}{t.busy?.startsWith('pick-') && <><Spinner /><span className={stage.quiet}>자료를 받는 중</span></>}<span className={ui.gap} />
+            <b>{at + 1}번 장면</b><span className={stage.quiet}>{clock(now.from / FPS)}, {(now.frames / FPS).toFixed(1)}초</span>{hover && <span className={cx(ui.tag, ui.tagAsk)}>비교 중</span>}{t.busy?.startsWith('pick-') && <><Spinner told /><span className={stage.quiet}>자료를 받는 중</span></>}<span className={ui.gap} />
             <IconButton icon="prev" label="이전 장면 ←" disabled={!before} onClick={() => open(at - 1)} /><IconButton icon="next" label="다음 장면 →" disabled={!after} onClick={() => open(at + 1)} />
             <Button size="small" icon="play" onClick={() => control.play(before?.start ?? row.start, after ? after.start + after.seconds : data.view.total)}>앞뒤 장면과 재생</Button>
           </div>
@@ -72,7 +73,7 @@ export function Material() {
         <aside className={cx(part.pane, part.right)}>
           <div className={part.head}><h2>자료</h2><span className={ui.gap} /><Button size="small" icon="frame" disabled={!canPlay(data)} onClick={() => t.go('edit')}>편집에서 열기</Button></div>
           <div className={part.scroll} key={row.id}>
-            <MediaTab {...{row, at, choices, pick, setHover, locked}} seconds={now.frames / FPS} />
+            <MediaTab {...{row, at, choices, pick, setHover, locked}} onDraft={(next) => { setDraft(next); if (next) control.seek((now.from + now.frames * 0.92) / FPS); }} seconds={now.frames / FPS} />
           </div>
           <div className={part.foot}>
             {scene?.first_pick && scene.pick !== scene.first_pick && <IconButton icon="undo" label="처음 자료로 되돌리기" disabled={locked} onClick={() => t.editScenes([{id: row.id, pick: scene.first_pick, pick_by: 'ai', pick_from: row.picked, reviewed: null, focus: null, start: 0, kept: null}])} />}
@@ -99,7 +100,7 @@ function Map({at, onPick}: {at: string; onPick: (id: string) => void}) {
           return <button key={row.id} type="button" className={row.why === null ? undefined : picked ? css.flag : css.bad} aria-current={row.id === at} aria-label={`${n + 1}번 장면${row.why === null ? '' : picked ? ', 확인 필요' : ', 자료 없음'}`} title={`${n + 1}번. ${row.text}`} onClick={() => onPick(row.id)}>{picked ? <Thumb of={picked} bare /> : <span className={css.none}><Icon name="search" /></span>}{row.why !== null && <i className={css.mark}><Icon name={picked ? 'flag' : 'warn'} /></i>}</button>;
         })}</div></section>)}
       </div>
-      <div className={part.foot} style={{display: 'block', padding: '6px 16px'}}><Order /></div>
+      <div className={part.foot} style={{display: 'block', padding: '11px 16px'}}><LeftToCheck /></div>
     </aside>
   );
 }
@@ -129,7 +130,7 @@ function choicesOf({media, scenes}: ReturnType<typeof useCurrent>['data'], row: 
   return ids.flatMap((id) => { const m = media.media.find((x) => x.id === id), c = scene?.candidates.find((x) => x.media === id)?.relation; return m ? [{m, relation: c === undefined || c === 'off' ? (m.relation === 'off' ? null : m.relation) : c}] : []; });
 }
 
-type Picking = {row: Row; at: number; seconds: number; choices: Choice[]; pick: (m: Media, at?: number) => void; setHover: (id: string | null) => void; locked: boolean};
+type Picking = {row: Row; at: number; seconds: number; choices: Choice[]; pick: (m: Media, at?: number) => void; setHover: (id: string | null) => void; onDraft: (draft: Draft) => void; locked: boolean};
 function MediaTab(p: Picking) {
   const [from, setFrom] = useState<'found' | 'search' | 'make' | 'mine'>('found'), made = p.choices.filter((c) => c.m.ai), {picked} = mediaOf(useCurrent().data, p.row);
   return (
@@ -176,6 +177,7 @@ function Using({of: m, row, p}: {of: Media; row: Row; p: Picking}) {
     <div className={part.box}>
       <h3 style={{marginBottom: 8}}>사용 중인 자료</h3>
       {!m.drawn && <Focus key={m.id} of={m} row={row} locked={p.locked} />}
+      {m.kind === 'photo' && !m.drawn && !m.ai && <PhotoMark key={`mark-${m.id}`} of={m} row={row} locked={p.locked} onDraft={p.onDraft} />}
       {m.kind === 'clip' && head && <Trim id={head.id} start={head.start} longest={Math.max(0, (m.seconds ?? 0) - p.seconds)} />}
       <dl className={ui.facts}><dt>이름</dt><dd className={css.long}>{m.title}</dd><dt>구분</dt><dd>{m.ai ? m.license : m.source === 'mine' ? '내 자료' : m.drawn ? '직접 제작' : relation ? RELATIONS[relation] : '구분 전'}</dd>{m.ai && <><dt>만든 날</dt><dd>{m.ai.made}</dd></>}{m.date && <><dt>날짜</dt><dd>{m.date.replace(/\s*date QS:.*/, '')}</dd></>}<dt>{m.ai ? '만든 도구' : '출처'}</dt><dd className={css.long}>{m.ai?.tool ?? credit?.by ?? m.credit}</dd></dl>
       {m.ai && <MadeFacts of={m} locked={p.locked} />}

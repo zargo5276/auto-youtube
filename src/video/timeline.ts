@@ -6,7 +6,7 @@ import {FPS} from './input.ts';
 
 type Saved = Scenes['scenes'][number];
 /** 저장한 장면. SceneIn은 움직임과 전환에 영상 전체의 값까지 더한 것이다(look.ts의 resolve) */
-export type RowIn = Pick<Saved, 'id' | 'line_id' | 'text' | 'pick' | 'look' | 'motion' | 'transition' | 'shift' | 'start' | 'focus' | 'insert' | 'caption'>;
+export type RowIn = Pick<Saved, 'id' | 'line_id' | 'text' | 'pick' | 'look' | 'motion' | 'transition' | 'shift' | 'start' | 'focus' | 'insert' | 'caption'> & Partial<Pick<Saved, 'mark'>>;
 export type SceneIn = Omit<RowIn, 'motion' | 'transition'> & {motion: Move; transition: Transition};
 /** start와 seconds는 음성의 시각이다(초) */
 export type LineIn = {id: string; text: string; start: number; seconds: number};
@@ -26,7 +26,10 @@ export function timesOf<T extends {seconds: number; gap: number}>(lines: T[]) {
   return {lines: timed, total: at};
 }
 
-/** 그린 자료에서 무언가 나타나는 때. 지도의 지점은 장면이 시작한 뒤 초, 문서의 형광 칠은 장면 길이의 비율이다. 효과음도 이때 난다 */
+/** 영상에 나오는 표시. 사람이 확인했고 지금 사진에서 정한 것만이다. 영상을 그리는 쪽은 모두 이 편집표를 쓰므로 여기서 한 번만 거른다 */
+export const shownMark = ({mark, pick}: Pick<RowIn, 'mark' | 'pick'>) => (mark?.ok && mark.media === pick ? mark : null);
+
+/** 1.1까지 만든 그린 자료에서 무언가 나타나는 때. 새로 만든 것은 그 말을 하는 때를 따른다(graphic.ts). 지도의 지점은 장면이 시작한 뒤 초, 문서의 형광 칠은 장면 길이의 비율이다. 효과음도 이때 난다 */
 export const POINT_AT = 1.2, MARK_AT = 0.3;
 const SHORTEST = 1;
 const count = (text: string) => Math.max(1, letters(text));
@@ -50,8 +53,8 @@ export function buildTimeline(lines: LineIn[], total: number, saved: SceneIn[]):
   for (let i = natural.length - 1; i > 0; i--) edges[i] = Math.min(edges[i]!, edges[i + 1]! - least);
   const at = (seconds: number) => Math.round(seconds * FPS);
   const scenes = natural.map(({s, from, to}, i): Scene => {
-    const {transition, shift: _, ...rest} = s, start = at(edges[i]!), frames = at(edges[i + 1]!) - start;
-    return {...rest, from: start, frames, enter: i ? entering(transition, frames) : null, tail: 0, said: {from: at(from), frames: at(to) - at(from)}};
+    const {transition, shift: _, mark: __, ...rest} = s, mark = shownMark(s), start = at(edges[i]!), frames = at(edges[i + 1]!) - start;
+    return {...rest, ...(mark && {mark}), from: start, frames, enter: i ? entering(transition, frames) : null, tail: 0, said: {from: at(from), frames: at(to) - at(from)}};
   });
   scenes.forEach((s, i) => { if (s.enter) scenes[i - 1]!.tail = s.enter.kind === 'dis' ? s.enter.frames : Math.ceil(s.enter.frames / 2); });
   return {scenes, frames: at(total)};
@@ -62,7 +65,7 @@ export function runsOf(scenes: Scene[]): Scene[] {
   const runs: Scene[] = [];
   for (const s of scenes) {
     const last = runs.at(-1);
-    if (last && follows(last, s)) runs[runs.length - 1] = {...last, frames: last.frames + s.frames, tail: s.tail, insert: s.insert && {...s.insert, at: s.insert.at + last.frames / FPS}};
+    if (last && follows(last, s)) runs[runs.length - 1] = {...last, ...(!last.mark && s.mark && {mark: s.mark}), frames: last.frames + s.frames, tail: s.tail, insert: s.insert && {...s.insert, at: s.insert.at + last.frames / FPS}};
     else runs.push(s);
   }
   return runs;

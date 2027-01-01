@@ -1,17 +1,17 @@
 import {useEffect, useRef, useState, type FormEvent} from 'react';
-import {act, client, server, usePlan, useSettings, useUsage} from '../api.ts';
+import {act, ApiError, client, read, server, usePlan, useSettings, useUsage, type SettingsData} from '../api.ts';
 import {moneyText, NAME, usesClaude} from '../../models.ts';
 import {HomeFrame} from '../frame.tsx';
 import type {Field} from '../../brief.ts';
 import {FieldChips} from '../parts.tsx';
-import {Button, comma, cx, Dialog, Icon, IconButton, Notice, Segmented, sizeText, Spinner, timeText, toast, tokens, ui} from '../ui.tsx';
+import {Button, comma, cx, Dialog, Icon, IconButton, Notice, Segmented, sizeText, dayText, Spinner, timeText, toast, tokens, ui} from '../ui.tsx';
 import {Ai, Keys} from './Ai.tsx';
 import css from './Settings.module.css';
-import {leave} from '../login.tsx';
-import {HERE, SITE} from '../site.ts';
+import {LeaveButtons} from '../account.tsx';
+import {HERE, SITE, startOver, useMe} from '../site.ts';
 import {PlanMeters} from './PlanMeters.tsx';
 
-const SECTIONS = [['ai', '글 AI', 'doc'], ['keys', 'API 키', 'lock'], ['claude', 'Claude 구독', 'clock'], ['usage', '사용량과 도구', 'list'], ['interests', '관심 분야', 'flag'], ['save', '저장', 'fold'], ...(SITE ? [['login', '로그인', 'lock'] as const] : [])] as const;
+const SECTIONS = [['ai', '글 AI', 'doc'], ['keys', 'API 키', 'lock'], ...(SITE ? [] : [['claude', 'Claude 구독', 'clock'] as const]), ['usage', '사용량과 도구', 'list'], ['interests', '관심 분야', 'flag'], ['save', '저장', 'fold'], ...(SITE ? [['login', '로그인과 계정', 'user'] as const] : [])] as const;
 const showSection = (id: string) => document.getElementById(id)?.scrollIntoView({block: 'start'});
 
 export function Settings() {
@@ -22,7 +22,7 @@ export function Settings() {
     <HomeFrame title="설정">
       <div className={css.page}>
         <nav className={css.side} aria-label="설정 항목">{SECTIONS.map(([id, name, icon]) => <button key={id} type="button" onClick={() => showSection(id)}><Icon name={icon} />{name}</button>)}</nav>
-        <div className={css.work}><div className={css.body}><Ai /><Keys /><Claude /><Usage /><Interests /><Saving />{SITE && <SignedIn />}</div></div>
+        <div className={css.work}><div className={css.body}><Ai /><Keys />{!SITE && <Claude />}<Usage /><Interests /><Saving />{SITE && <SignedIn />}</div></div>
       </div>
     </HomeFrame>
   );
@@ -56,7 +56,7 @@ function Claude() {
       <div className={ui.row}><h2>Claude 구독 사용량</h2><span className={ui.gap} />
         <span className={ui.s}>{plan && (plan.limits ? `${timeText(plan.at)} 기준` : '확인하지 못함')}</span>
         <Button size="small" icon="redo" disabled={reading} onClick={press}>새로고침</Button></div>
-      {plan ? <PlanMeters plan={plan} needed={needed} /> : <p className={css.checking}>{reading && <><Spinner />Claude에서 사용량을 확인하고 있습니다</>}</p>}
+      {plan ? <PlanMeters plan={plan} needed={needed} /> : <p className={css.checking}>{reading && <><Spinner told />Claude에서 사용량을 확인하고 있습니다</>}</p>}
       {plan?.extra && <div style={{marginTop: 8}}><Notice tone="ask" icon="warn" title="Claude의 추가 사용이 켜져 있습니다">구독 사용량이 다 차도 멈추지 않고 추가 요금이 나갈 수 있습니다. Claude의 설정에 있는 “사용량”에서 끌 수 있습니다.</Notice></div>}
       <p className={css.note}>Claude 앱과 Claude Code에서 쓴 양이 모두 포함된 계정 전체의 값입니다. 다 차면 초기화될 때까지 Claude 구독을 쓰는 작업이 멈춥니다.</p>
     </section>
@@ -89,7 +89,7 @@ function Usage() {
         <table className={css.table}>
           <thead><tr><th>하는 일</th><th>도구</th><th>실행 위치</th><th>사용량</th><th>비용</th><th>상태</th><th /></tr></thead>
           <tbody>
-            <tr><td><b>기획, 대본, 자료 고르기, 검토</b></td><td>Claude</td><td>인터넷</td><td>호출 {comma(claude.calls)}회<small>{tokens(claude.tokens)}</small></td><td>구독에 포함</td><td className={cx(needed && plan && plan.login !== 'ok' && css.bad)}>{login}</td><td /></tr>
+            {(!SITE || claude.calls > 0) && <tr><td><b>기획, 대본, 자료 고르기, 검토</b></td><td>Claude</td><td>인터넷</td><td>호출 {comma(claude.calls)}회<small>{tokens(claude.tokens)}</small></td><td>구독에 포함</td><td className={cx(needed && plan && plan.login !== 'ok' && css.bad)}>{login}</td><td /></tr>}
             {data.others.map((x) => <tr key={x.maker}><td><b>기획, 대본, 자료 고르기, 검토</b></td><td>{NAME[x.maker]}</td><td>인터넷</td><td>호출 {comma(x.calls)}회<small>{tokens(x.tokens)}</small></td><td>{x.maker === 'gemini' ? '무료' : moneyText(x)}</td><td /><td /></tr>)}
             {data.speakers.map((x) => <tr key={x.maker}><td><b>내 목소리 더빙</b></td><td>{NAME[x.maker]}</td><td>인터넷</td><td>음성 {comma(x.calls)}개<small>{comma(x.chars)}자</small></td><td>{moneyText(x)}</td><td /><td /></tr>)}
             {data.web > 0 && <tr><td><b>웹 검색</b></td><td>Tavily</td><td>인터넷</td><td>검색 {comma(data.web)}회</td><td>무료 횟수에 포함</td><td /><td /></tr>}
@@ -107,8 +107,8 @@ function Usage() {
         </table>
       )}
       <p className={css.total}><b>{name} 사용 금액</b><b>{moneyText(data)}</b></p>
-      <p className={ui.s}>{data.usd || data.unknown ? '받은 토큰 수나 읽은 글자 수에 가격표를 곱한 값입니다. 실제 청구 금액은 그 회사 사이트에서 확인해 주세요. 중간에 끊긴 호출은 금액을 알 수 없습니다.' : '쓸 때마다 돈이 나가는 도구는 사용하지 않았습니다.'} Claude 구독료는 포함하지 않습니다.</p>
-      <details className={css.calls}>
+      <p className={ui.s}>{data.usd || data.unknown ? '받은 토큰 수나 읽은 글자 수에 가격표를 곱한 값입니다. 실제 청구 금액은 그 회사 사이트에서 확인해 주세요. 중간에 끊긴 호출은 금액을 알 수 없습니다.' : '쓸 때마다 돈이 나가는 도구는 사용하지 않았습니다.'}{!SITE && ' Claude 구독료는 포함하지 않습니다.'}</p>
+      {(!SITE || claude.calls > 0) && <details className={css.calls}>
         <summary>Claude 호출 내역</summary>
         <table><tbody>{data.roles.map((r) => (
           <tr key={r.role}><th>{r.role === '자료' ? '자료 고르기' : r.role}</th><td>{comma(r.calls)}회</td><td>{tokens(r.tokens)}</td><td className={ui.s}>입력 {comma(r.input)}, 출력 {comma(r.output)}, 캐시 {comma(r.cache_read + r.cache_write)}</td></tr>
@@ -116,7 +116,7 @@ function Usage() {
         {claude.uncounted > 0 && <p>집계되지 않은 호출 {comma(claude.uncounted)}회 <span className={ui.s}>중간에 끊겨 토큰을 받지 못한 호출입니다.</span></p>}
         {claude.est_usd > 0 && <p className={ui.s}>API 요금으로 계산하면 약 {claude.est_usd.toFixed(2)}달러입니다. 참고용이며 구독에서는 청구되지 않습니다.</p>}
         <p className={ui.s}>토큰은 Claude가 읽고 쓴 글의 양입니다. 이 사이트가 구독의 몇 %를 썼는지는 따로 알 수 없습니다.</p>
-      </details>
+      </details>}
       <p style={{marginTop: 14}}><b>글 AI는 무엇을 보여 줄지 정하고, Remotion은 정한 대로 영상을 만듭니다.</b> 자막, 움직임, 전환, 영상 파일 만들기는 {HERE}에서 하므로 AI 사용량과 비용이 들지 않습니다.</p>
       <p className={ui.s} style={{marginTop: 4}}>Remotion은 영상을 만들 때 IP 주소와 성공 여부 등을 Remotion 회사로 보냅니다.</p>
     </section>
@@ -141,6 +141,17 @@ function Interests() {
 
 function Saving() {
   const {data, error} = useSettings();
+  /** 완전히 삭제할 영상. 'all'이면 휴지통 전부 */
+  const [gone, setGone] = useState<{id: string; title: string} | 'all' | null>(null), [busy, setBusy] = useState(false);
+  const erase = async () => {
+    if (!gone) return;
+    setBusy(true);
+    const done = gone === 'all' ? await act(server.trash.$delete()) : await act(server.trash[':p'].$delete({param: {p: gone.id}}));
+    await client.invalidateQueries({queryKey: ['settings']});
+    setBusy(false);
+    setGone(null);
+    if (done) toast(gone === 'all' ? '휴지통을 비웠습니다' : '완전히 삭제했습니다');
+  };
   const restore = async (p: string) => { if (await act(server.trash[':p'].restore.$post({param: {p}}))) toast('복원했습니다. 내 영상에서 볼 수 있습니다'); };
   return (
     <section id="save">
@@ -152,23 +163,67 @@ function Saving() {
           {!SITE && <><dt>저장 위치</dt><dd><code>{data.storage.folder}</code> <Button size="small" icon="fold" onClick={() => void act(server.open.$post())}>폴더 열기</Button></dd></>}
           <dt>용량</dt><dd>영상 {comma(data.storage.videos)}편, {sizeText(data.storage.bytes)}</dd>
           <dt>백업</dt><dd>{SITE ? <><Button size="small" icon="down" onClick={() => location.assign('/api/backup.tar')}>백업 파일 다운로드</Button><small className={ui.s} style={{display: 'block', marginTop: 4}}>영상, 설정, 사용량을 파일 하나로 받습니다. API 키는 들어가지 않습니다. 여러 편이면 몇 GB가 될 수 있습니다.</small></> : <>지금은 <code>data</code> 폴더를 통째로 복사해 주세요. 백업 파일 만들기와 가져오기는 나중에 추가합니다.</>}</dd>
-          <dt>휴지통</dt><dd>{data.storage.trash.length === 0 ? '비어 있음' : data.storage.trash.map((t) => <p key={t.id}><span>{t.title}</span><Button size="small" onClick={() => void restore(t.id)}>복원</Button></p>)}</dd>
+          <dt>휴지통</dt><dd>{data.storage.trash.length === 0 ? '비어 있음' : <>{data.storage.trash.map((t) => <p key={t.id}><span>{t.title}{data.trash_days !== null && t.at && <small className={ui.s} style={{display: 'block'}}>{dayText(new Date(t.at + data.trash_days * 86_400_000).toISOString())} 저절로 삭제</small>}</span><Button size="small" onClick={() => void restore(t.id)}>복원</Button><Button size="small" aria-label={`${t.title} 완전히 삭제`} onClick={() => setGone(t)}>완전히 삭제</Button></p>)}{data.storage.trash.length > 1 && <p><Button size="small" icon="trash" onClick={() => setGone('all')}>휴지통 비우기</Button></p>}</>}</dd>
         </dl>
       )}
+      {data?.limits && <Limits {...data.limits} />}
+      {gone && <Dialog title={gone === 'all' ? '휴지통을 비울까요?' : '완전히 삭제할까요?'} width={440} onClose={() => setGone(null)} foot={<><Button onClick={() => setGone(null)}>취소</Button><span className={ui.gap} /><Button look="warn" icon="trash" disabled={busy} onClick={() => void erase()}>{busy ? '삭제하는 중' : '완전히 삭제'}</Button></>}><p>{gone === 'all' ? `영상 ${data!.storage.trash.length}편` : `“${gone.title}”`}의 대본, 자료, 음성, 완성 영상을 모두 지웁니다. 되돌릴 수 없습니다.</p></Dialog>}
     </section>
+  );
+}
+
+/** 회원이 쓸 수 있는 만큼. 운영자와 이 PC에서는 나오지 않는다 */
+function Limits({videos, bytes, turns, file, film_days}: NonNullable<SettingsData['limits']>) {
+  const rows = [['영상', `${videos.used}편`, `${videos.most}편`, videos.used / videos.most, '휴지통에 있는 것도 셉니다'], ['저장 용량', sizeText(bytes.used), sizeText(bytes.most), bytes.used / bytes.most, `완성 영상은 세지 않습니다. 파일 하나는 ${sizeText(file)}까지`], ['오늘의 작업', `${turns.used}번`, `${turns.most}번`, turns.used / turns.most, '전체 더빙, 영상 만들기, 올린 영상 바꾸기와 분석']] as const;
+  return (
+    <div className={css.limits}>
+      <h3>쓸 수 있는 만큼</h3>
+      <table className={cx(css.table, css.plain)}><tbody>{rows.map(([name, used, most, part, note]) => <tr key={name}><td><b>{name}</b></td><td className={cx(part >= 1 && css.bad)}>{most} 중 {used}</td><td className={ui.s}>{note}</td></tr>)}</tbody></table>
+      <p className={css.note}>완성 영상 파일은 만든 지 {film_days}일이 지나면 지웁니다. 그 전에 다운로드해 주세요. 대본과 자료는 그대로 있어 다시 만들 수 있습니다.</p>
+    </div>
   );
 }
 
 /* ───────── 로그인 (서버 모드) ───────── */
 
 function SignedIn() {
-  const [all, setAll] = useState(false), go = async (everywhere: boolean) => { const why = await leave(everywhere); if (why) toast(`${why.message}. ${why.next}`); };
+  const {how, me} = useMe(), [removing, setRemoving] = useState(false);
   return (
     <section id="login">
-      <h2>로그인</h2>
+      <h2>{how === 'google' ? '계정' : '로그인'}</h2>
+      {how === 'google' && me && <p><b>{me.name || '이름 없음'}</b> {me.email}</p>}
       <p>함께 쓰는 PC에서는 다 쓴 뒤 로그아웃해 주세요. 진행 중인 작업은 로그아웃해도 서버에서 계속됩니다.</p>
-      <div className={ui.row} style={{gap: 8, marginTop: 12}}><Button onClick={() => void go(false)}>로그아웃</Button><Button onClick={() => setAll(true)}>모든 기기에서 로그아웃</Button></div>
-      {all && <Dialog title="모든 기기에서 로그아웃할까요?" width={420} onClose={() => setAll(false)} foot={<><Button onClick={() => setAll(false)}>취소</Button><span className={ui.gap} /><Button look="primary" onClick={() => void go(true)}>모두 로그아웃</Button></>}><p>지금 이 기기도 로그아웃됩니다. 다시 쓰려면 비밀번호가 필요합니다.</p></Dialog>}
+      <div className={ui.row} style={{gap: 8, marginTop: 12, flexWrap: 'wrap'}}><LeaveButtons /></div>
+      {how === 'google' && me && !me.owner && <><h3 style={{marginTop: 22}}>계정 삭제</h3><p>내 영상, 목소리, API 키, 사용 기록과 계정을 모두 지웁니다. 되돌릴 수 없습니다.</p><div style={{marginTop: 10}}><Button icon="trash" onClick={() => setRemoving(true)}>계정 삭제</Button></div></>}
+      {removing && <RemoveAccount onClose={() => setRemoving(false)} />}
     </section>
+  );
+}
+
+const SURE = '삭제';
+/** 되돌릴 수 없어, 무엇이 없어지는지 보이고 글자를 직접 적게 한다 */
+function RemoveAccount({onClose}: {onClose: () => void}) {
+  const [typed, setTyped] = useState(''), [busy, setBusy] = useState(false), [why, setWhy] = useState<ApiError | null>(null), left = why?.code === 'voice_left';
+  const remove = async (e: FormEvent) => {
+    e.preventDefault();
+    setBusy(true);
+    setWhy(null);
+    try { await read(server.account.$delete({query: {sure: '1', ...(left && {anyway: '1'})}})); startOver('/?login=removed'); } catch (x) {
+      if (!(x instanceof ApiError)) throw x;
+      setWhy(x);
+      setBusy(false);
+    }
+  };
+  return (
+    <Dialog title="계정을 삭제할까요?" width={480} onClose={onClose}>
+      <form onSubmit={remove}>
+        <p>지금 진행 중인 작업을 멈추고 아래의 것을 모두 지웁니다.</p>
+        <ul className={css.erased}><li>내 영상과 휴지통, 완성한 영상 파일</li><li>내 목소리의 녹음과, 음성 회사에 만든 목소리</li><li>API 키, 영상 템플릿, 사용 기록, 이름과 이메일</li></ul>
+        <p className={css.note}>필요한 영상은 먼저 다운로드해 주세요. 운영자가 따로 받아 둔 백업 파일에는 남아 있을 수 있습니다.</p>
+        <label className={css.sure}><span>계속하려면 “{SURE}”라고 적어 주세요</span><input className={ui.input} autoComplete="off" value={typed} disabled={busy} onChange={(e) => setTyped(e.target.value)} /></label>
+        {why && <div style={{marginTop: 12}}><Notice tone="bad" icon="warn" title={why.message}>{why.next}</Notice></div>}
+        <div className={ui.row} style={{gap: 8, marginTop: 16}}><Button disabled={busy} onClick={onClose}>취소</Button><span className={ui.gap} />{busy && <Spinner told />}<Button type="submit" look="warn" icon="trash" disabled={busy || typed.trim() !== SURE}>{busy ? '삭제하는 중' : left ? '그래도 계정 삭제' : '계정 삭제'}</Button></div>
+      </form>
+    </Dialog>
   );
 }

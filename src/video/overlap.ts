@@ -1,10 +1,11 @@
 import type {Spot as Place9} from '../schema.ts';
 import {COLUMNS, ROWS} from '../look.ts';
-import {isTold, shownCredit, SIZE, type AssetOf, type MapShape, type Orientation} from './input.ts';
+import {FPS, isTold, shownCredit, SIZE, type AssetOf, type MapShape, type Orientation} from './input.ts';
 import {measureWith} from './measure.ts';
 import type {FilmProps} from './Film.tsx';
-import {captionBox, LINE, type Box, type Channel, type Spot} from './template.ts';
-import {captionsOf, type CaptionPart} from './timeline.ts';
+import {captionBox, LINE, SAFE, type Box, type Channel, type Spot} from './template.ts';
+import {captionsOf, runsOf, type CaptionPart, type Scene} from './timeline.ts';
+import {markPlace, markWhen, paintWhen, pointWhen, routePlace, routeWhen, saidIn, type MarkPlace, type RoutePlace, type RouteWhen, type When} from './graphic.ts';
 
 /** 화면에 있는 글자의 자리를 그리지 않고 계산한다. 자막과 겹치는 장면을 알리는 데 쓴다. 완성 검사는 실제로 그려진 자리를 따로 잰다 */
 
@@ -89,8 +90,10 @@ const spotBox = ({x, baseline, size, align, width, lines}: Spot, text: string): 
   return {x: align === 'left' ? x : x - wide, y: baseline - size * 0.86, width: wide, height: size * (0.86 + 0.2 + (rows - 1) * 1.2)};
 };
 /** 이 장면에 자막 말고 있는 글자 */
-function wordsOf({channel, orientation, assets, maps}: FilmProps, pick: string | null): Word[] {
-  const asset = pick ? assets[pick] : undefined, portrait = orientation === 'portrait', {picture, logo, credit} = channel, out: Word[] = [];
+function wordsOf({channel, orientation, assets, maps}: FilmProps, pick: string | null, graphic: Graphic | null): Word[] {
+  const asset = pick ? assets[pick] : undefined, portrait = orientation === 'portrait', {picture, logo, credit} = channel, out: Word[] = [], {mark, route} = graphic ?? {};
+  if (mark) out.push({name: '사진 위 표시', box: mark.place.box}, ...(mark.place.name ? [{name: '사진 위 표시', box: mark.place.name.box}] : []));
+  if (route) out.push(...[...route.place.stops.map((s) => s.name.box), ...(route.place.note ? [route.place.note.box] : [])].map((box) => ({name: '지도 이름', box})));
   if (logo) out.push({name: '로고', box: 'box' in logo ? logo.box : spotBox(logo.spot, logo.text)});
   const said = asset && isTold(asset, credit.shown) && shownCredit(asset.credit, credit.lines);
   if (said) out.push({name: '출처', box: spotBox(credit, said)});
@@ -117,16 +120,39 @@ export function boxOf({caption}: Channel, spot: Place9, part: Pick<CaptionPart, 
   const measure = measureOf(caption);
   return captionBox(caption, spot, part.lines.length, Math.min(caption.width, Math.max(...part.lines.map(measure)) * caption.size));
 }
+type Drawing = Pick<FilmProps, 'channel' | 'orientation' | 'timeline' | 'assets' | 'maps'>;
+/** 화면 하나에 그릴 표시와 경로의 자리와 때. reveal은 지도의 지점이나 문서의 형광 칠이 나타나는 때다 */
+export type Graphic = {mark: {place: MarkPlace; when: When} | null; route: {place: RoutePlace; when: RouteWhen} | null; reveal: When | null};
+/** part는 이어지는 장면(run)의 한 조각이다. 이름은 그동안 나오는 자막과 로고, 출처를 피해 놓는다 */
+export function graphicOf({channel, orientation, timeline, assets, maps}: Drawing, captions: CaptionPart[], run: Scene, part: {media: string | null; from: number; frames: number}, placeOf = (s: Scene): Place9 => s.look?.place[orientation] ?? channel.caption.place): Graphic {
+  const asset = part.media ? assets[part.media] : undefined, from = run.from + part.from, seconds = part.frames / FPS, out: Graphic = {mark: null, route: null, reveal: null}, mark = part.from === 0 && asset?.kind === 'photo' ? run.mark : null;
+  if (asset?.kind === 'map' || asset?.kind === 'document') { const said = saidIn(timeline.scenes, from, part.frames); return {...out, reveal: (asset.kind === 'map' ? pointWhen : paintWhen)(asset.said, said, seconds)}; }
+  if (!asset || (!mark && asset.kind !== 'route')) return out;
+  const said = saidIn(timeline.scenes, from, part.frames), {picture, logo, credit, caption} = channel, told = isTold(asset, credit.shown) && shownCredit(asset.credit, credit.lines), byId = new Map(timeline.scenes.map((s) => [s.id, s]));
+  const taken = [
+    ...captions.filter((c) => c.from < from + part.frames && c.from + c.frames > from && !byId.get(c.scene)!.look?.hidden).map((c) => { const b = boxOf(channel, placeOf(byId.get(c.scene)!), c); return caption.back.kind === 'band' ? {...b, x: 0, width: SIZE[orientation].width} : b; }),
+    ...(logo ? ['box' in logo ? logo.box : spotBox(logo.spot, logo.text)] : []), ...(told ? [spotBox(credit, told)] : []),
+  ], where = {screen: picture, portrait: orientation === 'portrait', safe: SAFE[orientation], taken};
+  if (asset.kind === 'route') { const shape = maps[part.media!]; return shape ? {...out, route: {place: routePlace(asset, shape, where), when: routeWhen(asset.stops, said, seconds)}} : out; }
+  const place = asset.kind === 'photo' && mark ? markPlace(mark, asset, run.focus, where) : null;
+  return place ? {...out, mark: {place, when: markWhen(mark!, said, seconds)}} : out;
+}
+/** 장면의 자료. 잠깐 넣은 것은 그 시점부터 장면 끝까지 보인다 */
+export function partsOf({pick, insert, frames, tail}: Scene) {
+  const at = insert ? Math.round(insert.at * FPS) : frames;
+  return insert && at > 0 && at < frames ? [{media: pick, from: 0, frames: at, tail: 0}, {media: insert.media, from: at, frames: frames - at, tail}] : [{media: pick, from: 0, frames, tail}];
+}
 const crosses = (a: Box, b: Box) => Math.min(a.x + a.width, b.x + b.width) - Math.max(a.x, b.x) > 2 && Math.min(a.y + a.height, b.y + b.height) - Math.max(a.y, b.y) > 2;
 
 /** 자막이 다른 글자와 겹치는 장면. spot은 옮겨 볼 자리, only는 볼 장면 하나다 */
 export function hitsOf(props: FilmProps, {spot, only}: {spot?: Place9; only?: string} = {}): Map<string, string[]> {
-  const {timeline, channel, orientation} = props, {caption} = channel, parts = captionsOf(timeline, caption, measureOf(caption)), out = new Map<string, string[]>();
+  const {timeline, channel, orientation} = props, {caption} = channel, parts = captionsOf(timeline, caption, measureOf(caption)), out = new Map<string, string[]>(), runs = runsOf(timeline.scenes);
   for (const s of timeline.scenes) {
     if (s.look?.hidden || (only && s.id !== only)) continue;
     // 띠는 화면 끝에서 끝까지 덮는다
     const place = spot ?? s.look?.place[orientation] ?? caption.place, boxes = parts.filter((p) => p.scene === s.id).map((p) => boxOf(channel, place, p)).map((b) => (caption.back.kind === 'band' ? {...b, x: 0, width: SIZE[orientation].width} : b));
-    const words = [...wordsOf(props, s.pick), ...(s.insert ? wordsOf(props, s.insert.media) : [])], names = [...new Set(words.filter((w) => boxes.some((b) => crosses(b, w.box))).map((w) => w.name))];
+    const run = runs.find((r) => r.from <= s.from && s.from < r.from + r.frames)!, graphics = partsOf(run).map((p) => graphicOf(props, parts, run, p, (x) => (spot && x.id === s.id ? spot : x.look?.place[orientation] ?? caption.place)));
+    const words = [...wordsOf(props, s.pick, graphics[0]!), ...(s.insert ? wordsOf(props, s.insert.media, graphics[1] ?? null) : [])], names = [...new Set(words.filter((w) => boxes.some((b) => crosses(b, w.box))).map((w) => w.name))];
     if (names.length) out.set(s.id, names);
   }
   return out;

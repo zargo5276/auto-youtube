@@ -1,4 +1,5 @@
 import {z} from 'zod';
+import {account} from '../account.ts';
 import {AppError, pixabayKey} from '../files.ts';
 import {getJson, pause, type Found, type Page, type Want} from './found.ts';
 
@@ -8,11 +9,12 @@ const Photos = z.object({totalHits: Total, hits: z.array(z.object({id: z.number(
 const Film = z.object({url: z.string(), width: z.number(), height: z.number(), thumbnail: z.string()});
 const Clips = z.object({totalHits: Total, hits: z.array(z.object({id: z.number(), pageURL: z.string(), tags: z.string(), duration: z.number(), user: z.string(), videos: z.object({large: Film.optional(), medium: Film, small: Film})}))});
 
-/** 1분에 100번까지다. 조금 모자라게 쓴다 */
+/** 키 하나로 1분에 100번까지다. 조금 모자라게 쓴다. 키가 사람마다 다르므로 따로 센다 */
 const PER_MINUTE = 90;
-let sent: number[] = [];
+const all = new Map<string, number[]>();
 async function turn(signal?: AbortSignal) {
-  sent = sent.filter((at) => at > Date.now() - 60_000);
+  const {id} = account(), sent = (all.get(id) ?? []).filter((at) => at > Date.now() - 60_000);
+  all.set(id, sent);
   if (sent.length >= PER_MINUTE) await pause.wait(sent[0]! + 60_000 - Date.now(), signal);
   sent.push(Date.now());
 }

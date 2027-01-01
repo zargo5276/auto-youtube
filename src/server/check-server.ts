@@ -67,7 +67,8 @@ try { before = JSON.parse(fs.readFileSync(LAST, 'utf8')) as {at: string}; } catc
 tell('지난 점검의 기록', before ? true : null, before ? `${before.at}의 기록이 남아 있습니다. 껐다 켜거나 다시 올린 뒤라면 볼륨이 자료를 지킨 것입니다` : '처음 돌렸습니다. 서버를 다시 시작한 뒤 한 번 더 돌리면 자료가 남는지 알 수 있습니다');
 await look('자료 폴더에 쓰기', async () => { fs.mkdirSync(OUT, {recursive: true}); fs.writeFileSync(LAST, JSON.stringify({at: new Date().toISOString()})); const {bavail, bsize} = fs.statfsSync(DATA); return `${DATA}, 빈 공간 ${mb(bavail * bsize)}`; });
 
-const env = {LOGIN_HASH: await makeHash(password), LOGIN_SECRET: randomBytes(32).toString('base64url')};
+/** 이 상자의 진짜 로그인 설정이 섞이지 않게 비운다. 점검은 비밀번호로 한다 */
+const env = {GOOGLE_CLIENT_ID: '', GOOGLE_CLIENT_SECRET: '', KEYS_SECRET: '', LOGIN_HASH: await makeHash(password), LOGIN_SECRET: randomBytes(32).toString('base64url')};
 let least = freeMemory();
 const first = least, meter = setInterval(() => { least = Math.min(least, freeMemory()); }, 400);
 try {

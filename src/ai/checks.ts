@@ -127,6 +127,8 @@ export function checkShots(s: Of<typeof Shots>, lines: {id: string; text: string
     ...s.phrases.filter((p) => p.method === 'draw' && !p.draw).map((p) => `${p.id}: 그릴 내용이 없다`),
     ...s.phrases.flatMap((p) => {
       if (p.draw?.kind === 'document' && !within(p.draw.highlight, quote(p.draw.source_id))) return [`${p.id}: 문서의 대목이 원문에 없다`];
+      if (p.draw?.kind === 'route' && !within(p.draw.quote_part, quote(p.draw.source_id))) return [`${p.id}: 경로의 대목이 원문에 없다`];
+      if (p.draw?.kind === 'route' && p.draw.via.length > 2) return [`${p.id}: 들른 곳은 둘까지다`];
       if (p.draw?.kind === 'number' && !within(p.draw.quote_part, quote(p.draw.source_id))) return [`${p.id}: 숫자의 대목이 원문에 없다`];
       if (p.draw?.kind === 'number' && !p.draw.versus) return [`${p.id}: 견줄 대상이 없는 숫자다. 사진을 find로 찾는다`];
       if (p.draw?.kind === 'number' && !within(p.draw.versus!.quote_part, quote(p.draw.versus!.source_id))) return [`${p.id}: 견줄 숫자의 대목이 원문에 없다`];

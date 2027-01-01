@@ -1,6 +1,6 @@
 # 영상 작업실
 
-주제를 적으면 AI와 함께 대본을 쓰고, 대사마다 맞는 사진과 영상을 찾아, 영상 템플릿에 얹은 해설 영상(MP4)을 만드는 프로그램입니다. 내 PC에서 혼자 쓰거나, 비밀번호 로그인을 켜고 서버에 올려 다른 기기에서 쓸 수 있습니다(서버에 올리는 방식은 윈도에서만 시험했습니다).
+주제를 적으면 AI와 함께 대본을 쓰고, 대사마다 맞는 사진과 영상을 찾아, 영상 템플릿에 얹은 해설 영상(MP4)을 만드는 프로그램입니다. 내 PC에서 혼자 쓰거나, 서버에 올려 여러 사람이 각자 가입해 쓸 수 있습니다.
 
 1. **주제**: 자료를 조사하고 이야기 방향과 구성을 고릅니다.
 2. **대본**: AI가 문장마다 찾은 근거와 주소를 보고 사실을 확인한 뒤 더빙합니다.
@@ -28,10 +28,19 @@ npm start
 
 그다음 브라우저에서 http://127.0.0.1:24317 을 엽니다.
 
+## 서버에 올리기
+
+`SERVER_MODE=1`로 켜면 로그인해야 쓸 수 있습니다. Google 값을 넣으면 Google 계정으로 가입하고, 넣지 않으면 비밀번호 하나로 로그인합니다. 넣을 값은 [.env.example](.env.example)에 있습니다.
+
+- 영상, 음성, API 키, 사용량은 사람마다 나뉩니다. 가입은 `ALLOWED_EMAILS`에 적은 이메일만 할 수 있습니다.
+- 회원마다 영상 수, 용량, 하루 작업 수에 한도가 있습니다. 값은 `src/server/limits.ts`에서 고칩니다.
+- 로그인하지 않아도 예시 영상의 대본, 자료, 편집 화면을 둘러볼 수 있습니다.
+- 윈도에서만 시험했고, 시험에는 가짜 Google을 썼습니다. 리눅스 서버와 실제 Google 로그인은 아직 확인하지 않았습니다.
+
 ## 저장되는 곳
 
 - 모든 작업은 `data` 폴더에 있습니다. 영상마다 `data/projects`에 폴더가 하나씩 생기고, 대본, 자료, 음성, 완성 영상이 그 안에 들어갑니다. 완성한 영상은 대본, 자료와 함께 그 안의 `완성본` 폴더에 복사해 둡니다. 여기 있는 파일은 고쳐도 원본이 바뀌지 않습니다. 백업은 `data` 폴더를 통째로 복사하면 됩니다.
-- API 키는 `.env`에만 저장합니다.
+- API 키는 `.env`에만 저장합니다. 서버에서는 회원마다 암호화해 `data`에 저장하고 백업 파일에는 넣지 않습니다.
 - `data`와 `.env`는 깃에 올라가지 않습니다.
 
 ## 밖으로 나가는 것
@@ -63,7 +72,7 @@ npm start
 
 - **Remotion**: 자체 조건입니다. 개인과 작은 팀은 무료이고, 회사는 규모에 따라 유료 라이선스가 필요합니다. 쓰기 전에 [LICENSE](https://github.com/remotion-dev/remotion/blob/main/LICENSE.md)를 확인하세요.
 - **Supertonic 3**: AI 음성 모델. [이용 조건](https://huggingface.co/Supertone/supertonic-3/raw/main/LICENSE)에 따라 AI로 만든 음성임을 밝혀야 합니다.
-- React, Hono, Vite, Zod, TanStack Query는 MIT, wouter는 Unlicense, sherpa-onnx와 Playwright는 Apache-2.0입니다.
+- React, Hono, Vite, Zod, TanStack Query, Better Auth는 MIT, wouter는 Unlicense, sherpa-onnx와 Playwright는 Apache-2.0입니다.
 - 글꼴 Pretendard, 고운바탕, 고운돋움은 SIL OFL 1.1, 지도 자료 Natural Earth는 퍼블릭 도메인입니다.
 - 전체 목록과 판은 [docs/17-기술스택.md](docs/17-기술스택.md)에 있습니다.
 

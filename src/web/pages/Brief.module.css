@@ -17,7 +17,7 @@
 .chosen li{display:flex;align-items:center;gap:7px;border:1px solid var(--pri);background:var(--soft);border-radius:6px;min-height:34px;padding:0 3px 0 11px}
 .chosen li.none{border-color:transparent;background:none;padding:0;color:var(--sub);font-size:13px}
 .chosen b{color:var(--prih)}
-.chosen button{border:0;background:none;width:26px;height:26px;border-radius:4px;display:grid;place-items:center;padding:0;margin-left:-4px}
+.chosen button{border:0;background:none;width:26px;height:26px;border-radius:3px;display:grid;place-items:center;padding:0;margin-left:-4px}
 .chosen button:hover:not(:disabled){background:var(--hov)}
 .chosen button:disabled{color:var(--slot);cursor:default}
 .chosen button svg{width:14px;height:14px}

@@ -1,5 +1,5 @@
 import {sideOf} from '../src/look.ts';
-import {shapeOf} from '../src/server/map.ts';
+import {mapsOf} from '../src/server/map.ts';
 import type {FilmProps} from '../src/video/Film.tsx';
 import {assetOf} from '../src/video/input.ts';
 import {timelineWith, type Try, type Whole} from '../src/video/rows.ts';
@@ -12,6 +12,6 @@ export function filmProps(data: Data, change: Try = {}): FilmProps {
   return {
     channel: channelOf(look, orientation), orientation, timeline, narration: [], logo: look.logo.kind === 'image' ? `/files/${look.logo.file}` : null, back: look.caption.back.kind === 'image' ? `/files/${look.caption.back.file}` : null,
     assets: Object.fromEntries(mine.flatMap((m) => { const a = assetOf(m, research.materials, () => `/files/assets/${m.file}`); return a ? [[m.id, a]] : []; })),
-    maps: Object.fromEntries(mine.flatMap((m) => { const shape = m.drawn && 'region_at' in m.drawn && shapeOf(m.drawn); return shape ? [[m.id, shape]] : []; })),
+    maps: mapsOf(mine),
   };
 }

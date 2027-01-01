@@ -2,10 +2,11 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import {after, before, test} from 'node:test';
+import {ff} from '../src/server/ffmpeg.ts';
 import {FIRST_LOOK, LIMITS, spotOf} from '../src/look.ts';
-import type {Look} from '../src/schema.ts';
+import type {Look, Mark} from '../src/schema.ts';
 import {checkLayout} from '../src/server/check.ts';
-import {locate, shapeOf} from '../src/server/map.ts';
+import {locate, locateRoute, mapOf, shapeOf} from '../src/server/map.ts';
 import type {FilmProps} from '../src/video/Film.tsx';
 import {SIZE, type Asset, type Orientation} from '../src/video/input.ts';
 import {checkedFrame, type FrameLayout} from '../src/video/layout.ts';
@@ -106,4 +107,37 @@ test('가장 큰 로고: 출처와 겹치지 않고, 자막과 겹치면 겹친�
   }
   assert.deepEqual(wrong, []);
   console.log(`자막이 로고나 출처와 겹친 자리 ${crossed}곳`);
+});
+
+test('사진 위 표시와 지도 경로: 글자가 나가거나 겹치지 않고, 그려지는 동안에도 미리보기와 mp4의 그림이 같다', async () => {
+  const image = `data:image/jpeg;base64,${fs.readFileSync(path.join(import.meta.dirname, '../samples/space-sandwich/assets/s65-20428.jpg')).toString('base64')}`, mark = (kind: Mark['kind']): Mark => ({kind, media: 'face', at: [0.305, 0.31], size: [0.12, 0.24], name: '존 영', evidence: '', by: 'user', ok: true});
+  const city = (country: string, place: string, label: string) => ({country, region: '', place, label}), stops = (...asks: ReturnType<typeof city>[]) => locateRoute(asks)!, two = stops(city('France', 'Paris', '파리'), city('France', 'Marseille', '마르세유')), three = stops(city('France', 'Paris', '파리'), city('France', 'Lyon', '리옹'), city('France', 'Marseille', '마르세유'));
+  const label = (s: (typeof two)[number]) => ({text: s.label, at: s.at}), assets: Record<string, Asset> = {
+    face: {kind: 'photo', credit: 'NASA S65-20428', src: image, width: 2560, height: 1678},
+    dashed: {kind: 'route', credit: '지도 자료 Natural Earth', stops: two.map(label), solid: false}, chained: {kind: 'route', credit: '지도 자료 Natural Earth', stops: three.map(label), solid: false},
+  };
+  const said = [['그 사람 존 영이 아침을 먹습니다.', 'face', 'ring'], ['그 사람 존 영이 아침을 먹습니다.', 'face', 'underline'], ['그 사람 존 영이 아침을 먹습니다.', 'face', 'line'], ['그는 파리를 떠나 마르세유로 갔습니다.', 'dashed', null], ['파리에서 리옹을 거쳐 마르세유로 갔습니다.', 'chained', null]] as const, wrong: string[] = [];
+  const {lines, total} = timesOf(said.map(([text], i) => ({id: `0${i}`, text, seconds: 5, gap: 0})));
+  // 같은 사진이 이어지면 한 번만 그리므로 사진마다 이름을 다르게 둔다
+  const timeline = buildTimeline(lines, total, lines.map((l, i) => ({id: `${l.id}a`, line_id: l.id, text: l.text, pick: said[i]![1] === 'face' ? `face${i}` : said[i]![1], look: null, motion: 'in', transition: {kind: 'cut', seconds: 0.5}, shift: 0, start: 0, focus: [0.33, 0.3], insert: null, mark: said[i]![2] && {...mark(said[i]![2]!), media: `face${i}`}, caption: {text: null, split: null, breaks: [null, null]}})));
+  for (const i of [0, 1, 2]) assets[`face${i}`] = assets.face!;
+  for (const orientation of ['landscape', 'portrait'] as const) for (const size of [1, 1.3]) {
+    const channel = channelOf({...FIRST_LOOK, grain: false, caption: {...FIRST_LOOK.caption, size}}, orientation), props: FilmProps = {channel, orientation, timeline, assets, maps: {dashed: mapOf({drawn: {stops: two, solid: false, quote_part: '', source_id: ''}})!, chained: mapOf({drawn: {stops: three, solid: false, quote_part: '', source_id: ''}})!}, narration: [], logo: null, back: null}, layout: FrameLayout[] = [], name = `${orientation}-${size}`;
+    for (const frame of (await film.open(props)).sort((a, b) => a - b)) layout.push({frame, texts: await film.draw(frame)});
+    wrong.push(...checkLayout(layout, timeline, assets, channel, orientation).map((p) => `${name} ${p.check} | ${p.where} | ${p.message}`));
+    const names = (at: number) => layout.filter((l) => l.frame >= timeline.scenes[at]!.from && l.frame < timeline.scenes[at]!.from + timeline.scenes[at]!.frames).flatMap((l) => l.texts.map((t) => t.text)).join(' ');
+    for (const [i, word] of [[0, '존 영'], [1, '존 영'], [2, '존 영'], [3, '실제 길이 아님'], [4, '리옹']] as const) if (!names(i).includes(word)) wrong.push(`${name} ${i}: ${word} 없음`);
+    if (size > 1) continue;
+    const gray = async (file: string) => { const out = path.join(dir, 'one.raw'); await ff('ffmpeg', ['-y', '-v', 'error', '-i', file, '-vf', 'format=gray', '-frames:v', '1', '-c:v', 'rawvideo', '-f', 'image2', out]); return fs.readFileSync(out); };
+    const list = timeline.scenes.flatMap((s) => [0.03, 0.2, 0.3, 0.45, 0.6, 0.95].map((x) => s.from + Math.round(s.frames * x))), [preview, made] = [path.join(dir, 'preview.png'), path.join(dir, 'made.png')];
+    for (const frame of list) {
+      await film.open(props); await film.draw(frame);
+      await film.page.screenshot({path: preview, clip: {x: 0, y: 0, ...SIZE[orientation]}});
+      fs.writeFileSync(made, (await film.frames([frame]))[0]!);
+      const [a, b] = [await gray(preview), await gray(made)], far = a.reduce((n, x, i) => n + Number(Math.abs(x - b[i]!) > 60), 0) / a.length * 1e4;
+      if (shots) { fs.copyFileSync(preview, path.join(shots, `mark-${orientation}-${frame}.png`)); console.log(name, frame, far.toFixed(2)); }
+      if (far > 2) wrong.push(`${name} ${frame}: 미리보기와 만 점에 ${far.toFixed(1)}점 다르다`);
+    }
+  }
+  assert.deepEqual(wrong, []);
 });

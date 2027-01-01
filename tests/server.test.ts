@@ -85,7 +85,8 @@ test('이름 변경, 복사, 폴더 열기, 휴지통과 복원', async () => {
   assert.equal(fs.existsSync(folder(id)), false);
   let home = (await app.call('GET', '/home')).body;
   assert.ok(![...home.videos, ...home.lost].some((v: {id: string}) => v.id === id), '휴지통에 넣은 것은 "폴더 없음"이 아니다');
-  assert.deepEqual((await app.call('GET', '/settings')).body.storage.trash, [{id, title: '원본'}]);
+  const [{at, ...gone}, ...more] = (await app.call('GET', '/settings')).body.storage.trash;
+  assert.deepEqual([gone, more, Math.abs(Date.now() - at) < 60_000], [{id, title: '원본'}, [], true], '언제 옮겼는지도 알린다');
   assert.equal((await app.call('POST', `/trash/${id}/restore`)).status, 200);
   assert.equal((await app.call('POST', `/trash/${id}/restore`)).status, 404);
   home = (await app.call('GET', '/home')).body;

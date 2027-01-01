@@ -1,4 +1,4 @@
-import {useEffect, useMemo, useRef, useState, type KeyboardEvent, type PointerEvent} from 'react';
+import {useEffect, useMemo, useRef, useState, type KeyboardEvent, type PointerEvent, type CSSProperties} from 'react';
 import {useSearch} from 'wouter';
 import {BACKS, COLUMNS, isOwn, lookDiff, mergeLook, MOVES, ROWS, sideOf, spotName, TRANSITIONS, type Side} from '../../look.ts';
 import type {LookPatch} from '../../schema.ts';
@@ -26,7 +26,7 @@ import {ViewPanel} from './EditView.tsx';
 import type {Editing} from './editing.tsx';
 
 type Menu = 'template' | 'caption' | 'view' | 'sound' | 'ask';
-const MENU: {id: Menu; name: string; icon: IconName}[] = [{id: 'template', name: '템플릿', icon: 'frame'}, {id: 'caption', name: '자막', icon: 'list'}, {id: 'view', name: '화면', icon: 'photo'}, {id: 'sound', name: '소리', icon: 'note'}, {id: 'ask', name: 'AI 요청', icon: 'chat'}];
+const MENU: {id: Menu; name: string; icon: IconName}[] = [{id: 'template', name: '템플릿', icon: 'frame'}, {id: 'caption', name: '자막', icon: 'text'}, {id: 'view', name: '화면', icon: 'photo'}, {id: 'sound', name: '소리', icon: 'note'}, {id: 'ask', name: 'AI 요청', icon: 'chat'}];
 const ORIENTATIONS = [{value: 'landscape', text: '가로', icon: 'land'}, {value: 'portrait', text: '세로', icon: 'port'}] as const;
 
 /** 편집: 영상의 모양을 보면서 정한다. 자료와 대사는 여기서 바꾸지 않는다 */
@@ -64,8 +64,8 @@ export function Edit() {
       <div className={css.edit}>
         <nav className={cx(part.pane, part.left)} aria-label="편집 메뉴">
           <div className={part.head}><h2>편집</h2></div>
-          <div className={css.menu}>{MENU.map((m) => <button key={m.id} type="button" aria-current={menu === m.id ? 'page' : undefined} onClick={() => { setMenu(m.id); setTrying(null); }}><Icon name={m.icon} /><span><b>{m.name}</b><small>{about[m.id]}</small></span></button>)}</div>
-          <div className={css.own}>{own ? <><b>장면마다 따로 정한 것</b><p className={ui.s}>{own}개 장면. 타임라인에 점으로 표시됩니다.</p></> : <b>모든 장면이 같은 모양입니다</b>}<Unsearched className={css.asks} /></div>
+          <div className={css.menu} style={{'--at': MENU.findIndex((m) => m.id === menu)} as CSSProperties}>{MENU.map((m) => <button key={m.id} type="button" aria-current={menu === m.id ? 'page' : undefined} onClick={() => { setMenu(m.id); setTrying(null); }}><Icon name={m.icon} /><span><b>{m.name}</b><small>{about[m.id]}</small></span></button>)}</div>
+          <div className={css.own}>{own ? <><b>장면마다 따로 정한 것</b><p className={ui.s}>{own}개 장면. 타임라인에 연필로 표시됩니다.</p></> : <b>모든 장면이 같은 모양입니다</b>}<Unsearched className={css.asks} /></div>
         </nav>
         {comparing ? <Compare ask={ask} e={e} /> : (
           <section className={stage.stage} aria-label="미리보기">

@@ -1,0 +1,3 @@
+first-Regular.woff2, first-SemiBold.woff2, first-Bold.woff2
+  Pretendard(https://github.com/orioncactus/pretendard)에서 로그인 전 화면에 쓰는 글자만 남긴 글꼴. 조건은 OFL-Pretendard.txt와 같다.
+  예약 이름을 쓸 수 없어 Studio First로 이름을 바꿨다. 만드는 명령은 make.py, 담긴 글자는 first.txt에 있다.

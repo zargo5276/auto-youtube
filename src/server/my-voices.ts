@@ -10,10 +10,12 @@ import {assertPaid} from './connect/ask.ts';
 import {pause} from './connect/found.ts';
 import {keyOf} from './connect/keys.ts';
 import {DOOR, dropRemote, SpeakTrouble, type Paid, type Sample, type Spoken, type Why} from './connect/speak.ts';
-import {ff} from './ffmpeg.ts';
-import {AppError, DATA, isFull, print, readSaved, rename, TEMP, writeJson} from './files.ts';
+import {ff, TooSlow} from './ffmpeg.ts';
+import {account, own} from './account.ts';
+import {AppError, isFull, print, readSaved, rename, TEMP, writeJson} from './files.ts';
 import {integrated, measureWav, openWav, writeWav} from './loudness.ts';
-import {headOf, receive, soundKind} from './sounds.ts';
+import {limits} from './media.ts';
+import {headOf, receive, soundKind, tooSlow} from './sounds.ts';
 import {record} from './usage.ts';
 
 /**
@@ -21,8 +23,8 @@ import {record} from './usage.ts';
  * 회사에 만든 목소리는 보내기 전부터 voice.json에 적는다. 답을 받지 못하고 꺼져도 그쪽에 남은 것을 잃지 않는다.
  */
 
-const FOLDER = path.join(DATA, 'voices'), WAV = 'voice.wav', RATE = 44100;
-const dirOf = (id: string) => path.join(FOLDER, MyVoiceId.parse(id));
+const homeOf = () => path.join(account().dir, 'voices'), WAV = 'voice.wav', RATE = 44100;
+const dirOf = (id: string) => path.join(homeOf(), MyVoiceId.parse(id));
 const now = () => new Date().toISOString();
 /** 지금 회사와 이야기하는 목소리. 두 번 눌러 둘을 만들거나, 만드는 사이에 지우지 못하게 한다 */
 const talking = new Set<string>();
@@ -40,14 +42,14 @@ const change = (id: string, edit: (v: MyVoice) => Partial<MyVoice>) => { const v
 /** 화면에 보낼 것. 회사가 준 번호는 보내지 않는다 */
 const shown = ({clones, original, ...v}: MyVoice) => ({
   ...v, /** 녹음이 이 PC에 있는가. 없으면 회사에 남은 목소리를 지우려고 이름만 둔 것이다 */ here: original !== null,
-  clones: clones.map(({remote, ...c}) => ({...c, /** 보냈지만 만들어졌는지 모른다 */ unsure: remote === null && !talking.has(v.id), busy: talking.has(v.id)})),
+  clones: clones.map(({remote, ...c}) => ({...c, /** 보냈지만 만들어졌는지 모른다 */ unsure: remote === null && !talking.has(own(v.id)), busy: talking.has(own(v.id))})),
   /** 한 문장을 읽어 본 모델과 그때(1970년부터의 밀리초). 다시 읽으면 주소가 바뀌게 한다 */
   tried: Object.fromEntries((Object.keys(SPEAK) as Speaker[]).flatMap((maker) => SPEAK[maker].models.flatMap(({id: model}) => { const made = fs.statSync(tryFile(v.id, {maker, model}), {throwIfNoEntry: false}); return made ? [[model, Math.round(made.mtimeMs)] as const] : []; }))) as Record<string, number>,
 });
 export type Mine = ReturnType<typeof shown>;
 export function myVoices() {
   const voices: Mine[] = [], broken: string[] = [];
-  for (const id of fs.existsSync(FOLDER) ? fs.readdirSync(FOLDER).filter((name) => MyVoiceId.safeParse(name).success) : []) {
+  for (const id of fs.existsSync(homeOf()) ? fs.readdirSync(homeOf()).filter((name) => MyVoiceId.safeParse(name).success) : []) {
     // 하나가 깨져도 나머지는 보인다
     try { const v = readSaved(path.join(dirOf(id), 'voice.json'), MyVoice); if (v) voices.push(shown(v)); else if (fs.readdirSync(dirOf(id)).length) broken.push(id); } catch (e) { if (!(e instanceof AppError)) throw e; broken.push(id); }
   }
@@ -67,10 +69,11 @@ function speechIn(frames: number[]) {
   return {bar, quiet, loud: at(voiced, 0.9), seconds: voiced.length * STEP};
 }
 /** 두 채널이면 하나로 만들며 끝까지 찬 곳을 채널마다 센다. 섞은 뒤에는 반으로 줄어 찾지 못한다. 한쪽에만 소리가 있으면 그쪽만 쓴다 */
-async function toMono(from: string, to: string): Promise<number> {
+async function toMono(from: string, to: string, signal: AbortSignal): Promise<number> {
   const wav = openWav(from), size = wav.rate * 10, one = wav.channels === 1, all = [0, 1].map(() => ({clips: 0, run: 0, last: -Infinity, energy: 0}));
   try {
     for (let at = 0; at < wav.frames; at += size) {
+      signal.throwIfAborted();
       const both = wav.read(at, Math.min(size, wav.frames - at));
       for (const [c, side] of all.entries()) {
         if (c && one) continue;
@@ -86,23 +89,24 @@ async function toMono(from: string, to: string): Promise<number> {
     }
     // 20dB 넘게 차이 나면 작은 쪽은 목소리가 아니다
     const [l, r] = all.map((x) => x.energy) as [number, number], only = one || l > r * 100 ? 0 : r > l * 100 ? 1 : null, out = writeWav(to, wav.rate, 1);
-    try { for (let at = 0; at < wav.frames; at += size) { const both = wav.read(at, Math.min(size, wav.frames - at)); out.write(only !== null ? both[only] : both[0].map((x, i) => (x + both[1][i]!) / 2)); await new Promise(setImmediate); } } finally { out.close(); }
+    try { for (let at = 0; at < wav.frames; at += size) { signal.throwIfAborted(); const both = wav.read(at, Math.min(size, wav.frames - at)); out.write(only !== null ? both[only] : both[0].map((x, i) => (x + both[1][i]!) / 2)); await new Promise(setImmediate); } } finally { out.close(); }
     return only === null ? Math.max(all[0]!.clips, all[1]!.clips) : all[only]!.clips;
   } finally { wav.close(); }
 }
 /** 녹음 하나를 처음부터 끝까지 잰다. rate는 올린 파일의 표본율이고, clips는 하나로 만들며 센 찢어진 곳이다 */
-export async function measureVoice(file: string, rate: number, clips: number): Promise<Measured> {
+export async function measureVoice(file: string, rate: number, clips: number, signal?: AbortSignal): Promise<Measured> {
   const wav = openWav(file), size = Math.round(wav.rate * STEP), frames: number[] = [];
   let peak = 0;
   try {
     for (let at = 0; at < wav.frames; at += wav.rate * 10) {
+      signal?.throwIfAborted();
       const [left] = wav.read(at, Math.min(wav.rate * 10, wav.frames - at));
       for (let i = 0; i < left.length; i += size) { let sum = 0, n = 0; for (let k = i; k < Math.min(left.length, i + size); k++, n++) sum += left[k]! ** 2; frames.push(db(Math.sqrt(sum / n))); }
       for (const x of left) peak = Math.max(peak, Math.abs(x));
       await new Promise(setImmediate);
     }
   } finally { wav.close(); }
-  const {loud, quiet, seconds: spoken} = speechIn(frames), {seconds, parts} = await measureWav(file);
+  const {loud, quiet, seconds: spoken} = speechIn(frames), {seconds, parts} = await measureWav(file, signal);
   return {seconds, spoken: Math.min(seconds, spoken), rate, lufs: integrated(parts), peak: peak > 0 ? db(peak) : null, clips, noise: !spoken ? null : Math.round((loud - quiet) * 10) / 10};
 }
 
@@ -113,22 +117,22 @@ export async function addVoice(body: ReadableStream<Uint8Array>, about: NewVoice
   if (myVoices().voices.filter((v) => v.here).length >= LIMITS.voices) throw new AppError('bad_input', `목소리는 ${LIMITS.voices}개까지 저장할 수 있습니다`, '쓰지 않는 목소리를 삭제해 주세요.');
   let id: string;
   do id = `v${randomBytes(4).toString('hex')}`; while (fs.existsSync(dirOf(id)));
-  const temp = path.join(FOLDER, `${id}.part`), raw = path.join(temp, 'raw');
+  const temp = path.join(homeOf(), `${id}.part`), raw = path.join(temp, 'raw');
   fs.mkdirSync(temp, {recursive: true});
   try {
-    await receive(body, raw, LIMITS.voiceFile);
+    await receive(body, raw, LIMITS.voiceFile, signal);
     const type = soundKind(headOf(raw));
     if (!type) throw new AppError('bad_file', '사용할 수 없는 녹음 파일입니다', 'WAV, M4A, MP3, AAC, OGG 파일을 올려 주세요. 동영상은 올릴 수 없습니다.');
     const original = path.join(temp, `original.${type}`), wav = path.join(temp, WAV), both = path.join(temp, 'both.wav');
     fs.renameSync(raw, original);
-    const cannot = (e: unknown) => { throw isFull(e) ? e : unreadable(); };
-    const {streams} = JSON.parse((await ff('ffprobe', ['-v', 'error', '-show_entries', 'stream=codec_type,sample_rate,channels:stream_disposition=attached_pic', '-of', 'json', original]).catch(cannot)).stdout) as {streams?: {codec_type?: string; sample_rate?: string; channels?: number; disposition?: {attached_pic?: number}}[]}, sound = streams?.find((s) => s.codec_type === 'audio'), rate = Number(sound?.sample_rate);
+    const cannot = (e: unknown) => { signal.throwIfAborted(); throw isFull(e) ? e : e instanceof TooSlow ? tooSlow() : unreadable(); };
+    const {streams} = JSON.parse((await ff('ffprobe', ['-v', 'error', '-show_entries', 'stream=codec_type,sample_rate,channels:stream_disposition=attached_pic', '-of', 'json', original], {signal, seconds: limits.probe}).catch(cannot)).stdout) as {streams?: {codec_type?: string; sample_rate?: string; channels?: number; disposition?: {attached_pic?: number}}[]}, sound = streams?.find((s) => s.codec_type === 'audio'), rate = Number(sound?.sample_rate);
     if (!sound || !(rate > 0) || streams!.some((s) => s.codec_type === 'video' && !s.disposition?.attached_pic)) throw unreadable();
     // 표본율을 바꾸면 찢어진 곳의 모양이 달라져 찾지 못한다. 녹음한 그대로 둔다
-    await ff('ffmpeg', ['-y', '-v', 'error', '-i', original, '-map', '0:a:0', '-t', String(LIMITS.voiceSeconds + 1), '-ar', String(Math.min(48000, Math.round(rate))), '-ac', sound.channels === 1 ? '1' : '2', '-c:a', 'pcm_s16le', both]).catch(cannot);
-    const clips = await toMono(both, wav);
+    await ff('ffmpeg', ['-y', '-v', 'error', '-i', original, '-map', '0:a:0', '-t', String(LIMITS.voiceSeconds + 1), '-ar', String(Math.min(48000, Math.round(rate))), '-ac', sound.channels === 1 ? '1' : '2', '-c:a', 'pcm_s16le', both], {signal, seconds: limits.sound}).catch(cannot);
+    const clips = await toMono(both, wav, signal);
     fs.rmSync(both);
-    const measured = await measureVoice(wav, Math.round(rate), clips);
+    const measured = await measureVoice(wav, Math.round(rate), clips, signal);
     if (measured.seconds > LIMITS.voiceSeconds) throw new AppError('bad_file', '녹음이 너무 깁니다', `${LIMITS.voiceSeconds / 60}분보다 짧게 잘라 올려 주세요. 1~3분이면 충분합니다.`);
     if (measured.seconds < 1) throw new AppError('bad_file', '녹음이 너무 짧습니다', '파일이 끊겼을 수 있습니다. 녹음한 원본을 다시 올려 주세요.');
     if (measured.lufs === null || measured.spoken === 0) throw new AppError('bad_file', '녹음에서 목소리를 찾지 못했습니다', '마이크가 켜져 있는지 확인하고 다시 녹음해 주세요.');
@@ -150,8 +154,8 @@ export function voiceSound(id: string) {
 }
 /** 앱이 꺼져 남은 반쪽 폴더와, 지운 목소리가 남긴 복제 음성을 지운다. 이용자의 녹음은 지우지 않는다. 켤 때 부른다 */
 export function clearHalfVoices() {
-  for (const name of fs.existsSync(FOLDER) ? fs.readdirSync(FOLDER) : []) {
-    const dir = path.join(FOLDER, name);
+  for (const name of fs.existsSync(homeOf()) ? fs.readdirSync(homeOf()) : []) {
+    const dir = path.join(homeOf(), name);
     if (/^v[0-9a-f]{8}\.part$/.test(name)) { fs.rmSync(dir, {recursive: true, force: true}); continue; }
     if (!MyVoiceId.safeParse(name).success) continue;
     try {
@@ -182,9 +186,10 @@ const keyFor = (maker: Speaker) => { const key = keyOf(maker); if (!key) throw n
 
 /** 한 목소리의 일은 하나씩 한다. 읽는 사이에 지우면 복제 음성이 남는다 */
 export async function talk<T>(id: string, work: () => Promise<T>): Promise<T> {
-  if (talking.has(id)) throw new AppError('busy', '이 목소리의 다른 작업이 진행 중입니다', '끝난 뒤 다시 눌러 주세요.');
-  talking.add(id);
-  try { return await work(); } finally { talking.delete(id); }
+  const key = own(id);
+  if (talking.has(key)) throw new AppError('busy', '이 목소리의 다른 작업이 진행 중입니다', '끝난 뒤 다시 눌러 주세요.');
+  talking.add(key);
+  try { return await work(); } finally { talking.delete(key); }
 }
 const setClone = (id: string, maker: Speaker, next: Partial<Clone> | null) => change(id, ({clones}) => ({clones: next === null ? clones.filter((c) => c.maker !== maker) : clones.map((c) => (c.maker === maker ? {...c, ...next} : c))}));
 

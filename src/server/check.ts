@@ -45,6 +45,8 @@ export const isShort = (m: Media['media'][number], start: number, seconds: numbe
 const plain = (s: string) => s.replace(/[^\p{L}\p{N}]/gu, '');
 const overlaps = (a: TextBox, b: TextBox) => Math.min(a.right, b.right) - Math.max(a.left, b.left) > 2 && Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top) > 2;
 
+/** 말하는 것의 이름이나 숫자를 보이는 것이 일인 글 */
+const isNaming = (a: Asset | undefined, text: string, marks: (string | undefined)[]) => marks.includes(text) || a?.kind === 'number' || a?.kind === 'route' || (a?.kind === 'map' && a.said !== undefined);
 /** 합성하면서 잰 글자의 자리를 본다 */
 export function checkLayout(layout: FrameLayout[], timeline: Timeline, assets: Record<string, Asset>, channel: Channel, orientation: Orientation): Problem[] {
   const out: Problem[] = [], safe = SAFE[orientation], {caption: spot} = channel;
@@ -65,8 +67,7 @@ export function checkLayout(layout: FrameLayout[], timeline: Timeline, assets: R
     const still = scene.enter && frame < scene.from + scene.enter.frames ? texts.filter((t) => t.role !== 'screen') : texts;
     for (const t of still) {
       if (t.left < safe.left || t.right > safe.right || t.top < safe.top || t.bottom > safe.bottom) add(t.role === 'caption' ? '자막' : '글자 자리', `"${t.text}"가 안전한 자리 밖으로 나갑니다`);
-      // 큰 숫자 화면은 말하는 숫자를 보이는 것이 일이다
-      if (t.role === 'screen' && caption && assets[scene.pick ?? '']?.kind !== 'number' && plain(t.text).length > 1 && plain(caption.text).includes(plain(t.text))) add('같은 말', `화면의 "${t.text}"가 자막에도 있습니다`);
+      if (t.role === 'screen' && caption && !isNaming(assets[scene.pick ?? ''], t.text, timeline.scenes.map((s) => s.mark?.name)) && plain(t.text).length > 1 && plain(caption.text).includes(plain(t.text))) add('같은 말', `화면의 "${t.text}"가 자막에도 있습니다`);
     }
     still.forEach((a, n) => still.slice(n + 1).forEach((b) => { if (overlaps(a, b)) add('글자 자리', `"${a.text}"와 "${b.text}"가 겹칩니다`); }));
   }

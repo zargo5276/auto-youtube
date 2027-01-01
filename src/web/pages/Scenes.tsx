@@ -1,7 +1,8 @@
 import {useState, type CSSProperties} from 'react';
-import {Extend, groupsOf, mediaOf, NextAction, openScene, Order, toCheck, type Row} from '../board.tsx';
+import {Extend, groupsOf, mediaOf, NextAction, openScene, LeftToCheck, toCheck, type Row} from '../board.tsx';
 import {ProjectFrame} from '../frame.tsx';
 import {act, server} from '../api.ts';
+import {morphFrom} from '../morph.ts';
 import {MonitorSlot} from '../monitor.tsx';
 import {AiMark, FileDialog, KINDS, part, Planned, RELATIONS, Thumb} from '../parts.tsx';
 import {useCurrent, type Media} from '../project.tsx';
@@ -32,7 +33,7 @@ export function Scenes() {
   );
   return (
     <ProjectFrame quiet={stopped} at={asking ? asking.id : undefined} onPick={asking ? show : undefined} action={action}>
-      <div className={css.find}>
+      <div className={cx(css.find, finding && css.filling)}>
         <Wall title={finding ? '장면마다 자료를 채우고 있습니다' : missing.length + waiting.length ? `${total}개 장면 중 ${total - missing.length - waiting.length}개를 찾았습니다` : `${total}개 장면의 자료를 모두 찾았습니다`} at={asking ? asking.id : undefined} onPick={asking ? show : undefined} />
         <aside className={cx(part.pane, part.right)}>
           <MonitorSlot />
@@ -70,7 +71,7 @@ function Cell({row, number, tall, current, onPick}: {row: Row; number: number; t
     <>
       <span className={cx(css.picture, tall && css.tall)}>
         {picked ? <Thumb of={picked} bare /> : missing ? <span className={css.none}><Icon name="search" /></span> : t.running === 'find' ? <span className={cx(part.thumb, part.waiting)} /> : <Planned method={scene?.draw?.kind} clip={scene?.media === 'clip'} />}
-        {(missing || row.why || making) && <span className={css.top}>{making && <span className={cx(ui.tag, ui.tagDark)}><Icon name="clock" />AI로 만드는 중</span>}{missing ? <span className={cx(ui.tag, ui.tagBad)}><Icon name="warn" />자료 없음</span> : <span className={cx(ui.tag, ui.tagAsk)}><Icon name="flag" />확인 필요</span>}</span>}
+        {(missing || row.why || making) && <span className={css.top}>{making && <span className={cx(ui.tag, ui.tagDark)}><Icon name="clock" />AI로 만드는 중</span>}{missing ? <span className={cx(ui.tag, ui.tagBad)}><Icon name="warn" />자료 없음</span> : <span className={cx(ui.tag, ui.tagFlag)}><Icon name="flag" />확인 필요</span>}</span>}
         {(missing || row.why) && <i className={css.mark}><Icon name={missing ? 'warn' : 'flag'} /></i>}
         {picked && <span className={css.bottom}>{picked.ai && <AiMark of={picked} />}{relation && relation !== 'off' && relation !== 'real' && <span className={cx(ui.tag, part[relation])}>{RELATIONS[relation]}</span>}<Kind of={picked} /></span>}
       </span>
@@ -78,7 +79,7 @@ function Cell({row, number, tall, current, onPick}: {row: Row; number: number; t
     </>
   );
   const look = cx(css.cell, missing && css.missing, picked && row.why && css.flag, current && css.current), label = `${number}번 장면${missing ? ', 자료 없음' : row.why ? ', 확인 필요' : ''}: ${row.text}`, title = [picked?.title, row.why].filter(Boolean).join('\n') || undefined;
-  return onPick ? <button type="button" id={`cell-${row.id}`} className={look} aria-label={label} title={title} onClick={() => onPick(row.id)}>{inside}</button> : <div id={`cell-${row.id}`} className={look} role="group" aria-label={label} title={title}>{inside}</div>;
+  return onPick ? <button type="button" id={`cell-${row.id}`} className={look} aria-label={label} title={title} onClick={(e) => { if (e.detail) morphFrom(e.currentTarget.querySelector('img')); onPick(row.id); }}>{inside}</button> : <div id={`cell-${row.id}`} className={look} role="group" aria-label={label} title={title}>{inside}</div>;
 }
 const Kind = ({of: m}: {of: Media}) => <span className={cx(ui.tag, ui.tagDark)}><Icon name={KINDS[m.kind][1]} />{KINDS[m.kind][0]}</span>;
 
@@ -161,7 +162,7 @@ function Queue() {
         {list.map(({row, number}) => { const {picked} = mediaOf(t.data, row); return <button key={row.id} type="button" className={css.check} onClick={() => openScene(t, row.id)}>{picked ? <Thumb of={picked} bare /> : <span className={css.none}><Icon name="search" /></span>}<span><b>{number}번. {row.why}</b><span className={ui.s}>{row.text}</span></span></button>; })}
         <details style={{marginTop: 14}}><summary><b>검색 기록</b></summary><Log /></details>
       </div>
-      <div className={part.foot} style={{display: 'block', padding: '6px 16px'}}><Order /></div>
+      <div className={part.foot} style={{display: 'block', padding: '11px 16px'}}><LeftToCheck /></div>
     </aside>
   );
 }

@@ -9,9 +9,9 @@
 .list td:last-child{padding-right:0}
 .list td:last-child button{width:100%;margin-bottom:6px}
 .verdict{display:flex;gap:6px;margin:6px 0 4px}
-.fix{margin-top:6px;padding-left:10px;border-left:2px solid var(--pri)}
+.fix{margin-top:6px;padding-left:10px;border-left:2px solid var(--sec-line)}
 .source+.source{margin-top:12px}
-.source blockquote{margin:4px 0;font-size:14px;background:var(--mark);padding:3px 6px;width:fit-content;max-width:100%}
+.source blockquote{margin:4px 0;font-size:14px;background:var(--side);padding:3px 6px;width:fit-content;max-width:100%}
 .missing{color:var(--bad)}
 .one{margin-bottom:14px}
 .one h3{display:flex;gap:6px;align-items:center;margin-bottom:4px}

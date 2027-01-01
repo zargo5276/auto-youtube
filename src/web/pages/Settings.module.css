@@ -14,7 +14,7 @@
 .table tr>:first-child{padding-left:10px}
 .table td:last-child{text-align:right}
 .table td:nth-last-child(2),.plain td:last-child{text-align:left}
-.table .here td{background:var(--soft)}
+.table .here td{background:var(--planned)}
 .table small{display:block;font-size:13px;color:var(--sub)}
 .bad{color:var(--bad);font-weight:600}
 .total{display:flex;justify-content:space-between;font-size:16px;padding:14px 10px 6px}
@@ -28,6 +28,22 @@
 .save dd p{display:flex;gap:10px;align-items:center}
 .save dd p+p{margin-top:6px}
 .sub{margin:22px 0 4px}
+@media(max-width:760px){
+  .page{grid-template-columns:minmax(0,1fr);grid-template-rows:auto minmax(0,1fr)}
+  .side{display:flex;overflow-x:auto;padding:6px 10px;border-right:0;border-bottom:1px solid var(--line)}
+  .side button{width:auto;height:44px;flex:none;white-space:nowrap}
+  .body{padding:18px 16px 48px}
+  .body section{overflow-x:auto}
+  /* 키와 회사가 많은 표는 한 줄을 위아래로 쌓는다 */
+  .keys,.keys tbody{display:block}
+  .keys tr{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:4px 12px;padding:12px 0;border-bottom:1px solid var(--line)}
+  .keys td,.keys tr>:first-child{padding:0;border:0;text-align:left}
+  .keys tr>:first-child{grid-column:1/-1}
+  .keys tr>td:nth-child(2),.keys tr>td:last-child{width:auto}
+  .body button,.body input:not([type=checkbox],[type=radio]),.body select{min-height:40px}
+  .save{grid-template-columns:minmax(0,1fr)}
+  .save dd p{flex-wrap:wrap}
+}
 .keys{table-layout:fixed}
 .keys td:nth-child(2){width:28%}
 .keys td:last-child{width:260px}
@@ -38,3 +54,8 @@
 .form{display:grid;grid-template-columns:auto minmax(0,1fr);gap:12px 16px}
 .form>:is(label,span){font-weight:600;padding-top:7px}
 .each{display:block}
+
+.limits{margin-top:22px}
+.erased{margin:8px 0 0;padding-left:18px}
+.sure{display:block;margin-top:16px}
+.sure span{display:block;margin-bottom:6px;font-weight:600}

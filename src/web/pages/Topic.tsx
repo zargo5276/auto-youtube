@@ -1,6 +1,7 @@
 import {useState} from 'react';
 import {ITEMS, supplyOf, type Field, type Supply} from '../../brief.ts';
 import {LIMITS} from '../../look.ts';
+import {EXAMPLE, END, plain} from '../example.ts';
 import type {Format} from '../../schema.ts';
 import {averageSeconds, CHARS_PER_SECOND} from '../../style.ts';
 import {act, server, type ProjectData} from '../api.ts';
@@ -8,7 +9,7 @@ import {EmptyStrip, ProjectFrame} from '../frame.tsx';
 import {MonitorSlot} from '../monitor.tsx';
 import {Bones, FieldChips, part, SourceDialog, SOURCES} from '../parts.tsx';
 import {useCurrent, type Tools} from '../project.tsx';
-import {Button, comma, cx, Dialog, Icon, Notice, Segmented, Spinner, toast, ui} from '../ui.tsx';
+import {Button, comma, cx, Dialog, Notice, Segmented, Spinner, toast, ui} from '../ui.tsx';
 import css from './Topic.module.css';
 
 const LENGTHS: Record<Format, {value: number; text: string}[]> = {
@@ -28,12 +29,12 @@ async function decide(t: Tools, topic = t.project.topic) {
 
 /** 주제를 적거나 추천받는 화면. 빈칸이어도 추천한다 */
 export function Topic() {
-  const t = useCurrent(), {topic, target_seconds, brief} = t.project, count = Math.round(target_seconds / averageSeconds(t.project)), {research, view} = t.data, known = research.directions.length > 0 && !view.stale.research;
+  const t = useCurrent(), {topic, target_seconds, brief} = t.project, count = Math.round(target_seconds / averageSeconds(t.project)), {research, view} = t.data, known = research.directions.length > 0 && !view.stale.research, /** 홈에서 이미 주제를 적고 왔으면 같은 것을 다시 묻지 않는다 */ [given] = useState(topic.trim() !== '');
   return (
     <ProjectFrame plan={<EmptyStrip seconds={target_seconds} count={count} />}
       action={known ? <Button look="primary" onClick={() => t.go('directions')}>이야기 방향 보기</Button> : brief && !view.stale.brief && topic.trim() ? <Button onClick={() => t.go('brief')}>세부 정하기 보기</Button> : undefined}>
       <div className={part.work} style={{height: '100%'}}><div className={css.page}>
-        <h1>어떤 영상을 만들까요?</h1>
+        <h1>{given ? '주제와 길이를 정해 주세요' : '어떤 영상을 만들까요?'}</h1>
         <div className={css.monitor}><MonitorSlot /></div>
         <Form count={count} />
         <IdeaList />
@@ -51,15 +52,17 @@ function Form({count}: {count: number}) {
       <div className={css.box}>
         <label><b>주제나 관심 있는 것</b><textarea id="topic" rows={1} maxLength={LIMITS.brief} placeholder="비워 두어도 추천해 드립니다" value={topic} onChange={(e) => change({topic: e.target.value.replace(/\n/g, ' ')})} /></label>
         <label><b>상세 내용 <span>선택</span></b><textarea id="detail" className={css.detail} rows={1} placeholder="꼭 넣고 싶은 이야기, 결말, 말투를 적으면 세부 항목에 채워 드립니다" value={detail} onChange={(e) => change({detail: e.target.value})} /></label>
-        <div className={css.fields}><span className={ui.s}>분야</span><FieldChips picked={fields} onChange={setFields} /><span className={ui.gap} />
-          {t.busy === 'ideas' ? <Spinner /> : null}<Button look={topic.trim() ? undefined : 'primary'} disabled={busy} onClick={() => t.help('ideas', {task: 'ideas', fields})}>{asked ? '다시 추천받기' : '주제 추천받기'}</Button>
-          <Button look={topic.trim() ? 'primary' : undefined} disabled={!topic.trim() || busy} onClick={() => decide(t)}>이 주제로 정하기</Button></div>
         <div className={css.fields}>
           <Segmented label="영상 형식" value={format} onChange={pickFormat} options={[{value: 'long', text: '가로 영상', icon: 'land'}, {value: 'short', text: '세로 쇼츠', icon: 'port'}]} />
           <Segmented label="영상 길이" value={target_seconds} onChange={(next) => change({target_seconds: next}, 0)} options={LENGTHS[format]} />
-          <span className={ui.s}>장면 약 {count}개, 대본 약 {comma(Math.round((target_seconds * CHARS_PER_SECOND) / 10) * 10)}자</span><span className={ui.gap} />
-          {original && <Button look="ghost" onClick={() => setOpen('original')}>다듬기 전의 글 보기</Button>}<Button look="ghost" icon="file" onClick={() => setOpen('source')}>참고할 글 추가</Button><Button look="ghost" icon="copy" onClick={() => setOpen('paste')}>대본 붙여넣기</Button>
+          <span className={ui.s}>장면 약 {count}개, 대본 약 {comma(Math.round((target_seconds * CHARS_PER_SECOND) / 10) * 10)}자</span>
         </div>
+        <div className={css.fields}><span className={ui.s}>분야</span><FieldChips picked={fields} onChange={setFields} /><span className={ui.gap} />
+          {t.busy === 'ideas' ? <Spinner /> : null}<Button look={topic.trim() ? undefined : 'primary'} disabled={busy} onClick={() => t.help('ideas', {task: 'ideas', fields})}>{asked ? '다시 추천받기' : '주제 추천받기'}</Button>
+          <Button look={topic.trim() ? 'primary' : undefined} disabled={!topic.trim() || busy} onClick={() => decide(t)}>이 주제로 정하기</Button></div>
+      </div>
+      <div className={css.more}>
+          {original && <Button look="ghost" onClick={() => setOpen('original')}>다듬기 전의 글 보기</Button>}<Button look="ghost" icon="file" onClick={() => setOpen('source')}>참고할 글 추가</Button><Button look="ghost" icon="copy" onClick={() => setOpen('paste')}>대본 붙여넣기</Button>
       </div>
       {mine.length > 0 && <p className={ui.s} style={{marginTop: 10}}>참고할 글 {mine.length}개: {mine.map((p) => p.title).join(', ')}</p>}
       {open === 'source' && <SourceDialog onClose={() => setOpen(null)} />}
@@ -85,10 +88,20 @@ export function IdeaList({short}: {/** 자료가 모자란 화면. 여기에서 
         {full && <p className={ui.s} style={{marginTop: 12}} role="status">추천 주제는 {LIMITS.ideas}개까지 둘 수 있어 “이런 주제 더 보기”를 쓸 수 없습니다. 관심 없는 주제를 빼거나 “다시 추천받기”를 눌러 주세요.</p>}
         <p className={ui.s} style={{marginTop: 12}}>자료의 양은 무료 사진과 영상을 실제로 검색해 어림한 개수를 이 영상의 장면 수와 비교해 정합니다. 확인하지 못하면 “확인 안 됨”이라고 적습니다.</p></>
         : asking ? <div className={css.ideas} aria-hidden="true">{[0, 1, 2, 3, 4, 5].map((i) => <div key={i} className={css.idea}><div className={css.pick}><span className={cx(part.thumb, part.waiting, css.picture)} /><span><Bones widths={['80%', '60%', '90%']} /></span></div></div>)}</div>
-        : !short && !failed && <div className={css.empty}><Icon name="search" /><p><b>주제가 떠오르지 않으면 그대로 “주제 추천받기”를 누르세요.</b><br />분야를 고르거나 관심 있는 것을 한 줄만 적으면 더 가까운 주제가 나옵니다.</p></div>}
+        : !short && !failed && <Example />}
     </section>
   );
 }
+
+/** 추천을 받기 전의 빈자리. 완성한 예시가 어떻게 짜여 있는지 보여 준다 */
+const SHOWN = 10;
+const Example = () => (
+  <div className={css.example}>
+    <h2>예시 영상은 이렇게 짜여 있습니다</h2>
+    <p>“우주로 간 샌드위치”, 가로 {Math.round(END)}초. {EXAMPLE.length}장면 가운데 앞의 {SHOWN}장면입니다.</p>
+    <ol>{EXAMPLE.slice(0, SHOWN).map((s) => <li key={s.from}><img src={s.picture} alt="" width={240} height={135} loading="lazy" /><p>{plain(s.say)}</p><small>{s.source}</small></li>)}</ol>
+  </div>
+);
 
 const AMOUNT: Record<Supply, [string, number]> = {many: ['자료 많음', 3], some: ['자료 보통', 2], few: ['자료 적음', 1], unknown: ['자료 확인 안 됨', 0]};
 const STATE = {no_key: 'API 키 없음', busy: '바빠서 확인 못 함', failed: '연결하지 못함', wait: '확인 안 됨'};
@@ -103,7 +116,7 @@ function Card({idea: x, full}: {idea: Idea; /** 추천 주제를 더 둘 자리�
         <span><b>{x.topic}</b><span>{x.question}</span><small>보여 줄 것: {x.shows}</small></span>
       </button>
       <footer>
-        {counting ? <span className={css.amount}><Spinner /> 자료 확인 중</span>
+        {counting ? <span className={css.amount}><Spinner told /> 자료 확인 중</span>
           : <span className={css.amount} title={detail}>{level > 0 && [1, 2, 3].map((i) => <i key={i} className={i <= level ? css.filled : undefined} />)}{name}{supply !== 'unknown' && `, 약 ${comma(found)}개`}</span>}
         {supply === 'unknown' && !counting && <Button look="ghost" size="small" disabled={busy} aria-label={`${x.topic}, 자료 다시 확인`} onClick={() => t.help(count, {task: 'count', topic: x.topic})}>다시 확인</Button>}
         <span className={ui.gap} />

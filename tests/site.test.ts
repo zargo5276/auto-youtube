@@ -10,14 +10,17 @@ const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'studio-test-')), DATA = path.
 Object.assign(process.env, {SERVER_MODE: '1', DATA_DIR: DATA, TEMP: dir, TMP: dir});
 delete process.env.ENV_FILE;
 const {createApp} = await import('../src/server/app.ts'), {siteOf, SiteError} = await import('../src/server/site.ts'), {makeHash, hashOf, weak, makeLogin, rules, groupOf} = await import('../src/server/login.ts');
-const {backupStream, itemsOf, gatherTo, packTo} = await import('../src/server/backup.ts'), {freeMemory} = await import('../src/server/memory.ts'), {saveEnv} = await import('../src/server/files.ts'), {newProject} = await import('../src/server/templates.ts');
+const {backupStream, itemsOf, gatherTo, packTo} = await import('../src/server/backup.ts'), {freeMemory} = await import('../src/server/memory.ts'), files = await import('../src/server/files.ts'), templates = await import('../src/server/templates.ts'), {inAccount, OWNER} = await import('../src/server/account.ts');
+/** 요청 밖에서 자료를 넣을 때는 누구의 것인지 직접 정한다. 비밀번호로 들어온 사람은 주인이다 */
+const newProject: typeof templates.newProject = (...a) => inAccount(OWNER, () => templates.newProject(...a)), saveEnv: typeof files.saveEnv = (...a) => inAccount(OWNER, () => files.saveEnv(...a));
 const {VOICE} = await import('../src/server/view.ts'), {patience} = await import('../src/server/close.ts');
 after(() => fs.rmSync(dir, {recursive: true, force: true, maxRetries: 5}));
 
 const PASSWORD = '파란 고래가 창문을 두드린다 7', HASH = await makeHash(PASSWORD), SECRET = randomBytes(32).toString('base64url'), HOST = 'studio.example', URL_ = `https://${HOST}`, PORT = 24399;
 const good = {SERVER_MODE: '1', SITE_URL: URL_, LOGIN_HASH: HASH, LOGIN_SECRET: SECRET, DATA_DIR: DATA, PORT: String(PORT)};
-const site = siteOf(good)!, file = path.join(DATA, 'login.json'), make = (url: URL | null = site.url) => createApp({ports: [PORT], site: {url, port: PORT, login: makeLogin(site, file)}});
+const site = siteOf(good)!, file = path.join(DATA, 'login.json'), make = (url: URL | null = site.url) => createApp({ports: [PORT], site: {url, port: PORT, login: makeLogin({hash: site.hash!, secret: site.secret}, file)}});
 let app = make();
+const OUT = '{"in":false,"how":"password","me":null}';
 type Ask = {method?: string; host?: string; cookie?: string; headers?: Record<string, string>; body?: unknown};
 const ask = async (at: string, {method = 'GET', host = HOST, cookie, headers = {}, body}: Ask = {}, on = app) => {
   const text = body === undefined ? undefined : JSON.stringify(body);
@@ -76,12 +79,17 @@ test('로그인하지 않으면 앱의 어떤 주소도 열리지 않는다', as
   for (const at of ['/api', '/api/', '/api//home', '//api/home', '/API/home', '/%61pi/home', '/api%2fhome', '/x/../api/home', '/./api/home', '/api/login/', '/api/login/../home', '/api/login%2f..%2fhome', '/api/login?x=/api/home', '/api/Login', `/api/media/${id}/film/mp4`, '/api/;/home', '/api\\home', '/render.html', '/render.html/', '/..%2f..%2fdata/login.json', '/%2e%2e/package.json', '/.env', '/keys.env', '/data/settings.json']) {
     const res = await ask(at), text = await res.text();
     assert.ok(!text.includes('비밀 영상') && !text.includes('secret film') && !text.includes('"videos"') && !text.includes('auto-youtube') && !text.includes('"since"'), `${at} ${res.status} ${text.slice(0, 80)}`);
-    assert.ok(res.status !== 200 || text === '{"in":false}' || text.includes('<div id="root">'), `${at} ${res.status} ${text.slice(0, 80)}`);
+    assert.ok(res.status !== 200 || text === OUT || text.includes('<div id="root">'), `${at} ${res.status} ${text.slice(0, 80)}`);
   }
   // 열리는 것은 화면의 파일과 이 둘뿐이다
   assert.equal(await (await ask('/health', {host: 'healthcheck.railway.app'})).text(), 'ok');
-  assert.deepEqual(await (await ask('/api/login')).json(), {in: false});
+  assert.deepEqual(await (await ask('/api/login')).json(), {in: false, how: 'password', me: null});
   assert.match(await (await ask('/')).text(), /<meta name="site" content="server">/);
+});
+
+test('숨은 화면의 암호가 틀리면 글자 수가 같아도 오류가 아니라 거절이다', async () => {
+  const {PASS} = await import('../src/server/film.ts');
+  for (let n = 0; n <= 90; n++) for (const word of ['a', '가']) assert.equal((await ask('/render.html', {host: `127.0.0.1:${PORT}`, cookie: `${PASS}=${encodeURIComponent(word.repeat(n))}`})).status, 403, `${word} ${n}자`);
 });
 
 test('허용한 주소와 화면에서 온 요청만 받는다', async () => {

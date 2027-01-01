@@ -9,8 +9,10 @@ import type {AiMade, Media} from '../schema.ts';
 import {download} from './connect/download.ts';
 import type {Found} from './connect/found.ts';
 import {clipsOfNasa} from './connect/nasa.ts';
-import {ff} from './ffmpeg.ts';
+import {ff, TooSlow} from './ffmpeg.ts';
 import {AppError, editPart, isFull, projectDir, readPart, readProject, sha256} from './files.ts';
+import {heavyGuard, inHeavy} from './heavy.ts';
+import {assertTurns, spendTurn} from './limits.ts';
 
 /** 자료 표(media.json)와 그림 파일 */
 
@@ -75,10 +77,10 @@ export async function saveThumb(project: string, url: string, signal?: AbortSign
 
 const PHOTO_MB = 40, CLIP_MB = 80;
 /** 고른 자료의 원본을 받는다. 받지 못하면 null이다. 영상 클립은 후보로 보일 때 미리 받는다 */
-export async function receive(project: string, id: string, signal: AbortSignal): Promise<Item | null> {
+export async function receive(project: string, id: string, signal: AbortSignal, /** 이용자가 눌러 바로 받는 것이다. 이 사람의 무거운 일이 이미 있으면 거절한다 */ once = false): Promise<Item | null> {
   const m = readPart(project, 'media').media.find((x) => x.id === id);
   if (!m || m.file || m.drawn) return m ?? null;
-  const dir = path.join(projectDir(project), 'assets'), clip = m.kind === 'clip';
+  const clip = m.kind === 'clip';
   try {
     const urls = m.source === 'nasa' && clip ? await clipsOfNasa(m.source_id!, signal) : m.file_url ? [m.file_url] : [];
     for (const url of urls) {
@@ -86,12 +88,13 @@ export async function receive(project: string, id: string, signal: AbortSignal):
       const got = await download(url, {bytes: (clip ? CLIP_MB : PHOTO_MB) * 1024 * 1024, seconds: 120, signal}).catch((e: unknown) => { if (e instanceof AppError) return null; throw e; });
       const kind = got?.status === 200 ? kindOf(got.bytes) : null;
       if (!got || !kind || clip !== (kind === 'mp4' || kind === 'webm')) continue;
-      const part = path.join(dir, `${randomBytes(8).toString('hex')}.part.${kind}`);
+      // 받는 사이에 폴더를 직접 옮겼으면 되살리지 않고 여기서 멈춘다
+      const dir = path.join(projectDir(project), 'assets'), part = path.join(dir, `${randomBytes(8).toString('hex')}.part.${kind}`);
       fs.mkdirSync(dir, {recursive: true});
       let kept: Awaited<ReturnType<typeof settle>> & {name: string; sha: string};
       try {
         fs.writeFileSync(part, got.bytes);
-        const settled = await settle(part, kind), sha = await hashOf(settled.file), name = `${sha.slice(0, 16)}.${settled.kind}`;
+        const settled = await settle(project, part, kind, {signal, once}), sha = await hashOf(settled.file), name = `${sha.slice(0, 16)}.${settled.kind}`;
         fs.renameSync(settled.file, path.join(dir, name));
         kept = {...settled, name, sha};
       } finally {
@@ -103,7 +106,7 @@ export async function receive(project: string, id: string, signal: AbortSignal):
     }
   } catch (e) {
     signal.throwIfAborted();
-    if (isFull(e)) throw e;
+    if (isFull(e) || (once && e instanceof AppError && ['busy', 'limit'].includes(e.code))) throw e;
     if (!(e instanceof AppError)) console.error(`자료를 받지 못했습니다: ${(e as Error).name}`);
   }
   return null;
@@ -127,14 +130,30 @@ const BIGGEST = 500 * 1024 * 1024;
 const notOurs = () => new AppError('bad_file', '사용할 수 없는 파일입니다', 'JPG, PNG 사진이나 MP4, MOV, WebM 영상 클립을 넣어 주세요.');
 
 /** 이용자가 고른 파일. 메모리에 통째로 올리지 않고 받는 대로 쓴다 */
-export async function addFile(project: string, body: ReadableStream<Uint8Array>, about: {title: string; allowed: boolean; credit: string; ai?: Made}) {
+export async function addFile(project: string, body: ReadableStream<Uint8Array>, about: {title: string; allowed: boolean; credit: string; ai?: Made}, signal?: AbortSignal) {
   const dir = path.join(projectDir(project), 'assets'), part = path.join(dir, `${randomBytes(8).toString('hex')}.part`);
   fs.mkdirSync(dir, {recursive: true});
   try {
-    let size = 0;
-    const limit = new Transform({transform(chunk: Buffer, _, next) { size += chunk.length; next(size > BIGGEST ? new AppError('bad_file', '파일이 너무 큽니다', '500MB보다 작은 파일을 넣어 주세요.') : null, chunk); }});
-    await pipeline(Readable.fromWeb(body), limit, fs.createWriteStream(part));
-    return await keepFile(project, part, {...about, page_url: null});
+    let size = 0, head: Buffer | null = Buffer.alloc(0);
+    const free = heavyGuard();
+    // 앞부분만 보고 받을 수 없는 것을 먼저 거절한다. 영상은 형식을 바꿔야 할 수 있어 이 사람의 무거운 일이 있으면 받지 않는다
+    const peek = (chunk: Buffer) => {
+      if (!head || (head = Buffer.concat([head, chunk.subarray(0, 16)])).length < 12) return;
+      const kind = kindOf(head);
+      head = null;
+      if (!kind) throw notOurs();
+      if (kind === 'mp4' || kind === 'webm') free();
+    };
+    const limit = new Transform({transform(chunk: Buffer, _, next) {
+      size += chunk.length;
+      try { peek(chunk); } catch (e) { return next(e as Error); }
+      next(size > BIGGEST ? new AppError('bad_file', '파일이 너무 큽니다', '500MB보다 작은 파일을 넣어 주세요.') : null, chunk);
+    }});
+    await pipeline(Readable.fromWeb(body), limit, fs.createWriteStream(part), {signal});
+    return await keepFile(project, part, {...about, page_url: null}, {signal, once: true});
+  } catch (e) {
+    if (signal?.aborted) throw new AppError('changed', '파일 추가를 취소했습니다', '받은 파일은 지웠습니다.');
+    throw e;
   } finally {
     fs.rmSync(part, {force: true});
   }
@@ -155,11 +174,15 @@ export async function addFromUrl(project: string, url: string) {
   }
 }
 
+/** 검사에서 바꾸는 자리. 올린 파일을 살펴보는 시간, 영상을 바꾸는 시간, 소리를 푸는 시간, 영상을 재는 시간의 한계(초). 가장 큰 파일을 느린 서버에서 다뤄도 넘지 않게 넉넉히 둔다 */
+export const limits = {probe: 120, convert: 3600, sound: 600, watch: 3600};
+/** signal이 끊기면 바꾸던 것도 멈춘다. once면 이 사람의 무거운 일이 이미 있을 때 기다리지 않고 거절한다 */
+type Care = {signal?: AbortSignal; once?: boolean};
 type Made = (kind: 'image' | 'clip') => AiMade;
 type About = {title: string; allowed: boolean; credit: string; page_url: string | null; /** AI로 만든 것이면 그 기록 */ ai?: Made};
 /** AI로 만든 것은 이용 조건 대신 만든 방법을 적는다 */
 const madeBy = (kind: Item['kind'], ai: Made) => { const made = ai(kind === 'clip' ? 'clip' : 'image'), name = madeName(kind); return {ai: made, title: name, use: 'ok' as const, allowed: true, license: name, credit: `${name}, ${made.tool}`}; };
-export async function keepFile(project: string, part: string, about: About): Promise<Item> {
+export async function keepFile(project: string, part: string, about: About, how: Care = {}): Promise<Item> {
   const head = Buffer.alloc(16), file = fs.openSync(part, 'r');
   fs.readSync(file, head, 0, 16, 0);
   fs.closeSync(file);
@@ -169,15 +192,15 @@ export async function keepFile(project: string, part: string, about: About): Pro
   const probed = `${part}.${kind}`;
   fs.renameSync(part, probed);
   try {
-    return await register(project, probed, kind, about);
+    return await register(project, probed, kind, about, how);
   } finally {
     fs.rmSync(probed, {force: true});
   }
 }
 
 /** 그림이나 영상 클립의 크기와 길이. 열 수 없는 파일이면 오류다 */
-export async function measure(file: string) {
-  const {stdout} = await ff('ffprobe', ['-v', 'error', '-select_streams', 'v:0', '-show_entries', 'stream=width,height:format=duration', '-of', 'json', file]);
+export async function measure(file: string, signal?: AbortSignal) {
+  const {stdout} = await ff('ffprobe', ['-v', 'error', '-select_streams', 'v:0', '-show_entries', 'stream=width,height:format=duration', '-of', 'json', file], {signal, seconds: limits.probe});
   const probe = JSON.parse(stdout) as {streams?: {width?: number; height?: number}[]; format?: {duration?: string}}, size = probe.streams?.[0];
   if (!size?.width || !size.height) throw notOurs();
   return {width: size.width, height: size.height, seconds: Number(probe.format?.duration) || null};
@@ -186,8 +209,8 @@ export async function measure(file: string) {
 /** 브라우저와 예비 방식이 모두 재생하는 것. HEVC는 PC에 따라 다르고, ProRes와 10비트는 열리지 않는다 */
 const PLAYS = ['h264', 'vp8', 'vp9', 'av1'], COLORS = ['yuv420p', 'yuvj420p'];
 type Looked = {streams?: {codec_name?: string; pix_fmt?: string; side_data_list?: {rotation?: number}[]}[]; frames?: {side_data_list?: {side_data_type?: string}[]}[]};
-async function look(file: string) {
-  const {stdout} = await ff('ffprobe', ['-v', 'error', '-select_streams', 'v:0', '-read_intervals', '%+#1', '-show_frames', '-show_entries', 'stream=codec_name,pix_fmt:stream_side_data=rotation:frame=width:frame_side_data=side_data_type', '-of', 'json', file]);
+async function look(file: string, signal?: AbortSignal) {
+  const {stdout} = await ff('ffprobe', ['-v', 'error', '-select_streams', 'v:0', '-read_intervals', '%+#1', '-show_frames', '-show_entries', 'stream=codec_name,pix_fmt:stream_side_data=rotation:frame=width:frame_side_data=side_data_type', '-of', 'json', file], {signal, seconds: limits.probe});
   const {streams, frames} = JSON.parse(stdout) as Looked, s = streams?.[0];
   return {plays: PLAYS.includes(s?.codec_name ?? '') && COLORS.includes(s?.pix_fmt ?? ''), turned: Boolean(s?.side_data_list?.some((d) => d.rotation) || frames?.[0]?.side_data_list?.some((d) => d.side_data_type?.includes('displaymatrix')))};
 }
@@ -195,19 +218,24 @@ async function look(file: string) {
 export const canPlay = (file: string) => look(file).then((x) => x.plays, () => false);
 
 /** 어디서 그려도 똑같이 보이게 다듬는다. 돌려 찍었다는 표시는 그림에 적용하고(그리는 쪽마다 다르게 읽는다), 재생할 수 없는 영상은 H.264로 바꾼다. 다듬을 것이 없으면 그대로 둔다 */
-async function settle(file: string, kind: Kind) {
-  const clip = kind === 'mp4' || kind === 'webm', {plays, turned} = await look(file).catch(() => { throw notOurs(); });
-  if (!turned && (plays || !clip)) return {file, kind, ...(await measure(file))};
+async function settle(project: string, file: string, kind: Kind, {signal, once}: Care = {}) {
+  const clip = kind === 'mp4' || kind === 'webm', {plays, turned} = await look(file, signal).catch(() => { signal?.throwIfAborted(); throw notOurs(); });
+  if (!turned && (plays || !clip)) return {file, kind, ...(await measure(file, signal))};
   const to: Kind = clip ? 'mp4' : kind, out = `${file}.new.${to}`;
   try {
     // ffmpeg는 읽을 때 돌리라는 표시를 스스로 적용한다
-    await ff('ffmpeg', ['-y', '-v', 'error', '-i', file, ...(clip ? ['-map', '0:v:0', '-an', '-vf', "scale=w='min(iw,1920)':h='min(ih,1920)':force_original_aspect_ratio=decrease:force_divisible_by=2", '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '18', '-pix_fmt', 'yuv420p', '-movflags', '+faststart'] : ['-frames:v', '1', '-q:v', '2']), out]);
-    const size = await measure(out);
+    const turn = () => ff('ffmpeg', ['-y', '-v', 'error', '-i', file, ...(clip ? ['-map', '0:v:0', '-an', '-vf', "scale=w='min(iw,1920)':h='min(ih,1920)':force_original_aspect_ratio=decrease:force_divisible_by=2", '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '18', '-pix_fmt', 'yuv420p', '-movflags', '+faststart'] : ['-frames:v', '1', '-q:v', '2']), out], {signal, seconds: limits.convert});
+    // 돈을 내고 만든 것은 한도를 넘었어도 바꿔서 저장한다
+    if (clip && once) assertTurns();
+    await (clip ? inHeavy(() => { if (once) spendTurn('convert', project); return turn(); }, {signal, once}) : turn());
+    const size = await measure(out, signal);
     fs.rmSync(file);
     return {file: out, kind: to, ...size};
   } catch (e) {
     fs.rmSync(out, {force: true});
-    if (isFull(e)) throw e;
+    signal?.throwIfAborted();
+    if (isFull(e) || (e instanceof AppError && ['busy', 'limit'].includes(e.code))) throw e;
+    if (e instanceof TooSlow) throw new AppError('bad_file', '이 영상을 바꾸는 데 너무 오래 걸려 멈췄습니다', '짧게 자르거나, H.264로 저장한 MP4 파일로 다시 넣어 주세요.');
     throw clip ? new AppError('bad_file', '이 영상을 재생할 수 있는 형식으로 바꾸지 못했습니다', 'H.264로 저장한 MP4 파일로 다시 넣어 주세요.') : notOurs();
   }
 }
@@ -217,11 +245,11 @@ async function hashOf(file: string) {
   return hash.digest('hex');
 }
 
-async function register(project: string, given: string, givenKind: Kind, {title, allowed, credit, page_url, ai}: About): Promise<Item> {
-  const {file: part, kind, ...size} = await settle(given, givenKind), sha = await hashOf(part), name = `${sha.slice(0, 16)}.${kind}`, dir = projectDir(project), clip = kind === 'mp4' || kind === 'webm';
+async function register(project: string, given: string, givenKind: Kind, {title, allowed, credit, page_url, ai}: About, how: Care): Promise<Item> {
+  const {file: part, kind, ...size} = await settle(project, given, givenKind, how), sha = await hashOf(part), name = `${sha.slice(0, 16)}.${kind}`, dir = projectDir(project), clip = kind === 'mp4' || kind === 'webm';
   const thumb = `${sha.slice(0, 16)}.jpg`;
   fs.mkdirSync(path.join(dir, 'thumbs'), {recursive: true});
-  await ff('ffmpeg', ['-y', '-v', 'error', '-i', part, '-frames:v', '1', '-vf', "scale='min(500,iw)':-2", path.join(dir, 'thumbs', thumb)]).catch((e: unknown) => { fs.rmSync(part, {force: true}); throw isFull(e) ? e : notOurs(); });
+  await ff('ffmpeg', ['-y', '-v', 'error', '-i', part, '-frames:v', '1', '-vf', "scale='min(500,iw)':-2", path.join(dir, 'thumbs', thumb)], {signal: how.signal, seconds: limits.probe}).catch((e: unknown) => { fs.rmSync(part, {force: true}); how.signal?.throwIfAborted(); throw isFull(e) ? e : notOurs(); });
   fs.renameSync(part, path.join(dir, 'assets', name));
   let made!: Item;
   editPart(project, 'media', ({media}) => {

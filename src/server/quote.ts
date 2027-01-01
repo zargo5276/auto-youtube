@@ -3,6 +3,7 @@ import {costOf, factPlan, isPaid, MAKE, fullName, NAME, readerName, usdToMake, u
 import type {JobKind, JobOptions} from '../schema.ts';
 import {setTimeout as wait} from 'node:timers/promises';
 import {ending, inRun, type Run} from './connect/ask.ts';
+import {account} from './account.ts';
 import {AppError, print, readPart, readProject, readSettings} from './files.ts';
 import {CLOSING} from './jobs.ts';
 import {printScript, scenesOf} from './view.ts';
@@ -23,14 +24,14 @@ export class NeedsPay extends AppError {
 }
 
 const FRESH = 30 * 60_000;
-const waiting = new Map<string, {on: string; until: number}>();
+const waiting = new Map<string, {who: string; on: string; until: number}>();
 
 /** what은 무엇을 시키는지다. 금액을 본 것과 다른 일에 번호를 쓰지 못한다 */
 function permit(token: string | undefined, what: unknown, plan: Planned[], makes: ToMake[], says: ToSay | null): Run {
   const {ai} = readSettings(), costs = costOf(ai, plan).filter((c) => isPaid(c.choice, ai.custom)), kinds = (['image', 'clip'] as const).map((kind) => ({kind, all: makes.filter((m) => m.kind === kind)})).filter((k) => k.all.length);
   if (!costs.length && !kinds.length && !says?.lines) return {ai, paid: []};
-  const on = print(what, ai, plan, makes, says), old = token === undefined ? undefined : waiting.get(token), now = Date.now();
-  if (token !== undefined) waiting.delete(token);
+  const on = print(what, ai, plan, makes, says), who = account().id, sent = token === undefined ? undefined : waiting.get(token), /** 남이 받은 번호는 없는 번호다. 쓸 수도, 지울 수도 없다 */ old = sent?.who === who ? sent : undefined, now = Date.now();
+  if (old) waiting.delete(token!);
   if (old && old.on === on && old.until > now) return {ai, paid: [...costs.map((c) => c.choice), ...kinds.map(({kind}) => ({maker: MAKE[kind].maker, model: MAKE[kind].model})), ...(says?.lines ? [{maker: says.maker, model: says.model}] : [])]};
   for (const [id, q] of waiting) if (q.until <= now) waiting.delete(id);
   const items: Quote['items'] = [
@@ -38,7 +39,7 @@ function permit(token: string | undefined, what: unknown, plan: Planned[], makes
     ...kinds.map(({kind, all}) => { const seconds = all.reduce((n, m) => n + (m.seconds ?? 0), 0); return {name: `${NAME[MAKE[kind].maker]} ${MAKE[kind].name}`, calls: all.length, amount: kind === 'image' ? `이미지 ${all.length}장` : `영상 ${all.length}개, ${seconds}초`, usd: all.reduce((n, m) => n + usdToMake(kind, m.seconds ?? undefined), 0)}; }),
     ...(says?.lines ? [{name: readerName(says), calls: says.lines, amount: `음성 ${says.lines}문장, ${says.chars.toLocaleString('ko')}자`, usd: usdToSpeak(says, says.chars)}] : []),
   ], id = randomUUID();
-  waiting.set(id, {on, until: now + FRESH});
+  waiting.set(id, {who, on, until: now + FRESH});
   throw new NeedsPay({id, items, usd: items.some((x) => x.usd === null) ? null : items.reduce((n, x) => n + x.usd!, 0)});
 }
 /** 화면이 답을 기다리는 짧은 일. 작업(jobs.ts)과 유료로 만들기(makes.ts)는 바로 돌아오고 저마다 따로 센다 */

@@ -2,7 +2,7 @@
 .section{display:block;width:100%;text-align:left;border:0;background:none;padding:8px 10px;border-radius:6px;margin-bottom:2px}
 button.section:hover{background:var(--hov)}
 .section[aria-current=true]{background:var(--bone)}
-.section>span{display:flex;gap:8px;align-items:center;font-size:13px;color:var(--sub)}
+.section>span{display:flex;flex-wrap:wrap;gap:0 8px;white-space:nowrap;font-size:13px;color:var(--sub)}
 .page{max-width:820px;margin:0 auto;padding:26px 28px 60px}
 .page h2{font-size:14px;color:var(--sub);margin:24px 0 4px}
 .title{font-size:22px;font-weight:700}
@@ -11,13 +11,28 @@ button.section:hover{background:var(--hov)}
 .line{display:grid;grid-template-columns:44px minmax(0,1fr) 116px;gap:12px;align-items:start;border-radius:6px;padding:7px 8px;font-size:17px;line-height:1.6;position:relative;transition:background .1s}
 .line:hover{background:var(--planned)}
 .on,.on:hover{background:var(--soft)}
-.on::before{content:"";position:absolute;left:0;top:6px;bottom:6px;width:3px;background:var(--pri);border-radius:2px}
 .line>i{font-style:normal;font-size:13px;color:var(--sub);text-align:right;line-height:28px}
 .columns,.columns:hover{font-size:13px;color:var(--sub);padding:12px 8px 0;background:none}
 .text{display:block;outline:0;border-radius:3px;min-height:27px}
 .text:focus{box-shadow:0 0 0 2px var(--pri);background:var(--work)}
-.text mark{color:inherit;border-radius:2px;padding:0 1px}
-.ask{background:var(--mark)}
+.text mark{color:inherit;border-radius:3px;padding:0 1px}
+.ask,.pair{background:none}
+.ask{text-decoration:underline 2px var(--ask-line);text-underline-offset:5px}
+/* 대사의 숫자와 자료의 원문에 함께 밑줄을 그어 견주어 보게 한다 */
+.on .pair,.paper mark{background:linear-gradient(var(--pri),var(--pri)) 0 100%/100% 2px no-repeat;-webkit-box-decoration-break:clone;box-decoration-break:clone}
+.draws .on .pair,.draws .paper mark{animation:draw .2s var(--mv)}
+@keyframes draw{from{background-size:0 2px}}
+.added{background:var(--added);animation:settle .4s var(--out) 2s forwards}
+@keyframes settle{to{background-color:transparent}}
+.need,.sure{display:inline-flex;align-items:center;gap:4px;font-size:13px;font-weight:600}
+.need{border:0;background:none;padding:2px 4px;margin-left:-4px;border-radius:3px;color:var(--warn-ink)}
+.need:hover{background:var(--hov);text-decoration:underline;text-underline-offset:3px}
+.need svg,.sure svg{width:15px;height:15px}
+.need svg{color:var(--ask-line)}
+.sure{color:var(--sub);font-weight:400}
+.turned svg{animation:turned .15s var(--in)}
+@keyframes turned{from{opacity:0;transform:scale(.6)}}
+.wrong{color:var(--bad)}
 .bad{background:var(--mark-bad);text-decoration:underline wavy var(--bad) 1.5px;text-underline-offset:5px}
 .state{display:flex;gap:4px;font-size:14px;line-height:1.5;align-items:center;margin-top:4px}
 .line .hover{display:none}
@@ -28,9 +43,9 @@ button.section:hover{background:var(--hov)}
 .plain .line>i,.plain .shows,.plain .state,.plain .columns{display:none}
 .paper{background:var(--work);border:1px solid var(--paper-line);border-radius:3px;padding:16px 18px;box-shadow:0 2px 6px var(--paper);font-size:15px;line-height:1.65;overflow-wrap:anywhere}
 .paper>div{display:flex;gap:8px;align-items:center;font-size:13px;color:var(--sub);padding-bottom:9px;margin-bottom:10px;border-bottom:1px solid var(--line)}
-.paper mark{background:var(--mark);color:inherit;padding:1px 0}
+.paper mark{color:inherit;padding:1px 0}
 .jobs{display:flex;flex-wrap:wrap;gap:6px;margin-top:12px}
-.card{border:1.5px solid var(--pri);border-radius:8px;background:var(--work);padding:12px 14px;margin-top:12px}
+.card{border:1px solid var(--edge);border-radius:6px;background:var(--work);padding:12px 14px;margin-top:12px}
 .card h3{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:6px}
 .compare{display:grid;gap:10px}
 @media(max-width:1340px){.three{grid-template-columns:196px minmax(0,1fr) 352px}}

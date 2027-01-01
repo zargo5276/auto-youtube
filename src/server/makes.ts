@@ -12,6 +12,7 @@ import {pause} from './connect/found.ts';
 import {askClip, Ended, makeImage, takeClip, Unreceived, type Made} from './connect/gemini-make.ts';
 import {keyOf} from './connect/keys.ts';
 import {Trouble, type Kind as Why} from './connect/reply.ts';
+import {own} from './account.ts';
 import {AppError, editPart, isFull, projectDir, readPart, readProject} from './files.ts';
 import {CLOSING, isClosing, tell, whileWriting} from './jobs.ts';
 import {keepFile, nextId} from './media.ts';
@@ -29,7 +30,7 @@ type Failure = NonNullable<Make['error']>;
 const live = new Map<string, AbortController>();
 /** 보냈지만 결과도 작업 번호도 받지 못한 것. 지금 끊으면 돈만 나가고 되찾을 수 없다 */
 const sent = new Set<string>();
-const keyFor = (project: string, id: string) => `${project} ${id}`;
+const keyFor = (project: string, id: string) => `${own(project)} ${id}`;
 
 /* ───────── 까닭 ───────── */
 
@@ -105,8 +106,12 @@ export function resumeMakes(project: string) {
 }
 /** 더 보내지 않고 기다리기를 멈춘다. 이미 시킨 영상은 번호가 남아 나중에 받을 수 있다 */
 export function stopMakes(project: string) {
-  for (const [key, stop] of live) if (key.startsWith(`${project} `)) stop.abort();
+  const mine = keyFor(project, '');
+  for (const [key, stop] of live) if (key.startsWith(mine)) stop.abort();
 }
+
+/** 계정을 지우기 전에. 이 사람이 시킨 것을 모두 멈춘다 */
+export function stopMyMakes() { for (const [key, stop] of live) if (key.startsWith(own(''))) stop.abort(); }
 
 /** 서버를 끄기 전에 부른다. 이미 보낸 것은 결과나 작업 번호를 받을 때까지 기다리고, 나머지는 멈춘다. 번호를 받은 것은 다시 켠 뒤에 이어서 받는다 */
 export async function closeMakes(seconds: number) {

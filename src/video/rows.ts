@@ -8,7 +8,7 @@ import {buildTimeline, runsOf, type RowIn} from './timeline.ts';
 
 /** 저장한 것 위에 아직 저장하지 않은 값을 얹어 본다. 화면의 미리보기, AI 요청의 전후 비교, 검사가 같은 계산을 쓴다 */
 
-export type SceneTry = {id: string} & Partial<Pick<Scenes['scenes'][number], 'motion' | 'transition' | 'look' | 'shift' | 'pick' | 'insert' | 'focus' | 'start' | 'caption'>>;
+export type SceneTry = {id: string} & Partial<Pick<Scenes['scenes'][number], 'motion' | 'transition' | 'look' | 'shift' | 'pick' | 'insert' | 'focus' | 'mark' | 'start' | 'caption'>>;
 export type Try = {look?: Look; scenes?: SceneTry[]; gaps?: {id: string; gap: number | null}[]; side?: Side; /** 장면마다 따로 정한 모양을 뺀다 */ plain?: boolean} & /** 음악과 효과음은 바뀐 것만 */ EditPatches;
 export type Whole = {
   project: Project; script: Script; scenes: Scenes; edit: Edit; media: Media; /** 올린 음악과 효과음 */ sounds?: Sound[];
@@ -62,7 +62,7 @@ export function signsOf(data: Whole, change: Try = {}): Map<string, Record<strin
         강조: words.length ? `“${words.join(', ')}” ${c.mark.color}` : '없음',
       });
     }
-    if (photo && m!.kind === 'photo' && heads.has(s.id)) sign['화면 움직임'] = s.motion === 'none' || look.power === 0 ? MOVES.none : `${MOVES[s.motion]}, 세기 ${percent(look.power)}`;
+    if (photo && m!.kind === 'photo' && heads.has(s.id)) sign['화면 움직임'] = s.motion === 'none' || look.power === 0 || s.mark ? MOVES.none : `${MOVES[s.motion]}, 세기 ${percent(look.power)}`;
     if (photo) sign.색감 = TONES[look.tone];
     if (i) { sign.전환 = s.enter ? `${TRANSITIONS[s.enter.kind]}, ${(s.enter.frames / FPS).toFixed(1)}초` : TRANSITIONS.cut; sign['바뀌는 시점'] = shiftText((s.from - s.said.from) / FPS); }
     if (after && next?.line_id !== row.line_id) sign['대사 뒤 간격'] = `${(after.start - lines[at]!.start - lines[at]!.seconds).toFixed(2).replace(/0$/, '')}초`;

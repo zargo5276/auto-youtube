@@ -1,9 +1,29 @@
 import {RenderInternals} from '@remotion/renderer';
+import {quietEnv} from './env.ts';
 
-/** Remotion에 든 ffmpeg와 ffprobe를 켠다. 따로 설치하지 않아도 된다 */
-export async function ff(bin: 'ffmpeg' | 'ffprobe', args: string[]) {
-  const {stdout, stderr} = await RenderInternals.callFf({bin, args, indent: false, logLevel: 'error', binariesDirectory: null, cancelSignal: undefined});
-  return {stdout: String(stdout), stderr: String(stderr)};
+/** 비밀 값을 물려주지 않는다. macOS에서는 Remotion이 폴더를 하나 알려 줘야 해서, 그곳에서는 이것을 비워 둔다 */
+const APART = () => (process.platform === 'darwin' ? {} : {env: quietEnv(), extendEnv: false});
+
+/** 정한 시간 안에 끝나지 않아 껐다. 올린 파일이 일부러 오래 걸리게 만들어졌을 수 있다 */
+export class TooSlow extends Error {}
+/** Remotion에 든 ffmpeg와 ffprobe를 켠다. 따로 설치하지 않아도 된다. signal이 끊기거나 seconds가 지나면 그 프로그램도 끈다 */
+export async function ff(bin: 'ffmpeg' | 'ffprobe', args: string[], {signal, seconds}: {signal?: AbortSignal; seconds?: number} = {}) {
+  signal?.throwIfAborted();
+  const task = RenderInternals.callFf({bin, args, indent: false, logLevel: 'error', binariesDirectory: null, cancelSignal: undefined, options: APART()}), kill = () => void task.kill('SIGKILL');
+  let slow = false;
+  const late = seconds === undefined ? null : setTimeout(() => { slow = true; kill(); }, seconds * 1000);
+  signal?.addEventListener('abort', kill, {once: true});
+  try {
+    const {stdout, stderr} = await task;
+    signal?.throwIfAborted();
+    return {stdout: String(stdout), stderr: String(stderr)};
+  } catch (e) {
+    signal?.throwIfAborted();
+    throw slow ? new TooSlow(`${bin}: ${seconds}초가 지나 껐습니다`) : e;
+  } finally {
+    if (late) clearTimeout(late);
+    signal?.removeEventListener('abort', kill);
+  }
 }
 
 export type Loudness = {input_i: string; input_tp: string; input_lra: string; input_thresh: string; target_offset: string};
@@ -25,19 +45,21 @@ export async function normalize(from: string, to: string) {
     '-ar', '48000', to]);
 }
 
-/** 풀어낸 화면을 모아 두지 않고 흘려받는다. signal이 끊기면 ffmpeg도 끈다 */
-export async function ffStream(args: string[], signal: AbortSignal, each: (chunk: Buffer) => void) {
+/** 풀어낸 화면을 모아 두지 않고 흘려받는다. signal이 끊기거나 seconds가 지나면 ffmpeg도 끈다 */
+export async function ffStream(args: string[], {signal, seconds}: {signal: AbortSignal; seconds: number}, each: (chunk: Buffer) => void) {
   signal.throwIfAborted();
-  const task = RenderInternals.callFf({bin: 'ffmpeg', args, indent: false, logLevel: 'error', binariesDirectory: null, cancelSignal: undefined, options: {buffer: false, stdin: 'ignore'}}), kill = () => void task.kill('SIGKILL');
-  let errors = '';
+  const task = RenderInternals.callFf({bin: 'ffmpeg', args, indent: false, logLevel: 'error', binariesDirectory: null, cancelSignal: undefined, options: {...APART(), buffer: false, stdin: 'ignore'}}), kill = () => void task.kill('SIGKILL');
+  let errors = '', slow = false;
+  const late = setTimeout(() => { slow = true; kill(); }, seconds * 1000), tooSlow = () => new TooSlow(`ffmpeg: ${seconds}초가 지나 껐습니다`);
   task.stderr!.on('data', (b: Buffer) => { errors = (errors + b.toString()).slice(-4000); });
   signal.addEventListener('abort', kill, {once: true});
   // 끝을 먼저 기다리기 시작해야, 읽는 사이에 실패해도 놓치지 않는다
   const ended = task.then(() => null, (e: Error) => e);
   try {
     for await (const chunk of task.stdout!) each(chunk as Buffer);
-  } catch (e) { kill(); await ended; signal.throwIfAborted(); throw e; } finally { signal.removeEventListener('abort', kill); }
+  } catch (e) { kill(); await ended; signal.throwIfAborted(); throw slow ? tooSlow() : e; } finally { clearTimeout(late); signal.removeEventListener('abort', kill); }
   const failed = await ended;
   signal.throwIfAborted();
+  if (slow) throw tooSlow();
   if (failed) throw new Error(`ffmpeg: ${errors || failed.message}`);
 }

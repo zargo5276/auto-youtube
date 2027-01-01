@@ -129,7 +129,7 @@ test('고쳐야 함 10: 작업실이 꺼져 중단된 일이 영상 안에서 �
 test('고쳐야 함 11: 확인하면 다음 문장으로 넘어가고, 단축키로도 된다', async () => {
   const id = await scripted(), count = (await get(id)).view.left.check;
   assert.ok(count > 3);
-  await button('사실 확인').first().click();
+  await button('확인 필요').first().click();
   await button('사실 확인 완료').click();
   await until(async () => (await get(id)).view.left.check === count - 1, '하나 확인');
   for (let left = count - 1; left > 0; left--) {

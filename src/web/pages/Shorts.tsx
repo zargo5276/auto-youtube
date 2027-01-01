@@ -108,7 +108,7 @@ export function Shorts() {
                 {picking ? <button type="button" onClick={() => pick(l.id)}>{body}</button> : <div>{body}</div>}
                 {mark && !chosen && <p className={css.why}>“{mark.words}”: {mark.why}</p>}
                 {edge && <Choice {...{edge, line: l, ends, chosen, mark: chosen ? mark : undefined}} disabled={off} onPick={edge === 'first' ? setFirst : setLast} />}
-                {edge === 'first' && <div className={css.ask}>{busy === 'ends' ? <span className={part.row}><Spinner />첫 문장과 끝 문장을 쓰고 있습니다</span> : <Button size="small" icon="pen" disabled={off} onClick={() => write(ends !== null)}>{ends ? '새 문장 다시 제안받기' : '첫 문장과 끝 문장 제안받기'}</Button>}</div>}
+                {edge === 'first' && <div className={css.ask}>{busy === 'ends' ? <span className={part.row}><Spinner told />첫 문장과 끝 문장을 쓰고 있습니다</span> : <Button size="small" icon="pen" disabled={off} onClick={() => write(ends !== null)}>{ends ? '새 문장 다시 제안받기' : '첫 문장과 끝 문장 제안받기'}</Button>}</div>}
               </li>
             );
           })}</ol>

@@ -2,12 +2,13 @@ import {Video} from '@remotion/media';
 import type {CSSProperties, ReactNode} from 'react';
 import {AbsoluteFill, Easing, Freeze, Img, interpolate, useCurrentFrame} from 'remotion';
 import {DIM, FPS, type Asset, type AssetOf, type MapShape} from './input.ts';
-import {barsOf, mapLabels, numberOf, paperOf} from './overlap.ts';
+import {barsOf, mapLabels, numberOf, paperOf, type Graphic} from './overlap.ts';
 import type {Channel} from './template.ts';
-import {fitClip, MARK_AT, POINT_AT, type Scene} from './timeline.ts';
+import {AHEAD, coverOf, DRAW, FOCUS, GO, NAME, STOP, strokesOf, type Label} from './graphic.ts';
+import {fitClip, type Scene} from './timeline.ts';
 
 type Size = {width: number; height: number};
-type Props = {scene: Pick<Scene, 'motion' | 'start' | 'focus'>; asset: Asset | null; frames: number; box: Size; channel: Channel; portrait: boolean; shape: MapShape | undefined};
+type Props = {scene: Pick<Scene, 'motion' | 'start' | 'focus'>; asset: Asset | null; frames: number; box: Size; channel: Channel; portrait: boolean; shape: MapShape | undefined; graphic: Graphic};
 
 /** 원문이 적힌 종이의 색 */
 const PAPER = {sheet: '#FFFFFF', ink: '#1B2233', muted: '#5F646E', point: '#C2541B', bar: '#7C869B', blank: '#4A5162'};
@@ -24,6 +25,7 @@ export const Picture = (props: Props) => {
   const {asset, channel, box} = props;
   if (!asset) return <AbsoluteFill style={{background: PAPER.blank}} />;
   switch (asset.kind) {
+    case 'route': return <RouteScene {...props} route={props.graphic.route} />;
     case 'map': return <MapScene {...props} asset={asset} />;
     case 'document': return <DocumentScene {...props} asset={asset} />;
     case 'number': return <NumberScene {...props} asset={asset} />;
@@ -31,6 +33,7 @@ export const Picture = (props: Props) => {
       <>
         <Graded grade={channel.grade}><Cover {...props} asset={asset} /></Graded>
         <div style={{position: 'absolute', ...box, background: channel.shade}} />
+        {props.graphic.mark && <PhotoMark mark={props.graphic.mark} box={box} channel={channel} />}
       </>
     );
   }
@@ -44,16 +47,14 @@ const Graded = ({grade, children}: {grade: Channel['grade']; children: ReactNode
   </AbsoluteFill>
 ) : <AbsoluteFill style={{overflow: 'hidden'}}>{children}</AbsoluteFill>;
 
-/** 네모를 가득 채우되 focus가 눈길이 가는 자리에 오게 한다. 자막이 아래에 있으면 가운데보다 조금 위다 */
 const Cover = ({scene, asset, frames, box, channel, portrait}: Props & {asset: AssetOf<'photo' | 'clip'>}) => {
   const p = Math.min(1, useCurrentFrame() / frames), {width: w, height: h} = asset, power = channel.motion, moving = asset.kind === 'clip' ? 'none' : scene.motion;
-  const [fx, fy] = scene.focus ?? [0.5, 0.42], target = portrait ? 0.38 : 0.45;
-  const zoom = 1 + power * {none: 0, in: 0.06 * p, out: 0.06 * (1 - p), pan: 0.08, down: 0.08}[moving], k = Math.max(box.width / w, box.height / h) * zoom;
+  const [fx, fy] = scene.focus ?? FOCUS, zoom = 1 + power * {none: 0, in: 0.06 * p, out: 0.06 * (1 - p), pan: 0.08, down: 0.08}[moving];
   const x = fx + (moving === 'pan' ? mix(-0.05, 0.05, p) * power : 0);
   const y = fy + (moving === 'down' ? mix(-0.05, 0.05, p) * power : 0);
-  const at = (size: number, full: number, focus: number, target: number) => Math.min(0, Math.max(size - full * k, size * target - focus * full * k));
+  const {k, left, top} = coverOf(asset, box, portrait, [x, y], zoom);
   const style: CSSProperties = {
-    position: 'absolute', left: 0, top: 0, width: w, height: h, maxWidth: 'none', transformOrigin: '0 0', transform: `translate(${at(box.width, w, x, 0.5)}px, ${at(box.height, h, y, target)}px) scale(${k})`,
+    position: 'absolute', left: 0, top: 0, width: w, height: h, maxWidth: 'none', transformOrigin: '0 0', transform: `translate(${left}px, ${top}px) scale(${k})`,
   };
   return asset.kind === 'clip' ? <Clip asset={asset} start={scene.start} frames={frames} style={style} /> : <Img src={asset.src} style={style} />;
 };
@@ -65,8 +66,52 @@ const Clip = ({asset, start, frames, style}: {asset: AssetOf<'clip'>; start: num
   return <Freeze frame={last} active={(f) => f >= last}><Video src={asset.src} muted trimBefore={Math.round(start * FPS)} playbackRate={rate} style={style} /></Freeze>;
 };
 
-const MapScene = ({asset, box, portrait, channel, shape}: Props & {asset: AssetOf<'map'>}) => {
-  const step = useStep(), near = step(0.5, 1.3, move), dot = step(POINT_AT, 0.3), {sea, land, other, label, place} = channel.special;
+/** 그려진 선. 짙은 바깥선을 먼저 그려 밝은 사진과 어두운 사진 어디서나 보이게 한다 */
+const Stroke = ({d, width, color, drawn = 1}: {d: string; width: number; color: string; /** 그려진 정도(0~1) */ drawn?: number}) => drawn <= 0 ? null : (
+  <>{([[EDGE, width * 2], [color, width]] as const).map(([stroke, w]) => <path key={stroke} d={d} fill="none" stroke={stroke} strokeWidth={w} {...(drawn < 1 && {pathLength: 1, strokeDasharray: `${drawn} 2`})} />)}</>
+);
+const EDGE = '#10131C';
+const pathOf = (points: (readonly [number, number])[]) => `M${points.map((p) => p.map((n) => n.toFixed(1)).join(' ')).join('L')}`;
+const Name = ({label: {text, size, box}, color, edge = EDGE, weight = 700, opacity}: {label: Label; color: string; edge?: string; weight?: number; opacity: number}) => (
+  <div data-text="screen" style={{position: 'absolute', left: box.x, top: box.y, width: box.width, textAlign: 'center', fontSize: size, fontWeight: weight, lineHeight: 1.2, whiteSpace: 'nowrap', color, opacity, WebkitTextStroke: `${size * 0.16}px ${edge}`, paintOrder: 'stroke fill', strokeLinejoin: 'round'}}>{text}</div>
+);
+
+/** 사진 위 표시. 색을 입힌 사진 밖에 그려 강조색이 그대로 보인다. 그려진 뒤에는 멈춰 있다 */
+const PhotoMark = ({mark: {place: {kind, x, y, rx, ry, from, name}, when}, box, channel}: {mark: NonNullable<Graphic['mark']>; box: Size; channel: Channel}) => {
+  const step = useStep(), line = when.still ? 1 : step(when.at, DRAW, move), text = when.still ? 1 : step(when.at + DRAW, NAME);
+  const d = kind === 'ring' ? `M${x} ${y - ry}A${rx} ${ry} 0 0 1 ${x} ${y + ry}A${rx} ${ry} 0 0 1 ${x} ${y - ry}` : kind === 'underline' ? pathOf([[x - rx, y + ry], [x + rx, y + ry]]) : pathOf([[x, y], from!]);
+  return (
+    <>
+      <svg width={box.width} height={box.height} style={{position: 'absolute', left: 0, top: 0}}>
+        <Stroke d={d} width={kind === 'line' ? 6 : 8} color={channel.accent} drawn={line} />
+        {kind === 'line' && line > 0 && <circle cx={x} cy={y} r={10} fill={channel.accent} stroke={EDGE} strokeWidth={4} />}
+      </svg>
+      {name && <Name label={name} color={channel.ink} opacity={text} />}
+    </>
+  );
+};
+
+/** 한 곳에서 다른 곳까지. 지도는 처음부터 모든 지점이 보이게 맞춰져 있고 움직이지 않는다 */
+const RouteScene = ({box, channel, shape, route}: Props & {route: Graphic['route']}) => {
+  const step = useStep(), {sea, land, other, place: ink} = channel.special;
+  if (!shape || !route) return <AbsoluteFill style={{background: sea}} />;
+  const {place: {at, stops, note, length}, when} = route, seen = (from: number) => (when.still ? 1 : step(from, STOP)), go = when.still ? 1 : step(when.line, GO, move), last = stops.length - 1;
+  const shown = stops.map(({part}, i) => (i === 0 ? seen(when.from) : i === last ? seen(when.to) : when.still || go >= part ? 1 : 0)), d = strokesOf(stops.map(({x, y}) => [x, y] as const), length * go, note ? [30, 20] : null).map(pathOf).join('');
+  return (
+    <AbsoluteFill style={{background: sea}}>
+      <svg width={box.width} height={box.height} style={{position: 'absolute', left: 0, top: 0}}>
+        {shape.shapes.map((s, i) => <path key={i} d={s.rings.map((ring) => `${pathOf(ring.map(at))}Z`).join('')} fill={s.on ? land : other} stroke={sea} strokeWidth={3} strokeLinejoin="round" />)}
+        {d && <Stroke d={d} width={10} color={channel.accent} />}
+        {stops.map(({x, y}, i) => <circle key={i} cx={x} cy={y} r={i === last ? mix(36, 19, shown[i]!) : i ? 12 : 16} fill={i === last ? PAPER.point : PAPER.sheet} stroke={i === last ? PAPER.sheet : EDGE} strokeWidth={5} opacity={shown[i]} />)}
+      </svg>
+      {stops.map(({name}, i) => <Name key={i} label={name} color={ink} edge={sea} opacity={shown[i]!} />)}
+      {note && <Name label={note} color={ink} edge={sea} weight={600} opacity={shown[last]!} />}
+    </AbsoluteFill>
+  );
+};
+
+const MapScene = ({asset, box, portrait, channel, shape, graphic: {reveal}}: Props & {asset: AssetOf<'map'>}) => {
+  const step = useStep(), {at: when, still} = reveal!, near = still ? 1 : step(Math.max(0, when - AHEAD), 1.3, move), dot = still ? 1 : step(when, 0.3), {sea, land, other, label, place} = channel.special;
   if (!shape) return <AbsoluteFill style={{background: sea}} />;
   const {region, point} = asset, {at, px, py, size, left, labelAt, labelTop} = mapLabels(asset, shape, box, portrait, channel.picture.x, near);
   const halo = (size: number, color: string): CSSProperties => ({fontSize: size, lineHeight: 1.2, whiteSpace: 'nowrap', WebkitTextStroke: `${size * 0.14}px ${color}`, paintOrder: 'stroke fill', strokeLinejoin: 'round'});
@@ -85,8 +130,8 @@ const MapScene = ({asset, box, portrait, channel, shape}: Props & {asset: AssetO
 };
 
 /** 우리말 원문은 고치지 않고 그대로 적는다. 칠할 대목은 말이 닿을 때 칠한다 */
-const DocumentScene = ({asset, box, portrait, channel, frames}: Props & {asset: AssetOf<'document'>}) => {
-  const step = useStep(), {before, highlight, after, original, heading} = asset, mark = step((frames / FPS) * MARK_AT, 0.6, move);
+const DocumentScene = ({asset, box, portrait, channel, graphic: {reveal}}: Props & {asset: AssetOf<'document'>}) => {
+  const step = useStep(), {before, highlight, after, original, heading} = asset, mark = reveal!.still ? 1 : step(reveal!.at, 0.6, move);
   const {size, pad, ...place} = paperOf(asset, box, portrait), paper: CSSProperties = {...place, padding: `${pad.top}px ${pad.right}px ${pad.bottom}px ${pad.left}px`};
   return (
     <AbsoluteFill style={{background: channel.special.desk}}>

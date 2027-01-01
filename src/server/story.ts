@@ -671,7 +671,7 @@ export async function splitScenes(work: Work) {
         done.set(line.id, parts.map((x) => withoutMood(x, p.brief?.tone.value, `${p.topic}\n${line.text}`)).map((x, n) => ({
           ...x, id: `${line.id}${String.fromCharCode(97 + n)}`, queries: x.queries.filter((q) => sources.includes(q.source)), from: print(line.text), by: 'ai',
           asked: null, candidates: [], pick: null, first_pick: null, pick_by: null, pick_from: null, sure: false, reason: '', kept: null, reviewed: null,
-          motion: null, transition: null, look: null, shift: 0, start: 0, focus: null, insert: null, order: null, caption: {text: null, split: null, breaks: [null, null]},
+          motion: null, transition: null, look: null, shift: 0, start: 0, focus: null, mark: null, insert: null, order: null, caption: {text: null, split: null, breaks: [null, null]},
         })));
       }
       const order = [...now.keys()], rest = scenes.filter((s) => !done.has(s.line_id));

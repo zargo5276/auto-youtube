@@ -5,6 +5,7 @@ import {TASKS, type Task} from '../../ai/forms.ts';
 import {message} from '../../ai/message.ts';
 import {choiceFor, isPaid, NAME, nameOf, usdOf, type Ai, type Choice, type KeyName, type Maker} from '../../models.ts';
 import {cached} from '../cache.ts';
+import {account} from '../account.ts';
 import {AppError, readSettings, ROOT} from '../files.ts';
 import {record} from '../usage.ts';
 import {callAnthropic} from './anthropic.ts';
@@ -35,23 +36,25 @@ export function assertPaid(choice: {maker: string; model: string}) {
 export const ending = new AbortController();
 
 const AT_ONCE = 2;
-let running = 0;
-const queue: (() => void)[] = [];
-/** 한 번에 둘까지만 부른다 */
+/** 사람마다의 줄. 남이 글 AI를 쓰는 동안 기다리지 않는다 */
+const lines = new Map<string, {running: number; queue: (() => void)[]}>();
+/** 한 사람이 한 번에 둘까지만 부른다 */
 async function inTurn<T>(work: () => Promise<T>, signal?: AbortSignal) {
   signal?.throwIfAborted();
-  if (running >= AT_ONCE) await new Promise<void>((go, stop) => {
+  const {id} = account(), line = lines.get(id) ?? {running: 0, queue: []}, {queue} = line;
+  lines.set(id, line);
+  if (line.running >= AT_ONCE) await new Promise<void>((go, stop) => {
     const start = () => { signal?.removeEventListener('abort', leave); go(); }, leave = () => { queue.splice(queue.indexOf(start), 1); stop(signal!.reason as Error); };
     queue.push(start);
     signal?.addEventListener('abort', leave, {once: true});
   });
-  else running++;
+  else line.running++;
   try {
     return await work();
   } finally {
     const next = queue.shift();
     if (next) next();
-    else running--;
+    else if (--line.running === 0) lines.delete(id);
   }
 }
 

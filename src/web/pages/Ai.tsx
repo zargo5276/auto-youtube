@@ -12,7 +12,7 @@ const ROLES = [['main', '조사, 세부 정하기, 대본, 자료 고르기, 검
 type Role = (typeof ROLES)[number][0];
 /** 키를 받는 곳과 쓰는 일 */
 const ABOUT: Record<KeyName, {use: string; site?: string}> = {
-  gemini: {use: '무료로 글을 쓸 때', site: 'https://aistudio.google.com/apikey'}, tavily: {use: 'Claude가 아닌 AI의 웹 검색, 매달 1,000번 무료', site: 'https://app.tavily.com/home'},
+  gemini: {use: '무료로 글을 쓸 때', site: 'https://aistudio.google.com/apikey'}, tavily: {use: SITE ? '웹 검색, 매달 1,000번 무료' : 'Claude가 아닌 AI의 웹 검색, 매달 1,000번 무료', site: 'https://app.tavily.com/home'},
   gemini_paid: {use: '글, AI 이미지와 영상 클립, 쓴 만큼 결제', site: 'https://aistudio.google.com/apikey'}, openai: {use: 'OpenAI에서 발급, 쓴 만큼 결제', site: 'https://platform.openai.com/api-keys'},
   anthropic: {use: 'Anthropic에서 발급, 구독과 별도로 쓴 만큼 결제', site: 'https://platform.claude.com/settings/keys'}, custom: {use: SITE ? 'OpenRouter 등' : 'OpenRouter, 이 PC의 AI 프로그램 등'},
   qwen: {use: '내 목소리 더빙, 읽은 만큼 결제', site: 'https://modelstudio.console.alibabacloud.com/'}, elevenlabs: {use: '내 목소리 더빙, 유료 요금제 필요', site: 'https://elevenlabs.io/app/settings/api-keys'},
@@ -31,7 +31,7 @@ function episode(ai: AiSet, role: Role, choice: Choice) {
 export function Ai() {
   const {data} = useSettings(), [open, setOpen] = useState<Role | 'free' | null>(null);
   if (!data) return <section id="ai" />;
-  const {settings: {ai}, ai: {keys}} = data, used = ROLES.map(([role]) => ai[role]), free = used.every((c) => c.maker === 'gemini');
+  const {settings: {ai}, ai: {keys, plan}} = data, /** 서버에는 Claude 구독이 없어, 처음 값 그대로면 아직 고르지 않은 것이다 */ none = (c: Choice) => c.maker === 'claude' && !plan, used = ROLES.map(([role]) => ai[role]), free = used.every((c) => c.maker === 'gemini');
   const lost = [...new Set([...used.filter((c) => c.maker !== 'claude' && c.maker !== 'custom' && !keys[c.maker]).map((c) => c.maker as KeyName), ...(ai.main.maker !== 'claude' && !keys.tavily ? ['tavily' as const] : [])])];
   return (
     <section id="ai">
@@ -40,11 +40,11 @@ export function Ai() {
       <table className={css.table} style={{marginTop: 8}}>
         <thead><tr><th>하는 일</th><th>AI</th><th>1분 영상 한 편</th><th /></tr></thead>
         <tbody>
-          {ROLES.map(([role, name]) => <tr key={role}><td><b>{name}</b></td><td>{nameOf(ai[role])}<small>{NAME[ai[role].maker]}</small></td><td>{episode(ai, role, ai[role])}</td><td><Button size="small" aria-label={`${name} AI 변경`} onClick={() => setOpen(role)}>변경</Button></td></tr>)}
-          <tr><td><b>웹 검색</b></td><td>{ai.main.maker === 'claude' ? 'Claude가 직접 검색' : 'Tavily'}</td><td>{ai.main.maker === 'claude' ? '구독에 포함' : '무료 횟수 약 26회'}</td><td className={ui.s}>위의 AI에 따라 정해짐</td></tr>
+          {ROLES.map(([role, name]) => <tr key={role}><td><b>{name}</b></td>{none(ai[role]) ? <><td>아직 고르지 않음</td><td /></> : <><td>{nameOf(ai[role])}<small>{NAME[ai[role].maker]}</small></td><td>{episode(ai, role, ai[role])}</td></>}<td><Button size="small" aria-label={`${name} AI 변경`} onClick={() => setOpen(role)}>변경</Button></td></tr>)}
+          <tr><td><b>웹 검색</b></td><td>{none(ai.main) ? '아직 고르지 않음' : ai.main.maker === 'claude' ? 'Claude가 직접 검색' : 'Tavily'}</td><td>{none(ai.main) ? '' : ai.main.maker === 'claude' ? '구독에 포함' : '무료 횟수 약 26회'}</td><td className={ui.s}>위의 AI에 따라 정해짐</td></tr>
         </tbody>
       </table>
-      <p className={css.note}>{used.some((c) => isPaid(c, ai.custom)) ? '비용이 드는 작업은 시작할 때마다 예상 금액을 먼저 보여 드립니다.' : '지금 고른 AI는 쓸 때마다 나가는 돈이 없습니다.'} 한도에 걸려도 다른 AI로 저절로 바뀌지 않습니다.</p>
+      <p className={css.note}>{used.some(none) ? '무료로 시작하려면 “무료로 사용하기”를 눌러 주세요.' : used.some((c) => isPaid(c, ai.custom)) ? '비용이 드는 작업은 시작할 때마다 예상 금액을 먼저 보여 드립니다.' : '지금 고른 AI는 쓸 때마다 나가는 돈이 없습니다.'} 한도에 걸려도 다른 AI로 저절로 바뀌지 않습니다.</p>
       {open === 'free' && <Free data={data} onClose={() => setOpen(null)} />}
       {(open === 'main' || open === 'light') && <Pick role={open} data={data} onClose={() => setOpen(null)} />}
     </section>
@@ -83,7 +83,7 @@ function KeyTables({data: {settings: {ai}, ai: {keys}, pixabay}}: {data: Setting
           );
         })}{g.keys.includes('tavily') && <tr><td><b>Pixabay</b><small>무료 사진과 영상 클립 검색, 무료</small></td><td>{pixabay ? '저장됨' : '없음'}</td><td><Button size="small" aria-label={`Pixabay 키 ${pixabay ? '변경' : '입력'}`} onClick={() => setOpen('pixabay')}>{pixabay ? '변경' : '입력'}</Button></td></tr>}</tbody>
       </table></div>)}
-      <p className={css.note}>키는 {SITE ? '서버의 자료 폴더' : '이 PC의 .env 파일'}에만 저장하고 그 회사에만 보냅니다. 화면에는 끝 4자만 보입니다. 저장하기 전에 비용이 들지 않는 방법으로 키를 확인합니다.</p>
+      <p className={css.note}>키는 {SITE ? '서버에 암호화해 저장하고 백업 파일에는 넣지 않습니다. 그 회사에만 보내고' : '이 PC의 .env 파일에만 저장하고 그 회사에만 보냅니다.'} 화면에는 끝 4자만 보입니다. 저장하기 전에 비용이 들지 않는 방법으로 키를 확인합니다.</p>
       {open === 'pixabay' && <PixabayDialog onClose={() => setOpen(null)} />}
       {open && open !== 'pixabay' && <Dialog title={open === 'custom' ? '직접 입력한 AI' : `${NAME[open]} API 키`} width={520} onClose={() => setOpen(null)}>{open === 'custom' ? <CustomForm onDone={() => setOpen(null)} /> : <KeyForm name={open} onDone={() => setOpen(null)} />}</Dialog>}
       {leaving && <Dialog title={`${NAME[leaving]} API 키를 삭제할까요?`} width={440} onClose={() => setLeaving(null)} foot={<><Button onClick={() => setLeaving(null)}>취소</Button><span className={ui.gap} /><Button look="warn" onClick={() => remove(leaving)}>삭제</Button></>}>
@@ -108,7 +108,7 @@ function PixabayDialog({onClose}: {onClose: () => void}) {
         <p>무료 사진과 영상 클립을 찾을 때 사용합니다. <a href="https://pixabay.com/api/docs/" target="_blank" rel="noreferrer">Pixabay에 로그인한 뒤 이 페이지</a>에서 API 키를 복사해 주세요.</p>
         <label className={ui.label} htmlFor="key" style={{marginTop: 14}}>API 키</label>
         <input id="key" className={ui.input} type="password" autoComplete="off" spellCheck={false} autoFocus value={key} onChange={(e) => setKey(e.target.value)} />
-        <p className={css.note}>{key && !good ? '영문, 숫자, 붙임표(-)로 된 10자 이상의 키를 넣어 주세요.' : `${SITE ? '서버의 자료 폴더' : '이 PC의 .env 파일'}에만 저장하고 화면에 다시 보여 주지 않습니다.`}</p>
+        <p className={css.note}>{key && !good ? '영문, 숫자, 붙임표(-)로 된 10자 이상의 키를 넣어 주세요.' : SITE ? '서버에 암호화해 저장하고 화면에 다시 보여 주지 않습니다.' : '이 PC의 .env 파일에만 저장하고 화면에 다시 보여 주지 않습니다.'}</p>
         <div className={ui.row} style={{gap: 8, marginTop: 14}}><Button onClick={onClose}>취소</Button><span className={ui.gap} /><Button type="submit" look="primary" disabled={!good}>저장</Button></div>
       </form>
     </Dialog>
@@ -140,7 +140,7 @@ export function KeyForm({name, onDone}: {name: Exclude<KeyName, 'custom'>; onDon
       <div className={ui.label}><label htmlFor={id}>{NAME[name]} API 키</label> <a href={site} target="_blank" rel="noreferrer" className={css.get}>키 받는 곳</a></div>
       <div className={ui.row} style={{gap: 8}}><input id={id} className={ui.input} type="password" autoComplete="off" spellCheck={false} value={key} onChange={(e) => { setKey(e.target.value); setWhy(null); }} /><Button type="submit" look="primary" disabled={!good || busy}>{busy ? '확인 중' : '저장'}</Button></div>
       <Failed why={why} />
-      <p className={css.note}>{key && !good ? '키를 다시 복사해 주세요. 빈칸이나 한글이 들어 있거나 너무 짧습니다.' : name === 'gemini' ? '결제를 연결하지 않은 Google 프로젝트의 키를 넣어 주세요. 결제를 연결한 프로젝트의 키를 넣으면 요금이 나갈 수 있고, 이 사이트는 그것을 알 수 없습니다.' : name === 'tavily' ? 'Tavily 사이트에서 쓴 만큼 내기(Pay-as-you-go)를 끈 계정의 키를 넣어 주세요. 켜 두면 매달 1,000번을 넘긴 뒤부터 요금이 나가고, 이 사이트는 그것을 막지 못합니다.' : name === 'qwen' ? '알리바바 클라우드 Model Studio에서 지역을 싱가포르로 고르고 만든 키를 넣어 주세요. 다른 지역의 키는 쓸 수 없습니다.' : name === 'elevenlabs' ? '키를 만들 때 음성 만들기(Text to Speech)와 목소리(Voices) 권한을 켜 주세요. 비용이 들지 않는 방법으로 확인한 뒤 저장합니다.' : '비용이 들지 않는 방법으로 확인한 뒤 저장합니다.'}</p>
+      <p className={css.note}>{key && !good ? '키를 다시 복사해 주세요. 빈칸이나 한글이 들어 있거나 너무 짧습니다.' : name === 'gemini' ? '결제를 연결하지 않은 Google 프로젝트의 키를 넣어 주세요. 결제를 연결한 프로젝트의 키를 넣으면 요금이 나갈 수 있고, 이 사이트는 그것을 알 수 없습니다.' : name === 'tavily' ? 'Tavily 사이트에서 쓴 만큼 내기(Pay-as-you-go)를 끈 계정의 키를 넣어 주세요. 켜 두면 매달 1,000번을 넘긴 뒤부터 요금이 나가고, 이 사이트는 그것을 막지 못합니다.' : name === 'qwen' ? '알리바바 클라우드 Model Studio에서 지역을 싱가포르로 고르고 만든 키를 넣어 주세요. 다른 지역의 키는 쓸 수 없습니다.' : name === 'elevenlabs' ? '키를 만들 때 음성 만들기(Text to Speech)와 목소리(Voices) 권한을 켜 주세요. 비용이 들지 않는 방법으로 확인한 뒤 저장합니다.' : '그 회사 사이트에서 사용 한도를 낮게 정한 키를 쓰세요. 비용이 들지 않는 방법으로 확인한 뒤 저장합니다.'}</p>
     </form>
   );
 }
@@ -192,20 +192,20 @@ async function choose(next: Pick<AiSet, Role>, agreed: boolean, done: () => void
   done();
 }
 
-function Free({data: {settings: {ai}, ai: {keys}}, onClose}: {data: SettingsData; onClose: () => void}) {
+function Free({data: {settings: {ai}, ai: {keys, plan}}, onClose}: {data: SettingsData; onClose: () => void}) {
   const known = [ai.main.maker, ai.light.maker].includes('gemini'), [agreed, setAgreed] = useState(known), ready = agreed && keys.gemini && keys.tavily;
   return (
     <Dialog title="무료로 사용하기" width={560} onClose={onClose} foot={<><Button onClick={onClose}>취소</Button><span className={ui.gap} /><Button look="primary" disabled={!ready} onClick={() => choose(FREE_AI, agreed, onClose)}>이 구성으로 바꾸기</Button></>}>
       <p>글은 Gemini 무료가 쓰고, 웹 검색은 Tavily가 합니다. 두 곳 모두 무료 횟수 안에서만 쓰며, 하루 횟수가 차면 작업을 멈추고 알립니다.</p>
       {!known && <Warning agreed={agreed} onAgree={setAgreed} />}
       <Needs names={['gemini', 'tavily']} keys={keys} />
-      <p className={css.note}>무료 횟수는 구글이 계정마다 다르게 정하고 미리 알려 주지 않습니다. 언제든 Claude 구독으로 되돌릴 수 있습니다.</p>
+      <p className={css.note}>무료 횟수는 구글이 계정마다 다르게 정하고 미리 알려 주지 않습니다. 언제든 {plan ? 'Claude 구독으로 되돌릴' : '다른 AI로 바꿀'} 수 있습니다.</p>
     </Dialog>
   );
 }
 
-function Pick({role, data: {settings: {ai}, ai: {keys}}, onClose}: {role: Role; data: SettingsData; onClose: () => void}) {
-  const [maker, setMaker] = useState<Maker>(ai[role].maker), first = (m: Maker) => (m === ai[role].maker ? ai[role].model : m === 'custom' ? ai.custom?.model ?? '' : role === 'light' ? (m === 'gemini' ? FREE_AI.light.model : MODELS[m].at(-1)!.id) : MODELS[m][0]!.id), [model, setModel] = useState(first(maker)), [list, setList] = useState<string[] | null>(null), [busy, setBusy] = useState(false), [agreed, setAgreed] = useState(false);
+function Pick({role, data: {settings: {ai}, ai: {keys, plan}}, onClose}: {role: Role; data: SettingsData; onClose: () => void}) {
+  const [maker, setMaker] = useState<Maker>(ai[role].maker === 'claude' && !plan ? 'gemini' : ai[role].maker), first = (m: Maker) => (m === ai[role].maker ? ai[role].model : m === 'custom' ? ai.custom?.model ?? '' : role === 'light' ? (m === 'gemini' ? FREE_AI.light.model : MODELS[m].at(-1)!.id) : MODELS[m][0]!.id), [model, setModel] = useState(first(maker)), [list, setList] = useState<string[] | null>(null), [busy, setBusy] = useState(false), [agreed, setAgreed] = useState(false);
   const known = MODELS[maker].some((m) => m.id === model), [other, setOther] = useState(!known && maker !== 'custom');
   const turn = (m: Maker) => { setMaker(m); setModel(first(m)); setList(null); setOther(m !== 'custom' && !MODELS[m].some((x) => x.id === first(m))); };
   const load = async () => { setBusy(true); const seen = await act(server.settings.keys[':name'].check.$post({param: {name: maker as KeyName}})); setBusy(false); if (seen) setList(seen.models); };
@@ -216,7 +216,7 @@ function Pick({role, data: {settings: {ai}, ai: {keys}}, onClose}: {role: Role; 
   return (
     <Dialog title={ROLES.find(([r]) => r === role)![1]} width={600} onClose={onClose} foot={<><Button onClick={onClose}>취소</Button><span className={ui.gap} /><Button look="primary" disabled={!ready} onClick={() => choose({main: ai.main, light: ai.light, [role]: {maker, model: name}}, agreed, onClose)}>이 AI로 바꾸기</Button></>}>
       <label className={ui.label} htmlFor="maker">회사</label>
-      <select id="maker" className={ui.input} value={maker} onChange={(e) => turn(e.target.value as Maker)}>{MAKERS.map((m) => <option key={m} value={m}>{NAME[m]}{m === 'claude' || m === 'custom' || keys[m] ? '' : ' (키 없음)'}</option>)}</select>
+      <select id="maker" className={ui.input} value={maker} onChange={(e) => turn(e.target.value as Maker)}>{MAKERS.filter((m) => m !== 'claude' || plan).map((m) => <option key={m} value={m}>{NAME[m]}{m === 'claude' || m === 'custom' || keys[m] ? '' : ' (키 없음)'}</option>)}</select>
       {maker === 'custom' && !custom ? <div className={css.gap}><CustomForm /></div> : (
         <div className={css.gap}>
           <div className={ui.row}><span className={ui.label}>모델</span><span className={ui.gap} /><span className={ui.s}>1분 영상 한 편의 예상 금액</span></div>

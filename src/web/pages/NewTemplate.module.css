@@ -15,7 +15,7 @@
 .options{display:grid;gap:18px}
 .option{display:grid;grid-template-columns:minmax(0,300px) 95px minmax(0,1fr);gap:12px;align-items:start;padding-bottom:18px;border-bottom:1px solid var(--line)}
 .option:last-child{border:0}
-.option>:nth-child(-n+2){border-radius:4px}
+.option>:nth-child(-n+2){border-radius:3px}
 .option h3{font-size:17px;margin-bottom:4px}
 .option p{margin:0 0 6px}
 .option div:last-child{min-width:0}

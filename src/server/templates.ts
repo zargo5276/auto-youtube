@@ -4,12 +4,13 @@ import path from 'node:path';
 import {averageSeconds} from '../style.ts';
 import {BASIC, LIMITS, lookFromOld} from '../look.ts';
 import {OldTemplate, Template, VERSION, type Project} from '../schema.ts';
-import {AppError, copyImages, createProject, DATA, imageFile, projectDir, readEdit, readPart, readProject, readSaved, readSettings, rename, saveEdit, TEMP, writeJson, writeSettings} from './files.ts';
+import {account} from './account.ts';
+import {AppError, copyImages, createProject, imageFile, projectDir, readEdit, readPart, readProject, readSaved, readSettings, rename, saveEdit, TEMP, writeJson, writeSettings} from './files.ts';
 
 /** 영상 템플릿: 처음부터 있는 다섯과 이용자가 저장한 것. 영상은 고른 때의 값을 베껴 가므로 여기서 무엇을 해도 만든 영상은 바뀌지 않는다 */
 
-const HOME = path.join(DATA, 'templates'), OLD = path.join(DATA, 'template.json'), MINE = 'mine';
-const fileOf = (id: string) => path.join(HOME, id, 'template.json');
+const homeOf = () => path.join(account().dir, 'templates'), oldFile = () => path.join(account().dir, 'template.json'), MINE = 'mine';
+const fileOf = (id: string) => path.join(homeOf(), id, 'template.json');
 type Broken = {id: string; name: string; message: string};
 /** 읽을 수 없는 템플릿 하나가 목록과 새 영상을 막지 않게 따로 모은다. 파일은 그대로 둔다 */
 function tried<T>(id: string, name: string, broken: Broken[], read: () => T | null): T | null {
@@ -17,27 +18,27 @@ function tried<T>(id: string, name: string, broken: Broken[], read: () => T | nu
 }
 /** 1.0의 하나뿐이던 템플릿. 목록을 처음 고칠 때 옮기고, 원본은 남긴다 */
 const old = (broken: Broken[] = []): Template | null => {
-  const saved = fs.existsSync(HOME) ? null : tried(MINE, '내 템플릿', broken, () => readSaved(OLD, OldTemplate));
+  const saved = fs.existsSync(homeOf()) ? null : tried(MINE, '내 템플릿', broken, () => readSaved(oldFile(), OldTemplate));
   return saved && {v: VERSION, id: MINE, name: '내 템플릿', look: lookFromOld(saved), pace_seconds: 3.2};
 };
 /** 이미지가 있는 폴더 */
-export const imagesIn = (id: string) => (id === MINE && !fs.existsSync(HOME) ? path.join(DATA, 'logo') : path.join(HOME, id));
+export const imagesIn = (id: string) => (id === MINE && !fs.existsSync(homeOf()) ? path.join(account().dir, 'logo') : path.join(homeOf(), id));
 function open() {
   const first = old();
-  if (!first) return void fs.mkdirSync(HOME, {recursive: true});
-  // 옮기다 꺼지면 HOME이 없어 처음부터 다시 한다. 반쯤 옮긴 목록이 원본을 가리지 않는다
+  if (!first) return void fs.mkdirSync(homeOf(), {recursive: true});
+  // 옮기다 꺼지면 templates가 없어 처음부터 다시 한다. 반쯤 옮긴 목록이 원본을 가리지 않는다
   const made = path.join(TEMP, 'templates'), dir = path.join(made, MINE);
   fs.rmSync(made, {recursive: true, force: true});
   writeJson(path.join(dir, 'template.json'), {...first, look: copyImages(first.look, imagesIn(MINE), dir), made: new Date().toISOString()} satisfies Template);
-  rename(made, HOME);
+  rename(made, homeOf());
 }
 
 /** 만든 때를 적기 전의 템플릿은 폴더를 만든 때로 본다 */
-const madeOf = (t: Template) => t.made ?? fs.statSync(path.join(HOME, t.id)).birthtime.toISOString();
+const madeOf = (t: Template) => t.made ?? fs.statSync(path.join(homeOf(), t.id)).birthtime.toISOString();
 function saved(): {mine: Template[]; broken: Broken[]} {
   const broken: Broken[] = [], first = old(broken);
-  if (first || !fs.existsSync(HOME)) return {mine: first ? [first] : [], broken};
-  const mine = fs.readdirSync(HOME).flatMap((id) => { const t = tried(id, nameIn(id), broken, () => readSaved(fileOf(id), Template)); return t ? [{...t, id, made: madeOf({...t, id})}] : []; });
+  if (first || !fs.existsSync(homeOf())) return {mine: first ? [first] : [], broken};
+  const mine = fs.readdirSync(homeOf()).flatMap((id) => { const t = tried(id, nameIn(id), broken, () => readSaved(fileOf(id), Template)); return t ? [{...t, id, made: madeOf({...t, id})}] : []; });
   return {mine: mine.sort((a, b) => a.made.localeCompare(b.made)), broken};
 }
 /** 읽을 수 없는 파일에서 이름만 꺼내 본다 */
@@ -74,7 +75,7 @@ export function applyTemplate(project: string, id: string) {
 /** 이 영상의 모양을 템플릿으로 저장한다. into가 있으면 그 템플릿을 고친다 */
 export function saveTemplate(project: string, {name, into}: {name?: string; into?: string}): Template {
   open();
-  const old = into === undefined ? null : mine(into), id = old?.id ?? newId(), {edit} = readEdit(project), look = copyImages(edit.look, projectDir(project), path.join(HOME, id));
+  const old = into === undefined ? null : mine(into), id = old?.id ?? newId(), {edit} = readEdit(project), look = copyImages(edit.look, projectDir(project), path.join(homeOf(), id));
   const next = Template.parse({v: VERSION, id, name: old?.name ?? name, look, pace_seconds: averageSeconds(readProject(project)), ...(old?.from && {from: old.from}), made: old ? madeOf(old) : new Date().toISOString()});
   writeJson(fileOf(id), next);
   saveEdit(project, {template: {id, name: next.name}, base: edit.look});
@@ -88,11 +89,11 @@ export function addTemplate({name, look, pace_seconds, from}: Pick<Template, 'na
   writeJson(fileOf(id), next);
   return next;
 }
-const newId = () => { for (;;) { const id = `t${Array.from({length: 7}, () => 'abcdefghijkmnpqrstuvwxyz23456789'[randomInt(32)]).join('')}`; if (!fs.existsSync(path.join(HOME, id))) return id; } };
+const newId = () => { for (;;) { const id = `t${Array.from({length: 7}, () => 'abcdefghijkmnpqrstuvwxyz23456789'[randomInt(32)]).join('')}`; if (!fs.existsSync(path.join(homeOf(), id))) return id; } };
 export const renameTemplate = (id: string, name: string) => { const t = mine(id); writeJson(fileOf(id), Template.parse({...t, name, made: madeOf(t)})); };
 export function removeTemplate(id: string) {
   mine(id);
-  fs.rmSync(path.join(HOME, id), {recursive: true, force: true});
+  fs.rmSync(path.join(homeOf(), id), {recursive: true, force: true});
   const settings = readSettings();
   if (settings.template === id) writeSettings({...settings, template: null});
 }

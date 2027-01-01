@@ -4,9 +4,10 @@ import type {Look, Transition} from '../../schema.ts';
 import {REST} from '../../sound.ts';
 import {FPS} from '../../video/input.ts';
 import {shiftText} from '../../video/rows.ts';
-import {fitsTransition} from '../../video/timeline.ts';
+import {fitsTransition, shownMark} from '../../video/timeline.ts';
 import {uploadImage} from '../api.ts';
-import {mediaOf} from '../board.tsx';
+import {groupsOf, mediaOf} from '../board.tsx';
+import {isCalm} from '../media.ts';
 import {nudge} from '../timeline.tsx';
 import {Button, Segmented, ui} from '../ui.tsx';
 import css from './Edit.module.css';
@@ -24,6 +25,12 @@ function Whole({e}: {e: Editing}) {
   const {look} = e, {scene, section} = look.transition, set = (change: Partial<Look>) => void e.setLook({...look, ...change}), show = (change: Partial<Look>) => e.showLook({...look, ...change}), {view, scenes, script} = e.t.data;
   /** 보통 장면과 구간의 전환은 길이가 같다 */
   const cut = (at: 'scene' | 'section', kind: Transition['kind']) => set({transition: {...look.transition, [at]: {...look.transition[at], kind}}}), long = section.kind !== 'cut' ? section.seconds : scene.seconds;
+  /** 고른 것이 어떻게 보이는지 그 둘레를 2초쯤 한 번 재생한다. 움직임을 줄이면 저절로 재생하지 않고 버튼을 둔다 */
+  const watch = (what: 'move' | 'scene' | 'section') => {
+    const {scenes: all} = e.props.timeline, starts = new Set(groupsOf(e.t.data).map((g) => g.rows[0]!.at)), near = all.map((s, i) => ({s, i})).filter(({i}) => i > 0 && starts.has(i) === (what === 'section')).toSorted((a, b) => Math.abs(a.i - e.at) - Math.abs(b.i - e.at))[0];
+    const now = all[e.at]!, from = what === 'move' ? now.from / FPS : near && near.s.from / FPS - 1, to = what === 'move' ? Math.min((now.from + now.frames) / FPS, now.from / FPS + 2) : near && near.s.from / FPS + 1;
+    if (from !== undefined && to !== undefined) e.control.play(Math.max(0, from), to);
+  }, tell = (what: 'move' | 'scene' | 'section') => { if (!isCalm()) watch(what); }, calm = isCalm();
   const short = useMemo(() => {
     const rows = view.board.flatMap((b) => scenes.scenes.find((s) => s.id === b.id) ?? []), shown = resolve(rows, look, turnsOf(script.lines));
     return shown.filter((s, i) => i > 0 && s.transition.kind !== 'cut' && !view.board.find((b) => b.id === s.id)?.continues && e.props.timeline.scenes.find((x) => x.id === s.id)?.enter === null).length;
@@ -31,14 +38,16 @@ function Whole({e}: {e: Editing}) {
   return (
     <>
       <Section title="화면 움직임">
-        <Segmented wide label="화면 움직임" value={look.move} options={optionsOf(MOVES)} onChange={(move) => set({move})} />
+        <Segmented wide label="화면 움직임" value={look.move} options={optionsOf(MOVES)} onChange={(move) => { set({move}); if (move !== 'none') tell('move'); }} />
+        {calm && look.move !== 'none' && <div className={css.buttons}><Button size="small" icon="play" onClick={() => watch('move')}>움직임 미리보기</Button></div>}
         {look.move !== 'none' && <Range name="움직임 세기" value={Math.round(look.power * 100)} {...percents(LIMITS.power)} onShow={(n) => show({power: n / 100})} onSet={(n) => set({power: n / 100})} />}
         <Kept e={e} what="motion" name="움직임을" />
       </Section>
       <Section title="전환">
-        <Line name="보통 장면"><Segmented label="보통 장면의 전환" value={scene.kind} options={KINDS} onChange={(kind) => cut('scene', kind)} /></Line>
-        <Line name="구간이 바뀔 때"><Segmented label="구간이 바뀔 때의 전환" value={section.kind} options={KINDS} onChange={(kind) => cut('section', kind)} /></Line>
+        <Line name="보통 장면"><Segmented label="보통 장면의 전환" value={scene.kind} options={KINDS} onChange={(kind) => { cut('scene', kind); tell('scene'); }} /></Line>
+        <Line name="구간이 바뀔 때"><Segmented label="구간이 바뀔 때의 전환" value={section.kind} options={KINDS} onChange={(kind) => { cut('section', kind); tell('section'); }} /></Line>
         {(scene.kind !== 'cut' || section.kind !== 'cut') && <Line name="전환 길이"><Segmented label="전환 길이" value={long} options={seconds} onChange={(s) => set({transition: {scene: {...scene, seconds: s}, section: {...section, seconds: s}}})} /></Line>}
+        {calm && <div className={css.buttons}><Button size="small" icon="play" onClick={() => watch('scene')}>전환 미리보기</Button></div>}
         {short > 0 && <p className={ui.s}>장면이 짧은 {short}곳은 전환 없이 바로 바뀝니다.</p>}
         <Kept e={e} what="transition" name="전환을" />
       </Section>
@@ -78,6 +87,7 @@ function One({e}: {e: Editing}) {
       <Section title="화면 움직임" side={picked?.kind === 'photo' && <OwnTag e={e} what="motion" scene={first} />}>
         {picked?.drawn ? <p className={ui.s}>직접 만든 화면은 정해진 움직임으로 나옵니다.</p> : picked?.kind === 'clip' ? <p className={ui.s}>영상 클립은 그대로 재생하고 움직임을 더하지 않습니다.</p>
           : <Segmented wide label="화면 움직임" value={first.motion ?? look.move} options={optionsOf(MOVES)} onChange={(motion) => e.setScenes([{id: head.id, motion}])} />}
+        {shownMark(first) && <p className={ui.s}>사진 위 표시가 있어 이 사진은 멈춰 있습니다.</p>}
         {row.continues && <p className={ui.s}>앞 장면의 자료를 이어 씁니다. 움직임은 {data.view.board.indexOf(head) + 1}번 장면부터 한 번에 이어집니다.</p>}
       </Section>
       {at > 0 && <Section title="앞 장면에서 넘어오는 전환" side={!row.continues && <OwnTag e={e} what="transition" />}>

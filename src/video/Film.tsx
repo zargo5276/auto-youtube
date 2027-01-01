@@ -7,7 +7,7 @@ import {LayoutProbe} from './LayoutProbe.tsx';
 import {noise} from './noise.ts';
 import {Picture} from './Picture.tsx';
 import {piecesOf} from './mark.ts';
-import {boxOf, measureOf} from './overlap.ts';
+import {boxOf, graphicOf, measureOf, partsOf} from './overlap.ts';
 import {alignOf, LINE, OUTLINE, ratioOf, type Box, type Channel, type Spot} from './template.ts';
 import type {Piece} from './sound.ts';
 import {captionsOf, runsOf, type CaptionPart, type Scene, type Timeline} from './timeline.ts';
@@ -95,11 +95,8 @@ export const Film = ({channel, orientation, timeline, assets, maps, narration, s
   const captions = useMemo(() => captionsOf(timeline, caption, measureOf(caption)), [timeline, caption]);
   const checked = useMemo(() => new Set(framesToCheck(timeline, captions)), [timeline, captions]);
   const runs = useMemo(() => runsOf(timeline.scenes), [timeline]);
-  /** 장면의 자료. 잠깐 넣은 것은 그 시점부터 장면 끝까지 보인다 */
-  const shown = ({pick, insert, frames, tail}: Scene) => {
-    const at = insert ? Math.round(insert.at * FPS) : frames;
-    return insert && at > 0 && at < frames ? [{media: pick, from: 0, frames: at, tail: 0}, {media: insert.media, from: at, frames: frames - at, tail}] : [{media: pick, from: 0, frames, tail}];
-  };
+  /** 이어지는 장면마다 그릴 자료와, 그 위에 그릴 표시나 경로 */
+  const shown = useMemo(() => new Map(runs.map((s) => [s.id, partsOf(s).map((x) => ({...x, graphic: graphicOf({channel, orientation, timeline, assets, maps}, captions, s, x)}))])), [channel, orientation, timeline, assets, maps, captions, runs]);
   const looks = new Map(timeline.scenes.map((s) => [s.id, s.look]));
   return (
     <AbsoluteFill style={{background: channel.background, fontFamily: 'Pretendard', wordBreak: 'keep-all'}}>
@@ -107,9 +104,9 @@ export const Film = ({channel, orientation, timeline, assets, maps, narration, s
         {runs.map((s) => (
           <Sequence key={s.id} from={s.from} durationInFrames={s.frames + s.tail} premountFor={FPS}>
             <Entrance enter={s.enter}>
-              {shown(s).map((x) => (
+              {shown.get(s.id)!.map((x) => (
                 <Sequence key={x.from} from={x.from} durationInFrames={x.frames + x.tail}>
-                  <Picture scene={x.from ? {motion: 'none', start: 0, focus: null} : s} asset={x.media ? assets[x.media] ?? null : null} frames={x.frames} box={box} channel={channel} portrait={portrait} shape={x.media ? maps[x.media] : undefined} />
+                  <Picture scene={x.from ? {motion: 'none', start: 0, focus: null} : x.graphic.mark ? {...s, motion: 'none'} : s} graphic={x.graphic} asset={x.media ? assets[x.media] ?? null : null} frames={x.frames} box={box} channel={channel} portrait={portrait} shape={x.media ? maps[x.media] : undefined} />
                 </Sequence>
               ))}
             </Entrance>
@@ -117,7 +114,7 @@ export const Film = ({channel, orientation, timeline, assets, maps, narration, s
         ))}
         {channel.grain && <Grain />}
       </div>
-      {runs.flatMap((s) => shown(s).map((x) => {
+      {runs.flatMap((s) => shown.get(s.id)!.map((x) => {
         const asset = x.media ? assets[x.media] : undefined, text = isTold(asset, credit.shown) && shownCredit(asset!.credit, credit.lines);
         return text ? (
           <Sequence key={`${s.id}-${x.from}`} from={s.from + x.from} durationInFrames={x.frames} layout="none">

@@ -337,7 +337,7 @@ test('음악과 효과음: 두 방식의 완성본과, 브라우저에서 실제
   set({stall: 0.05});
   await again();
   const backup = await render(p);
-  assert.deepEqual([backup.job.state, backup.film.way, backup.film.problems], ['done', 'backup', []]);
+  assert.deepEqual([backup.job.state, backup.job.error, backup.film.way, backup.film.problems], ['done', null, 'backup', []]);
   // 두 방식은 같은 파일을 저마다 AAC로 압축하므로 파형이 아니라 높이마다의 크기를 견준다
   const other = parts(await heard('film-backup.wav'), 48000), far = (['voice', 'song', 'hit'] as const).map((k) => { const all = b[k].flatMap((x, i) => (x > 0.004 && i < other[k].length ? [Math.abs(dB(x / Math.max(1e-6, other[k][i]!)))] : [])).sort((m, n) => m - n); return all[Math.floor(all.length * 0.95)]!; });
   console.log(`  두 방식의 크기 차이(95%): 음성 ${far[0]!.toFixed(2)}, 음악 ${far[1]!.toFixed(2)}, 효과음 ${far[2]!.toFixed(2)}dB`);

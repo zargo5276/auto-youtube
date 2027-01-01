@@ -9,14 +9,14 @@ import {useLeave} from '../leave.ts';
 import {Listen, VOICES} from '../listen.tsx';
 import {part, Radio} from '../parts.tsx';
 import {startRecording, type MicTrouble, type Recording} from '../recorder.ts';
-import {HERE, SITE} from '../site.ts';
+import {HERE, SITE, useSigned} from '../site.ts';
 import {Button, clock, cx, dayText, Dialog, Notice, Segmented, Spinner, toast, ui} from '../ui.tsx';
 import {KeyForm} from './Ai.tsx';
 import css from './Voices.module.css';
 
 /** 목소리 메뉴. 내 목소리를 녹음하거나 올리고, 회사에 복제 목소리를 만들고 지운다. 듣기와 검사는 모두 이 PC에서 한다 */
 
-export const useMine = () => useQuery({queryKey: ['my-voices'], queryFn: () => read(server['my-voices'].$get())});
+export const useMine = () => useQuery({queryKey: ['my-voices'], queryFn: () => read(server['my-voices'].$get()), enabled: useSigned()});
 const reload = () => client.invalidateQueries({queryKey: ['my-voices']});
 const put = (v: Mine | null, id = v?.id) => client.setQueryData<{voices: Mine[]; broken: string[]}>(['my-voices'], (old) => old && {...old, voices: v === null ? old.voices.filter((x) => x.id !== id) : old.voices.some((x) => x.id === id) ? old.voices.map((x) => (x.id === id ? v : x)) : [v, ...old.voices]});
 
@@ -119,7 +119,7 @@ function Maker({voice: v, maker, blocked}: {voice: Mine; maker: Speaker; blocked
   const say = !c ? null : c.busy ? '작업 중입니다' : c.state === 'lost' ? `${NAME[maker]}에서 이 목소리를 찾지 못했습니다. 다른 계정이나 그 회사에 남아 있을 수 있습니다. 만들 때 쓴 API 키를 넣고 상태를 확인하거나, 그 회사 사이트에서 확인해 주세요.` : c.unsure ? '녹음을 보냈지만 답을 받지 못했습니다. 만들어졌는지 확인해 주세요.' : c.state === 'waiting' ? '회사에서 목소리를 준비하고 있습니다.' : c.state === 'verify' ? 'ElevenLabs 사이트의 목소리(Voices)에서 본인 확인을 마쳐야 쓸 수 있습니다.' : null;
   return (
     <div className={css.maker} role="group" aria-label={NAME[maker]}>
-      <div className={part.row}><b>{NAME[maker]}</b>{v.here && c?.state === 'ready' && <span className={cx(ui.tag, ui.tagGood)}>사용 가능</span>}<span className={ui.gap} />{busy ? <><Spinner /><span className={ui.s} role="status">{busy}</span></> : !c ? <Button size="small" disabled={blocked || short} onClick={() => setOpen('send')}>목소리 만들기</Button> : <><Button size="small" icon="redo" look={c.state === 'ready' ? 'ghost' : undefined} onClick={check}>상태 확인</Button>{c.state === 'lost' ? <Button size="small" look="ghost" onClick={() => setOpen('forget')}>기록 삭제</Button> : <Button size="small" look={v.here ? 'ghost' : undefined} onClick={() => setOpen('drop')}>회사에서 삭제</Button>}</>}</div>
+      <div className={part.row}><b>{NAME[maker]}</b>{v.here && c?.state === 'ready' && <span className={cx(ui.tag, ui.tagGood)}>사용 가능</span>}<span className={ui.gap} />{busy ? <><Spinner told /><span className={ui.s} role="status">{busy}</span></> : !c ? <Button size="small" disabled={blocked || short} onClick={() => setOpen('send')}>목소리 만들기</Button> : <><Button size="small" icon="redo" look={c.state === 'ready' ? 'ghost' : undefined} onClick={check}>상태 확인</Button>{c.state === 'lost' ? <Button size="small" look="ghost" onClick={() => setOpen('forget')}>기록 삭제</Button> : <Button size="small" look={v.here ? 'ghost' : undefined} onClick={() => setOpen('drop')}>회사에서 삭제</Button>}</>}</div>
       {say ? <div className={ui.s}>{say}</div> : !c && <div className={ui.s}>{short && !blocked ? `${least}초보다 길게 말한 녹음이 필요합니다. 이 녹음은 ${Math.round(v.measured.spoken)}초입니다.` : needs}</div>}
       {v.here && c?.state === 'ready' && models.map((m) => <div key={m.id} className={part.row}>{v.tried[m.id] && <Listen src={`/api/my-voices/${v.id}/try/${maker}/${m.id}?v=${v.tried[m.id]}`} label={`${m.name}로 읽은 목소리`} />}<span><b>{m.name}</b><br /><span className={ui.s}>{m.note}</span></span><span className={ui.gap} /><Button size="small" disabled={busy !== null} aria-label={`${m.name}로 한 문장 읽기`} onClick={() => hear(m.id)}>{v.tried[m.id] ? '다시 읽기' : '한 문장 읽기'}</Button></div>)}
       {open === 'send' && <SendDialog {...{voice: v, maker}} onClose={() => setOpen(null)} />}
@@ -143,7 +143,7 @@ function SendDialog({voice: v, maker, onClose}: {voice: Mine; maker: Speaker; on
     onClose();
   };
   return (
-    <Dialog title={`${NAME[maker]}에 녹음을 보냅니다`} width={560} onClose={() => { if (!busy) onClose(); }} foot={<><Button disabled={busy} onClick={onClose}>취소</Button><span className={ui.gap} />{busy && <><Spinner /><span className={ui.s} role="status">1~2분 걸릴 수 있습니다</span></>}<Button look="primary" disabled={busy || !heard || !agreed || !key} onClick={send}>보내고 목소리 만들기</Button></>}>
+    <Dialog title={`${NAME[maker]}에 녹음을 보냅니다`} width={560} onClose={() => { if (!busy) onClose(); }} foot={<><Button disabled={busy} onClick={onClose}>취소</Button><span className={ui.gap} />{busy && <><Spinner told /><span className={ui.s} role="status">1~2분 걸릴 수 있습니다</span></>}<Button look="primary" disabled={busy || !heard || !agreed || !key} onClick={send}>보내고 목소리 만들기</Button></>}>
       <dl className={css.told}>
         <dt>보내는 것</dt><dd>“{v.name}” 녹음의 앞부분 최대 {Math.min(most, Math.ceil(v.measured.seconds))}초. 이름과 대본은 보내지 않습니다.</dd>
         <dt>받는 곳</dt><dd>{where}</dd>
@@ -211,7 +211,7 @@ function AddVoice({onClose}: {onClose: (id?: string) => void}) {
             {why && <div style={{marginTop: 12}}><Notice tone="bad" icon="warn" title={why.message}>{why.next}</Notice></div>}
             <Guide />
           </div>
-          <div className={part.foot}><Button look="primary" icon="check" disabled={busy || missing !== null} onClick={save}>검사하고 저장</Button>{busy ? <><Spinner /><span className={ui.s} role="status">녹음을 검사하고 있습니다</span></> : missing && <span className={ui.s}>{missing}</span>}</div>
+          <div className={part.foot}><Button look="primary" icon="check" disabled={busy || missing !== null} onClick={save}>검사하고 저장</Button>{busy ? <><Spinner told /><span className={ui.s} role="status">녹음을 검사하고 있습니다</span></> : missing && <span className={ui.s}>{missing}</span>}</div>
         </aside>
       </div>
       {leaving && <Dialog title="녹음을 저장하지 않고 나갈까요?" width={420} onClose={() => setLeaving(null)} foot={<><Button onClick={() => setLeaving(null)}>계속하기</Button><span className={ui.gap} /><Button look="warn" onClick={() => { setLeaving(null); leaving.go(); }}>저장하지 않고 나가기</Button></>}><p>{on ? '지금 나가면 녹음을 멈추고, 녹음한 것이 사라집니다.' : '지금 나가면 방금 넣은 녹음이 사라집니다.'}</p></Dialog>}

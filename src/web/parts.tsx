@@ -13,7 +13,7 @@ export const SOURCES = {commons: '위키미디어', nasa: 'NASA', pixabay: 'Pixa
 export const RELATIONS = {real: '실제 자료', related: '관련 자료', reference: '참고 화면'} as const;
 /** 고른 자료의 종류 */
 export const KINDS: Record<Media['kind'], [string, IconName]> = {photo: ['사진', 'photo'], clip: ['영상 클립', 'video'], map: ['지도', 'map'], document: ['문서', 'doc'], number: ['큰 숫자', 'num']};
-const METHODS: Record<string, [string, IconName]> = {find: ['사진', 'photo'], map: ['지도', 'map'], document: ['문서', 'doc'], number: ['큰 숫자', 'num']};
+const METHODS: Record<string, [string, IconName]> = {find: ['사진', 'photo'], map: ['지도', 'map'], route: ['지도 경로', 'map'], document: ['문서', 'doc'], number: ['큰 숫자', 'num']};
 
 /** AI가 쓴 글에는 무엇을 바탕으로 썼는지 붙인다 */
 export const AiNote = ({children}: {children: ReactNode}) => <span className={css.ai}>{children}</span>;
@@ -146,7 +146,7 @@ export function SourceDialog({onClose}: {onClose: () => void}) {
   };
   return (
     <Dialog title="참고할 글 추가" width={640} onClose={onClose}
-      foot={<><Button look="primary" icon="check" disabled={busy || !(url.trim() || text.trim().length >= 20)} onClick={add}>추가</Button><Button onClick={onClose}>취소</Button>{busy && <><Spinner /><span className={ui.s}>글을 읽고 있습니다</span></>}</>}>
+      foot={<><Button look="primary" icon="check" disabled={busy || !(url.trim() || text.trim().length >= 20)} onClick={add}>추가</Button><Button onClick={onClose}>취소</Button>{busy && <><Spinner told /><span className={ui.s}>글을 읽고 있습니다</span></>}</>}>
       <p>대본의 근거로 쓸 글입니다. 웹 페이지 주소를 넣거나 글을 직접 붙여넣어 주세요.</p>
       <label className={ui.label} style={{marginTop: 14}} htmlFor="source-url">웹 페이지 주소</label>
       <input id="source-url" className={ui.input} placeholder="https://" value={url} disabled={Boolean(text.trim())} onChange={(e) => setUrl(e.target.value)} />

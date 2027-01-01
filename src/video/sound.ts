@@ -2,7 +2,8 @@ import type {Edit, Effect, Media, Script, Sound} from '../schema.ts';
 import {LIMITS} from '../look.ts';
 import {isBasic, loudOf, REST, songIn, type EffectId} from '../sound.ts';
 import {FPS} from './input.ts';
-import {MARK_AT, POINT_AT, runsOf, type Scene, type Timeline} from './timeline.ts';
+import {markWhen, paintWhen, pointWhen, routeWhen, saidIn} from './graphic.ts';
+import {runsOf, type Scene, type Timeline} from './timeline.ts';
 
 /**
  * 음악과 효과음이 언제 얼마나 크게 나는지. 미리보기(Film)와 완성본(server/mix.ts)이 이 목록을 그대로 쓴다. 저장하지 않는다.
@@ -77,17 +78,20 @@ function musicOf(given: SoundIn): Piece[] {
 /* ───────── 효과음 ───────── */
 
 type Item = Media['media'][number];
-/** 장면이 시작한 뒤 지점이나 형광 칠이 나타날 때까지의 장. 그런 것이 없으면 null */
-function revealOf({insert, frames}: Scene, m: Item | undefined) {
-  if (!m?.drawn) return null;
+/** 장면이 시작한 뒤 지점, 형광 칠, 사진 위 표시, 경로의 도착점이 나타날 때까지의 장. 그런 것이 없으면 null */
+function revealOf({insert, frames, from, mark}: Scene, m: Item | undefined, scenes: Scene[]) {
+  if (!m?.drawn && !(mark && m?.kind === 'photo')) return null;
   const cut = insert ? Math.round(insert.at * FPS) : frames, shown = cut > 0 && cut < frames ? cut : frames;
-  if ('region_at' in m.drawn) return m.drawn.point_at ? Math.round(POINT_AT * FPS) : null;
-  return 'value' in m.drawn ? null : Math.round((shown / FPS) * MARK_AT * FPS);
+  const said = saidIn(scenes, from, shown), seconds = shown / FPS, {drawn} = m, at = (s: number) => Math.round(s * FPS);
+  if (!drawn) return at(markWhen(mark!, said, seconds).at);
+  if ('region_at' in drawn) return drawn.point_at ? at(pointWhen(drawn.said, said, seconds).at) : null;
+  if ('stops' in drawn) return at(routeWhen(drawn.stops.map((s) => ({text: s.label})), said, seconds).to);
+  return 'value' in drawn ? null : at(paintWhen(drawn.said, said, seconds).at);
 }
 /** 장면마다 효과음을 놓을 수 있는 때. reveal은 나타나는 것이 있는 장면에만 있다 */
 export function spotsOf({timeline, media}: Pick<SoundIn, 'timeline' | 'media'>) {
   const heads = new Map(runsOf(timeline.scenes).map((r) => [r.id, r])), byId = new Map(media.media.map((m) => [m.id, m]));
-  return new Map(timeline.scenes.map((s) => { const head = heads.get(s.id), wait = head ? revealOf(head, byId.get(s.pick ?? '')) : null; return [s.id, {start: s.from, reveal: wait === null ? null : s.from + wait}] as const; }));
+  return new Map(timeline.scenes.map((s) => { const head = heads.get(s.id), wait = head ? revealOf(head, byId.get(s.pick ?? ''), timeline.scenes) : null; return [s.id, {start: s.from, reveal: wait === null ? null : s.from + wait}] as const; }));
 }
 /** 효과음이 나는 장. 장면이 없어졌으면 null이고, 자료를 바꿔 나타나는 것이 없어졌으면 장면이 시작할 때다 */
 export const timeOf = (spots: ReturnType<typeof spotsOf>, {scene, at}: Pick<Effect, 'scene' | 'at'>) => { const s = spots.get(scene); return s ? (at === 'reveal' ? s.reveal ?? s.start : s.start) : null; };
@@ -118,7 +122,9 @@ export function hintsOf({timeline, media, script}: Pick<SoundIn, 'timeline' | 'm
     if (s.enter && before && section.get(s.line_id) !== section.get(before.line_id)) return [{...base, at: 'start', sound: 'whoosh', when: `${n}번 장면에서 구간이 바뀔 때`, time: start / FPS, rank: 0}];
     if (drawn && 'value' in drawn) return [{...base, at: 'start', sound: 'dung', when: `${n}번 장면에 큰 숫자가 나올 때`, time: start / FPS, rank: 1}];
     if (reveal === null) return [];
-    return [drawn && 'region_at' in drawn ? {...base, at: 'reveal', sound: 'tok', when: `${n}번 지도에 지점이 찍힐 때`, time: reveal / FPS, rank: 2} : {...base, at: 'reveal', sound: 'pen', when: `${n}번 문서에 형광 칠이 그어질 때`, time: reveal / FPS, rank: 3}];
+    if (!drawn) return [{...base, at: 'reveal', sound: 'pen', when: `${n}번 사진에 표시가 그려질 때`, time: reveal / FPS, rank: 3}];
+    if ('stops' in drawn) return [{...base, at: 'reveal', sound: 'tok', when: `${n}번 지도에서 도착한 곳이 나타날 때`, time: reveal / FPS, rank: 2}];
+    return ['region_at' in drawn ? {...base, at: 'reveal', sound: 'tok', when: `${n}번 지도에 지점이 찍힐 때`, time: reveal / FPS, rank: 2} : {...base, at: 'reveal', sound: 'pen', when: `${n}번 문서에 형광 칠이 그어질 때`, time: reveal / FPS, rank: 3}];
   });
   const kept: Hint[] = [];
   for (const {rank: _, ...h} of all.sort((a, b) => a.rank - b.rank || a.time - b.time)) if (!isCrowded([...kept.map((k) => k.time), h.time], most)) kept.push(h);

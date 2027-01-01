@@ -21,11 +21,11 @@
 .tabs [aria-selected=true]::after{content:"";position:absolute;left:8px;right:8px;bottom:-1px;height:2.5px;background:var(--ink)}
 
 .chips{display:flex;flex-wrap:wrap;gap:6px}
-.chips button{border:1px solid var(--slot);background:var(--work);border-radius:5px;height:30px;padding:0 10px;font-size:13px}
+.chips button{border:1px solid var(--slot);background:var(--work);border-radius:6px;height:30px;padding:0 10px;font-size:13px}
 .chips button:hover{background:var(--btn-hov);border-color:var(--ink)}
 .chips [aria-pressed=true]{background:var(--soft);border-color:var(--pri);color:var(--prih);font-weight:600}
 
-.bare{border:1px solid transparent;background:none;border-radius:5px;padding:4px 7px;margin:0 -8px;width:calc(100% + 8px);display:block;resize:none;line-height:1.5;field-sizing:content}
+.bare{border:1px solid transparent;background:none;border-radius:6px;padding:4px 7px;margin:0 -8px;width:calc(100% + 8px);display:block;resize:none;line-height:1.5;field-sizing:content}
 .bare:hover{background:var(--hov)}
 .bare:focus{outline:0;background:var(--work);border-color:var(--pri);box-shadow:inset 0 0 0 1px var(--pri)}
 .switch{position:relative;width:36px;height:20px;flex:none;appearance:none;background:var(--edge);border-radius:10px;transition:background .15s;cursor:pointer;margin:0}
@@ -57,7 +57,7 @@
 .todo .did em{background:var(--step-done);border-color:var(--step-done);color:var(--on-dark)}
 .todo .did svg{width:12px;height:12px}
 .todo .now{color:var(--ink);font-weight:600}
-.todo .now em{border-color:var(--pri);color:var(--pri)}
+.todo .now em{border-color:var(--ink);color:var(--ink)}
 .todo .now>span:not([role]){flex:1}
 
 .radio{display:flex;gap:10px;width:100%;text-align:left;border:1px solid transparent;border-radius:6px;background:none;padding:10px;align-items:flex-start}
@@ -73,17 +73,17 @@
 .checkbox small{display:block;font-size:13px;color:var(--sub)}
 
 .bars{display:grid;grid-template-columns:auto minmax(0,1fr) 40px;gap:9px 16px;align-items:center;margin-top:10px}
-.bars i{height:16px;background:var(--pri);border-radius:2px;display:block}
-.bars div{background:var(--meter);border-radius:2px}
+.bars i{height:16px;background:var(--sec-line);border-radius:3px;display:block}
+.bars div{background:var(--meter);border-radius:3px}
 .progress{height:6px;background:var(--scroll);border-radius:3px;overflow:hidden;margin:9px 0 5px}
-.progress i{display:block;height:100%;background:var(--pri);transition:width .3s linear}
+.progress i{display:block;height:100%;background:var(--step-done);transition:width .3s linear}
 .send{background:var(--pri);color:var(--on-dark)}
 .send:hover{background:var(--prih)}
 .send:disabled{background:var(--off-bg)}
-.request{background:var(--me);border-radius:8px;padding:7px 11px;margin:0 0 9px auto;width:fit-content;max-width:90%}
+.request{background:var(--me);border-radius:6px;padding:7px 11px;margin:0 0 9px auto;width:fit-content;max-width:90%}
 .list{list-style:none;padding:0}
 .list li{display:grid;grid-template-columns:20px minmax(0,1fr) auto;gap:9px;padding:8px 0;border-bottom:1px solid var(--line);overflow-wrap:anywhere}
-.list svg{width:16px;height:16px;margin-top:2px;color:var(--pri)}
+.list svg{width:16px;height:16px;margin-top:2px;color:var(--quiet)}
 .list .none svg{color:var(--sub)}
 .list small{display:block;font-size:13px;color:var(--sub)}
 

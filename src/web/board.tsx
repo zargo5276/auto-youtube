@@ -3,7 +3,7 @@ import css from './frame.module.css';
 import {part} from './parts.tsx';
 import {useCurrent, type SceneChange, type Tools} from './project.tsx';
 import {act, server} from './api.ts';
-import {Button, Icon, toast, ui} from './ui.tsx';
+import {Button, toast, ui} from './ui.tsx';
 
 /** 자료 단계의 화면들이 함께 쓰는 장면의 차례 */
 
@@ -116,7 +116,8 @@ export function Remaining() {
     </section>
   );
 }
-export function Order() {
-  const {data} = useCurrent(), steps: [string, boolean][] = [['장면 확인', !toCheck(data).length && !staleLines(data).length && !unsureLines(data).length], ['모양 편집', data.view.watched], ['전체 미리보기', data.view.watched], ['영상 만들기', data.state.status === 'done']], now = steps.findIndex(([, done]) => !done);
-  return <ol className={part.todo}>{steps.map(([name, done], i) => <li key={name} className={done ? part.did : i === now ? part.now : undefined}><em>{done ? <Icon name="check" /> : i + 1}</em><span>{name}</span></li>)}</ol>;
+/** 왼쪽 아래의 한 줄. 몇 개를 더 보면 다음으로 가는지만 적는다 */
+export function LeftToCheck() {
+  const {data} = useCurrent(), n = toCheck(data).length + staleLines(data).length + unsureLines(data).length;
+  return <p className={css.left}>{n ? <><b>{n}개 남음</b>모두 확인하면 편집으로 넘어갑니다.</> : <><b>남은 확인이 없습니다</b>{data.view.watched ? '고친 것이 있으면 영상을 다시 만들어 주세요.' : '편집으로 넘어갈 수 있습니다.'}</>}</p>;
 }

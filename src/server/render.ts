@@ -3,12 +3,12 @@ import {makeCancelSignal, renderMedia, selectComposition} from '@remotion/render
 import fs from 'node:fs';
 import http from 'node:http';
 import {randomBytes} from 'node:crypto';
-import type {AddressInfo} from 'node:net';
 import path from 'node:path';
 import type {FilmProps} from '../video/Film.tsx';
 import {CAPTIONS_LOG, LAYOUT_LOG, type FrameLayout} from '../video/layout.ts';
 import type {CaptionPart} from '../video/timeline.ts';
 import {DATA, ROOT} from './files.ts';
+import {listenAnywhere} from './port.ts';
 
 const TYPES: Record<string, string> = {'.jpg': 'image/jpeg', '.png': 'image/png', '.svg': 'image/svg+xml', '.mp4': 'video/mp4', '.wav': 'audio/wav'};
 
@@ -27,17 +27,16 @@ async function serve(files: Map<string, string>) {
     });
     fs.createReadStream(file, {start, end}).on('error', () => res.destroy()).pipe(res);
   });
-  await new Promise<void>((done, fail) => server.once('error', fail).listen(0, '127.0.0.1', done));
-  return {base: `http://127.0.0.1:${(server.address() as AddressInfo).port}/${secret}/`, close: () => server.close()};
+  const port = await listenAnywhere(server, '127.0.0.1');
+  return {base: `http://127.0.0.1:${port}/${secret}/`, close: () => server.close()};
 }
 
 /** 윈도가 3000번대를 통째로 예약해 두면 Remotion이 스스로 포트를 찾지 못한다. 빈 포트를 받아 넘긴다 */
-const freePort = () => new Promise<number>((done, fail) => {
-  const probe = http.createServer().once('error', fail).listen(0, () => {
-    const {port} = probe.address() as AddressInfo;
-    probe.close(() => done(port));
-  });
-});
+async function freePort() {
+  const probe = http.createServer(), port = await listenAnywhere(probe);
+  await new Promise((done) => probe.close(done));
+  return port;
+}
 
 /** propsOf에 파일 경로를 주소로 바꾸는 함수를 넘긴다 */
 export async function renderFilm(propsOf: (link: (file: string) => string) => FilmProps, out: string, onProgress: (ratio: number) => void, signal?: AbortSignal) {

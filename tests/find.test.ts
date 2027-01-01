@@ -83,32 +83,59 @@ test('찾기: 모든 장면에 자료가 채워지고, 이용 조건을 모르�
   assert.deepEqual([calls('pick').length, calls('review-scenes').length], [0, 0]);
 });
 
-test('직접 그리기: 좌표를 못 찾은 지도와 원문에 없는 숫자는 사진을 찾는다', async () => {
-  const id = await make(), {materials} = (await get(id)).research, card = materials.find((m: any) => m.quote.includes('10 seconds'));
-  const other = materials.find((m: any) => m.id !== card.id && /\d{2,}/.test(m.quote)), digits = /\d{2,}/.exec(other.quote)![0], versus = {source_id: other.id, label: '견줄 시간', value: `${digits}초`, quote_part: digits};
-  const draw = {
+test('직접 그리기: 열 장면에 하나까지이고, 그릴 수 없으면 사진을 찾는다', async () => {
+  const draws = async (pick: (materials: any[]) => Record<string, object>) => {
+    const id = await make(), draw = pick((await get(id)).research.materials);
+    change(id, 'scenes', (d) => { for (const s of d.scenes) Object.assign(s, draw[s.id] ? {method: 'draw', draw: draw[s.id]} : {method: 'find', draw: null}); });
+    const p = await find(id);
+    return {id, p, kind: (scene: string) => mediaOf(p, p.scenes.scenes.find((x: any) => x.id === scene))?.kind};
+  };
+  const ten = (materials: any[]) => materials.find((m: any) => m.quote.includes('10 seconds')), passage = 'the sandwich went back  into the pocket';
+  const page = (card: any) => ({kind: 'document', source_id: card.id, highlight: passage, translation: '샌드위치는 주머니로 돌아갔다'});
+  // 원문은 초인데 명으로 적은 숫자와 못 찾은 곳은 그리지 않고, 그릴 수 있는 것 가운데 앞의 하나만 그린다
+  const one = await draws((all) => { const card = ten(all), same = {source_id: card.id, label: '다시 넣기까지', quote_part: 'after 10 seconds'}; return {
     '01a': {kind: 'map', country: 'Nowhere', region: '', place: 'Atlantis', region_label: '없는 나라', place_label: '아틀란티스'},
-    '02a': {kind: 'number', source_id: card.id, label: '다시 넣기까지', value: '12초', quote_part: 'after 10 seconds', versus},
-    '03a': {kind: 'number', source_id: card.id, label: '다시 넣기까지', value: '10초', quote_part: 'after 10 seconds', versus},
-    '06a': {kind: 'number', source_id: card.id, label: '다시 넣기까지', value: '10초', quote_part: 'after 10 seconds', versus: null},
-    '04a': {kind: 'document', source_id: card.id, highlight: 'the sandwich went back  into the pocket', translation: '샌드위치는 주머니로 돌아갔다'},
-    '05a': {kind: 'map', country: 'United States', region: 'Florida', place: 'Cocoa Beach', region_label: '플로리다', place_label: '코코아비치'},
-  } as Record<string, object>;
-  change(id, 'scenes', (d) => { for (const s of d.scenes) Object.assign(s, draw[s.id] ? {method: 'draw', draw: draw[s.id]} : {method: 'find', draw: null}); });
-  const p = await find(id), kind = (scene: string) => { const s = p.scenes.scenes.find((x: any) => x.id === scene); return mediaOf(p, s)?.kind; };
-  assert.deepEqual(['01a', '02a'].map((s) => ['photo', 'clip'].includes(kind(s))), [true, true]);
-  assert.deepEqual(['03a', '04a'].map(kind), ['number', 'document']);
-  assert.ok(['map', 'photo', 'clip'].includes(kind('05a')));
-  assert.ok(['photo', 'clip'].includes(kind('06a')), '견줄 것이 없는 숫자는 만들지 않는다');
+    '02a': {...same, kind: 'number', value: '10명', versus: {...same, value: '10명'}},
+    '03a': {...same, kind: 'number', value: '10초', versus: {...same, label: '견줄 시간', value: '10초'}},
+    '04a': page(card),
+  }; });
+  assert.deepEqual(['01a', '02a', '04a'].map((s) => ['photo', 'clip'].includes(one.kind(s))), [true, true, true]);
+  assert.equal(one.kind('03a'), 'number');
   // 숫자는 고른 실제 사진 위에 얹고, 그 사진의 파일과 출처를 함께 적는다
-  const number = p.media.media.find((m: any) => m.id === p.scenes.scenes.find((s: any) => s.id === '03a').pick), back = p.media.media.find((m: any) => m.id === number.drawn.back);
-  assert.deepEqual([number.file, number.sha256, number.width, number.drawn.versus], [back.file, back.sha256, back.width, {label: versus.label, value: versus.value}]);
+  const {p} = one, number = p.media.media.find((m: any) => m.id === p.scenes.scenes.find((s: any) => s.id === '03a').pick), back = p.media.media.find((m: any) => m.id === number.drawn.back);
+  assert.deepEqual([number.file, number.sha256, number.width, number.drawn.versus], [back.file, back.sha256, back.width, {label: '견줄 시간', value: '10초'}]);
   assert.ok(number.credit.includes(back.credit));
   assert.ok(p.credits.some((c: any) => c.id === back.id) && p.credits.some((c: any) => c.id === number.id));
-  assert.match(await (await fetch(`${app.url}/api/media/${id}/thumb/${number.id}`)).text(), /<image href="data:image/);
-  const page = p.media.media.find((m: any) => m.kind === 'document');
-  assert.equal(page.drawn.highlight, 'the sandwich went back into the pocket', '원문의 글자 그대로');
-  const svg = await fetch(`${app.url}/api/media/${id}/thumb/${page.id}`);
+  assert.match(await (await fetch(`${app.url}/api/media/${one.id}/thumb/${number.id}`)).text(), /<image href="data:image/);
+  const two = await draws((all) => ({'04a': page(ten(all))})), made = two.p.media.media.find((m: any) => m.kind === 'document');
+  assert.equal(two.kind('04a'), 'document');
+  assert.equal(made.drawn.highlight, 'the sandwich went back into the pocket', '원문의 글자 그대로');
+  const svg = await fetch(`${app.url}/api/media/${two.id}/thumb/${made.id}`);
   assert.deepEqual([svg.headers.get('content-type'), (await svg.text()).includes('<script')], ['image/svg+xml', false]);
   assert.match(calls('review-scenes').map((c) => c.text).join('\n'), /"screen"/, '직접 만든 화면도 원문과 견줘 검토한다');
+});
+
+test('사진 위 표시: AI가 짚은 자리는 제안이고, 사람이 확인해야 영상에 들어간다', async () => {
+  const id = await make(), first = (await get(id)).scenes.scenes[0].id;
+  change(id, 'scenes', (d) => { d.scenes[0].prefer = ['표시']; for (const s of d.scenes) Object.assign(s, {method: 'find', draw: null, media: 'photo'});
+    // 후보는 섞어서 보이므로, 고른 사진을 다른 장면이 먼저 쓰면 다음 사진을 쓰고 표시는 버린다. 여기서는 겹치지 않는 자료처에서만 찾아 그 일이 없게 한다
+    d.scenes[0].queries = d.scenes[0].queries.filter((q: any) => q.source === 'commons'); for (const s of d.scenes.slice(1)) s.queries = s.queries.filter((q: any) => q.source !== 'commons'); });
+  let p = await find(id);
+  const row = () => p.scenes.scenes.find((s: any) => s.id === first), print = () => p.view.film.scenes[first];
+  assert.deepEqual([row().mark?.ok, row().mark?.by, row().mark?.media, row().mark?.name], [false, 'ai', row().pick, ''], '설명에 없는 이름은 옮기지 않는다');
+  assert.equal(p.scenes.scenes.filter((s: any) => s.mark).length, 1);
+  assert.match(JSON.stringify(p.view.board.find((b: any) => b.id === first).tips), /표시할 자리/);
+  const before = print(), mark = row().mark;
+  await ok('PATCH', `/projects/${id}/scenes`, [{id: first, mark: {...mark, at: [0.4, 0.4], by: 'user'}}]);
+  p = await get(id);
+  assert.equal(print(), before, '확인하지 않은 표시는 완성 영상의 지문에 없다');
+  await ok('PATCH', `/projects/${id}/scenes`, [{id: first, mark: {...row().mark, name: '존 영', ok: true}}]);
+  p = await get(id);
+  assert.notEqual(print(), before);
+  // 그린 자료나 없는 자료에는 넣지 못한다
+  assert.equal((await app.call('PATCH', `/projects/${id}/scenes`, [{id: first, mark: {...mark, media: 'm9999'}}])).status >= 400, true);
+  // 사진을 바꾸면 표시도 빠진다
+  const other = p.media.media.find((m: any) => m.kind === 'photo' && m.id !== row().pick && !m.drawn && m.use !== 'ask');
+  await ok('POST', `/projects/${id}/scenes/${first}/pick`, {media: other.id});
+  assert.equal((await get(id)).scenes.scenes[0].mark, null);
 });

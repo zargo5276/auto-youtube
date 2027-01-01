@@ -5,6 +5,7 @@ import {setTimeout as wait} from 'node:timers/promises';
 import type {Context} from 'hono';
 import {deleteCookie, getSignedCookie, setSignedCookie} from 'hono/cookie';
 import {z} from 'zod';
+import {OWNER, type Account} from './account.ts';
 import {AppError, writeJson} from './files.ts';
 
 /** 서버 모드의 로그인. 비밀번호 하나이고, 서버에는 되돌릴 수 없는 값(해시)만 둔다. 규칙의 까닭은 docs/11 4장 */
@@ -73,6 +74,8 @@ export function groupOf(ip: string) {
   const [head = '', tail = ''] = new URL(`http://[${v4.split('%')[0]}]/`).hostname.slice(1, -1).split('::'), front = head ? head.split(':') : [], back = tail ? tail.split(':') : [];
   return [...front, ...Array<string>(Math.max(0, 8 - front.length - back.length)).fill('0'), ...back].slice(0, 4).join(':');
 }
+/** IPv6의 앞 세 칸(/48). 한 사람이 통째로 받기도 한다. IPv4면 null이다 */
+export const wideOf = (group: string) => (group.includes(':') ? `${group.split(':').slice(0, 3).join(':')}/48` : null);
 /**
  * 앞에 있는 프록시가 적어 준 주소. X-Forwarded-For는 보낸 사람이 앞에 덧붙일 수 있어 읽지 않는다. X-Real-IP도 속일 수 있는 곳이 있어 전체 횟수를 따로 센다.
  * 없으면 null이다. 이때 연결된 주소는 프록시의 것이라, 그것으로 세면 한 사람이 틀릴 때 모두가 막힌다
@@ -87,13 +90,24 @@ function whoOf(c: Context, unknown: () => void) {
 /* ───────── 로그인한 사람 ───────── */
 
 const Saved = z.strictObject({v: z.literal(1), /** 이때보다 먼저 로그인한 곳은 모두 끊는다 */ since: z.number(), /** 로그아웃한 것. 기한이 지나면 지운다 */ gone: z.array(z.strictObject({id: z.string(), until: z.number()}))});
-export type Who = {id: string; born: number; until: number};
+/** account는 서버가 정한다. 쿠키나 주소에 적어 보내도 읽지 않는다 */
+export type Who = {id: string; born: number; until: number; account: Account; /** Google로 로그인한 사람만. 로그인 부품의 번호와 화면에 보일 이름, 이메일 */ user?: string; name?: string; email?: string};
 /** 앞에 붙은 __Host-는 https에서만, 이 주소에만 보내는 쿠키라는 뜻이다. 브라우저가 지킨다 */
 const NAME = 'studio', OPTIONS = {prefix: 'host', path: '/', secure: true, httpOnly: true, sameSite: 'Strict'} as const;
 /** 로그인 유지를 고르면 30일, 아니면 브라우저를 닫을 때까지이고 길어도 12시간 */
-const LONG = 30 * 24 * HOUR, SHORT = 12 * HOUR;
+export const LONG = 30 * 24 * HOUR, SHORT = 12 * HOUR;
 
-export function makeLogin({hash, secret}: {hash: Hash; secret: string}, file: string) {
+/** 로그인하는 방법 하나. 비밀번호면 enter가, Google이면 start와 back이 있다 */
+export type Login = {
+  /** 로그인했으면 누구인지. 아니면 null */ who: (c: Context) => Promise<Who | null>;
+  /** 열려 있는 알림을 끊을지 본다 */ alive: (who: Who) => boolean;
+  /** 거짓이면 저장하지 못해, 다시 켰을 때 되살아날 수 있다 */ leave: (c: Context, who: Who, everywhere: boolean) => boolean;
+  /** 계정과 로그인한 기록을 지운다. Google로 가입했을 때만 있다 */ drop?: (id: string) => void;
+  enter?: (c: Context, password: string, keep: boolean) => Promise<Who>;
+  /** Google의 주소를 준다 */ start?: (c: Context, keep: boolean) => Promise<string>;
+  /** Google에서 돌아온 요청에 답한다 */ back?: (c: Context) => Promise<Response>;
+};
+export function makeLogin({hash, secret}: {hash: Hash; secret: string}, file: string): Login & Required<Pick<Login, 'enter'>> {
   // 비밀번호를 바꾸면 열쇠도 바뀌어 앞의 로그인이 모두 끊긴다
   const sign = createHmac('sha256', secret).update(`login ${hash.key.toString('hex')}`).digest('hex');
   let saved: z.infer<typeof Saved>, broken = false;
@@ -124,7 +138,7 @@ export function makeLogin({hash, secret}: {hash: Hash; secret: string}, file: st
   const alive = ({id, born, until}: Who) => { const now = rules.now(); return until > now && born <= now && born > saved.since && !saved.gone.some((g) => g.id === id); };
   /** 로그인했으면 누구인지. 서명이 다르거나 끝난 것이면 null */
   async function who(c: Context): Promise<Who | null> {
-    const text = await getSignedCookie(c, sign, NAME, 'host'), m = typeof text === 'string' ? /^([\w-]{22})\.(\d{13})\.(\d{13})$/.exec(text) : null, found = m && {id: m[1]!, born: Number(m[2]), until: Number(m[3])};
+    const text = await getSignedCookie(c, sign, NAME, 'host'), m = typeof text === 'string' ? /^([\w-]{22})\.(\d{13})\.(\d{13})$/.exec(text) : null, found = m && {id: m[1]!, born: Number(m[2]), until: Number(m[3]), /** 비밀번호를 아는 사람은 운영자 하나다 */ account: OWNER};
     return found && alive(found) ? found : null;
   }
 
@@ -135,8 +149,7 @@ export function makeLogin({hash, secret}: {hash: Hash; secret: string}, file: st
     const now = rules.now();
     wrong = wrong.filter((t) => t > now - HOUR);
     for (const [key, t] of tries) if (t.last < now - HOUR && t.until < now) tries.delete(key);
-    // 콜론이 있으면 IPv6다. 앞의 세 칸이 /48이다
-    const keys: [string, number][] = from === null ? [] : [[from, rules.free], ...(from.includes(':') ? [[`${from.split(':').slice(0, 3).join(':')}/48`, rules.wide] as [string, number]] : [])];
+    const wide = from && wideOf(from), keys: [string, number][] = from === null ? [] : [[from, rules.free], ...(wide ? [[wide, rules.wide] as [string, number]] : [])];
     const until = Math.max(0, ...keys.map(([key]) => tries.get(key)?.until ?? 0));
     if (until > now) throw tooMany(until - now);
     if (waiting >= rules.line) throw crowded();
@@ -156,7 +169,7 @@ export function makeLogin({hash, secret}: {hash: Hash; secret: string}, file: st
     const right = await mine.then((key) => timingSafeEqual(key, hash.key)).finally(() => { waiting--; });
     if (!right) throw new AppError('wrong_password', '비밀번호가 맞지 않습니다', '한글과 영문, 대문자와 소문자를 확인해 주세요.');
     forgive();
-    const now = rules.now(), found: Who = {id: randomBytes(16).toString('base64url'), born: now, until: now + (keep ? LONG : SHORT)};
+    const now = rules.now(), found: Who = {id: randomBytes(16).toString('base64url'), born: now, until: now + (keep ? LONG : SHORT), account: OWNER};
     await setSignedCookie(c, NAME, `${found.id}.${found.born}.${found.until}`, sign, {...OPTIONS, ...(keep && {maxAge: LONG / 1000})});
     return found;
   }
@@ -170,4 +183,3 @@ export function makeLogin({hash, secret}: {hash: Hash; secret: string}, file: st
   }
   return {who, alive, enter, leave};
 }
-export type Login = ReturnType<typeof makeLogin>;

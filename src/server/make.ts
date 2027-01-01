@@ -9,7 +9,7 @@ import {channelOf} from '../video/template.ts';
 import {buildTimeline, timesOf} from '../video/timeline.ts';
 import {checkFile, checkLayout, checkPlan, type Problem} from './check.ts';
 import {DATA, loadProject, writeJson} from './files.ts';
-import {shapeOf} from './map.ts';
+import {mapsOf} from './map.ts';
 import {renderFilm} from './render.ts';
 import {mixFilm, soundFile, voiceLoudness} from './mix.ts';
 import {piecesWith} from './view.ts';
@@ -45,7 +45,7 @@ stopIf(checkPlan(loaded, timeline), '합성 전 검사');
 const {music, effects} = loaded.edit, pieces = music.length + effects.length ? piecesWith(loaded, {lines, timeline}, await voiceLoudness(lines.map((l) => ({file: l.file, key: ''})))) : [];
 const {file: narration} = await mixFilm({lines, total: timeline.frames / FPS, folder: voiceDir, pieces, fileOf: (x) => soundFile(dir, loaded.sounds.sounds, x)});
 const used = new Set(timeline.scenes.flatMap((s) => [s.pick, s.insert?.media])), mine = media.media.filter((m) => used.has(m.id));
-const assets: Record<string, Asset> = {}, maps = Object.fromEntries(mine.flatMap((m) => { const shape = m.drawn && 'region_at' in m.drawn && shapeOf(m.drawn); return shape ? [[m.id, shape]] : []; }));
+const assets: Record<string, Asset> = {}, maps = mapsOf(mine);
 let shown = 0;
 const {layout} = await renderFilm((link) => {
   for (const m of mine) { const asset = assetOf(m, research.materials, () => link(path.join(dir, 'assets', m.file!))); if (asset) assets[m.id] = asset; }

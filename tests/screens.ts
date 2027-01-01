@@ -24,13 +24,16 @@ after(async () => {
 });
 const look = (name: string) => screen.look(name), button = (name: string | RegExp) => screen.button(name), ready = (text: string) => screen.ready(text);
 
-test('처음: 영상이 없으면 주제를 묻고, 만들면 주제 화면으로 간다', async () => {
+test('처음: 영상이 없으면 예시를 먼저 보이고 주제를 묻는다. 만들면 주제 화면으로 간다', async () => {
   await page.goto(app.url);
-  await ready('첫 영상의 주제를 입력해 주세요');
+  await page.getByRole('heading', {name: '우주로 간 샌드위치'}).waitFor();
+  await ready('내 영상 만들기');
+  // 이 PC에서 로그인 없이 켜면 내 계정과 한도가 나오지 않는다
+  assert.equal(await page.getByRole('region', {name: '내 계정'}).count(), 0);
   await look('home-empty');
   await page.getByLabel('새 영상의 주제').fill('우주에 몰래 가져간 샌드위치');
   await page.keyboard.press('Enter');
-  await ready('어떤 영상을 만들까요?');
+  await ready('주제와 길이를 정해 주세요');
   assert.equal(await page.locator('#topic').inputValue(), '우주에 몰래 가져간 샌드위치');
 });
 
@@ -43,7 +46,7 @@ test('주제: 고치면 저절로 저장되고, 새로 고쳐도 남는다', asy
   await ready('자동 저장됨');
   await look('topic-short');
   await page.reload();
-  await ready('어떤 영상을 만들까요?');
+  await ready('주제와 길이를 정해 주세요');
   assert.equal(await page.getByLabel(/^상세 내용/).inputValue(), '작은 장난 하나가 규칙을 만든 이야기로 풀어 주세요.');
   assert.equal(await button('약 45초').getAttribute('aria-pressed'), 'true');
   // 저장을 기다리지 않고 떠나도 남는다

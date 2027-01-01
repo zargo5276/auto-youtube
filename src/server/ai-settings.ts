@@ -4,14 +4,14 @@ import {errorOf} from './connect/ask.ts';
 import {checkAddress, guardedFetch, local} from './connect/custom.ts';
 import {KEY, keyOf, saveKey, tailOf} from './connect/keys.ts';
 import {hosts, Trouble, troubleOf} from './connect/reply.ts';
-import {AppError, readSettings, writeSettings} from './files.ts';
+import {AppError, readSettings, SERVER_MODE, writeSettings} from './files.ts';
 
 /** 설정 화면에서 AI를 고르고 키를 넣는 일. 키는 그 회사에 0원으로 확인한 뒤에만 저장한다 (docs/30 6-3) */
 
 export const KeyPut = z.strictObject({name: z.enum(KEYS).exclude(['custom']), key: z.string().trim().regex(KEY)});
 
 /** 화면에 보낼 것. 키는 끝 네 글자만 나간다 */
-export const aiSetup = () => ({keys: Object.fromEntries(KEYS.map((k) => [k, tailOf(k)])) as Record<KeyName, {tail: string} | null>, /** 이 PC의 AI 프로그램을 쓸 수 있게 켰는가 */ local: local.allowed});
+export const aiSetup = () => ({keys: Object.fromEntries(KEYS.map((k) => [k, tailOf(k)])) as Record<KeyName, {tail: string} | null>, /** 이 PC의 AI 프로그램을 쓸 수 있게 켰는가 */ local: local.allowed, /** Claude 구독을 고를 수 있는가. 서버에서는 고를 수 없다 */ plan: !SERVER_MODE});
 
 const List = z.object({data: z.array(z.object({id: z.string()})).optional(), models: z.array(z.object({name: z.string()})).optional()});
 const isRouter = (url: string) => new URL(url).hostname === 'openrouter.ai';
@@ -87,6 +87,8 @@ export function removeKey(name: KeyName) {
 const needs = (maker: Maker): KeyName | null => (maker === 'claude' ? null : maker);
 export function chooseAi({main, light, agreed}: Omit<Ai, 'custom'> & {agreed: boolean}) {
   const settings = readSettings(), makers = [...new Set([main.maker, light.maker])], {custom} = settings.ai;
+  // 구독은 그 사람의 PC에서만 쓴다. 서버에서 고르면 회원이 운영자의 구독을 쓰게 된다
+  if (SERVER_MODE && makers.includes('claude')) throw new AppError('not_ready', '서버에서는 Claude 구독을 쓸 수 없습니다', 'API 키로 쓰는 AI를 골라 주세요. 지금 설정은 그대로 있습니다.');
   for (const maker of makers) {
     const key = needs(maker);
     if (maker === 'custom' ? !custom : key && !keyOf(key)) throw new AppError('not_ready', `${NAME[maker]} ${maker === 'custom' ? '주소가' : 'API 키가'} 없습니다`, '키를 먼저 넣어 주세요. 지금 설정은 그대로 있습니다.');

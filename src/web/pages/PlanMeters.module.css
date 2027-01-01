@@ -1,4 +1,4 @@
 .meter{display:grid;grid-template-columns:minmax(76px,auto) minmax(60px,1fr) 68px 142px;gap:12px;align-items:center;padding:9px 0}
-.track{height:8px;background:var(--meter);border-radius:2px}
-.track i{display:block;height:100%;background:var(--pri);border-radius:2px}
+.track{height:8px;background:var(--meter);border-radius:3px}
+.track i{display:block;height:100%;background:var(--step-done);border-radius:3px}
 .reset{font-size:13px;color:var(--sub)}

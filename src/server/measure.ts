@@ -8,10 +8,13 @@ import type {FromVideo, Reading, Told} from '../draft.ts';
 import {LIMITS, MOVES, spotAt, spotName, spotOf, TONES, TRANSITIONS, type Side} from '../look.ts';
 import type {Look, LookPatch, Transition} from '../schema.ts';
 import {LAYOUT, LINE} from '../video/template.ts';
-import {ff, ffStream} from './ffmpeg.ts';
+import {ff, ffStream, TooSlow} from './ffmpeg.ts';
+import {account} from './account.ts';
 import {AppError, isFull, TEMP} from './files.ts';
+import {heavyGuard, inHeavy} from './heavy.ts';
+import {assertDisk, assertTurns, spendTurn} from './limits.ts';
 import {integrated, measureWav} from './loudness.ts';
-import {kindOf} from './media.ts';
+import {kindOf, limits} from './media.ts';
 
 /**
  * 올린 영상을 이 PC에서 재어 템플릿 값의 후보를 낸다. AI를 부르지 않고 밖으로 보내지 않는다. 받은 파일과 풀어 놓은 화면은 끝나거나 멈추면 지운다.
@@ -359,14 +362,14 @@ export function soundsIn(parts: number[]): Sounds | null {
 
 export type Measured = {seconds: number; /** 실제로 본 길이 */ watched: number; side: Side; /** 밝기를 적는 방식이 보통 영상과 달라 색을 읽을 수 없다 */ hdr: boolean; caption: Captioned | null; color: Color | null; moves: {at: number; moved: Moved | null}[]; sounds: Sounds | null; /** 화면 둘레에 늘 검은 자리가 있다 */ framed: boolean; /** 늘 떠 있는 무늬가 있다 */ fixed: boolean; /** 적힌 길이보다 화면이 뚜렷이 일찍 끝난다 */ broken: boolean} & Turns;
 type Probe = {streams?: {codec_type?: string; width?: number; height?: number; sample_aspect_ratio?: string; color_transfer?: string; disposition?: {attached_pic?: number}; side_data_list?: {rotation?: number}[]}[]; format?: {duration?: string}};
+const tooSlow = () => new AppError('bad_file', '영상을 분석하는 데 너무 오래 걸려 멈췄습니다', '짧게 자르거나, H.264로 저장한 MP4 파일로 다시 넣어 주세요.');
 const notVideo = () => new AppError('bad_file', '사용할 수 없는 영상 파일입니다', 'MP4, MOV, WebM, MKV 파일을 넣어 주세요.');
 const minutes = (s: number) => (s >= 60 ? `${Math.floor(s / 60)}분${Math.round(s % 60) ? ` ${Math.round(s % 60)}초` : ''}` : `${Math.round(s)}초`);
 
 /** file은 우리가 지은 이름이다. 형식을 정해 열고, 파일이 가리키는 다른 주소로는 가지 않는다 */
 export async function measureFile(file: string, kind: 'mp4' | 'webm', dir: string, signal: AbortSignal, tell: (done: number) => void = () => {}): Promise<Measured> {
   const open = ['-protocol_whitelist', 'file', '-f', kind === 'mp4' ? 'mov' : 'matroska'];
-  const {stdout} = await ff('ffprobe', ['-v', 'error', ...open, '-show_entries', 'stream=codec_type,width,height,sample_aspect_ratio,color_transfer:stream_disposition=attached_pic:stream_side_data=rotation:format=duration', '-of', 'json', file]).catch((e: unknown) => { if (isFull(e)) throw e; throw notVideo(); });
-  signal.throwIfAborted();
+  const {stdout} = await ff('ffprobe', ['-v', 'error', ...open, '-show_entries', 'stream=codec_type,width,height,sample_aspect_ratio,color_transfer:stream_disposition=attached_pic:stream_side_data=rotation:format=duration', '-of', 'json', file], {signal, seconds: limits.probe}).catch((e: unknown) => { signal.throwIfAborted(); throw isFull(e) ? e : e instanceof TooSlow ? tooSlow() : notVideo(); });
   const probe = JSON.parse(stdout) as Probe, video = probe.streams?.find((s) => s.codec_type === 'video' && !s.disposition?.attached_pic), sound = probe.streams?.some((s) => s.codec_type === 'audio') ?? false, seconds = Number(probe.format?.duration), [least, most] = LIMITS.video;
   if (!video?.width || !video.height) throw notVideo();
   if (!(seconds > 0)) throw new AppError('bad_file', '영상의 길이를 알 수 없습니다', '파일이 깨졌을 수 있습니다. 다른 파일을 넣어 주세요.');
@@ -385,9 +388,9 @@ export async function measureFile(file: string, kind: 'mp4' | 'webm', dir: strin
   };
   const raw = (size: Size, rate: string) => ['-map', '0:v:0', '-vf', `scale=${size.w}:${size.h},format=rgb24`, '-r', rate, '-f', 'image2pipe', '-c:v', 'rawvideo'];
   // 한 번 풀면서 셋을 함께 받는다: 장면을 찾을 작은 화면, 자막을 볼 큰 화면, 소리
-  await ffStream(['-y', '-v', 'error', '-t', String(watched), ...open, '-i', file, ...raw(small, String(RATE)), 'pipe:1', ...raw(large, String(1 / every)), '-stats_enc_pre', times, '-stats_enc_pre_fmt', '{n} {ti}', stills, ...(sound ? ['-map', '0:a:0', '-ac', '1', '-ar', '16000', '-c:a', 'pcm_s16le', wav] : [])], signal, (chunk) => {
+  await ffStream(['-y', '-v', 'error', '-t', String(watched), ...open, '-i', file, ...raw(small, String(RATE)), 'pipe:1', ...raw(large, String(1 / every)), '-stats_enc_pre', times, '-stats_enc_pre_fmt', '{n} {ti}', stills, ...(sound ? ['-map', '0:a:0', '-ac', '1', '-ar', '16000', '-c:a', 'pcm_s16le', wav] : [])], {signal, seconds: limits.watch}, (chunk) => {
     for (let at = 0; at < chunk.length; ) { const n = Math.min(bytes - filled, chunk.length - at); chunk.copy(frame, filled, at, at + n); filled += n; at += n; if (filled === bytes) { filled = 0; seen(); } }
-  }).catch((e: unknown) => { if (signal.aborted || isFull(e)) throw e; console.error(e); throw new AppError('bad_file', '파일이 깨져 있어 끝까지 읽을 수 없습니다', '재생이 되는지 확인하고 다른 파일을 넣어 주세요.'); });
+  }).catch((e: unknown) => { if (signal.aborted || isFull(e)) throw e; if (e instanceof TooSlow) throw tooSlow(); console.error(e); throw new AppError('bad_file', '파일이 깨져 있어 끝까지 읽을 수 없습니다', '재생이 되는지 확인하고 다른 파일을 넣어 주세요.'); });
   if (count < least * RATE * 0.8) throw new AppError('bad_file', '파일이 중간에 끊겨 있습니다', '파일을 다시 받아 넣어 주세요.');
   tell(0.88);
   const shots = readStills(stills, large, readTimes(fs.readFileSync(times, 'utf8'), Math.ceil(watched / every) + 2)), shown = count / RATE, broken = shown < watched * 0.9 && watched - shown > 2;
@@ -489,32 +492,39 @@ export function readingsOf(m: Measured): FromVideo {
 
 /* ───────── 받기 ───────── */
 
-let now: {done: number; step: 'send' | 'measure'} | null = null;
-/** 화면이 물어보는 진행 정도 */
-export const measuring = () => now;
+type Now = {done: number; step: 'send' | 'measure'};
+/** 사람마다 지금 재는 것 */
+const now = new Map<string, Now>();
+/** 화면이 물어보는 진행 정도. 자기 것만 안다 */
+export const measuring = (): Now | null => now.get(account().id) ?? null;
 const MB = 1024 * 1024;
 
-/** 파일을 받아 재고 지운다. 한 번에 하나만 한다 */
+/** 파일을 받아 재고 지운다. 한 사람이 한 번에 하나만 한다. 서버에서는 재는 동안 무거운 일의 줄에 선다 */
 export async function measureVideo(body: ReadableStream<Uint8Array>, size: number | null, signal: AbortSignal): Promise<FromVideo> {
-  if (now) throw new AppError('busy', '다른 영상을 분석하고 있습니다', '끝난 뒤 다시 넣어 주세요.');
+  const {id: who} = account(), at = (done: number, step: Now['step']) => void now.set(who, {done, step});
+  if (now.has(who)) throw new AppError('busy', '다른 영상을 분석하고 있습니다', '끝난 뒤 다시 넣어 주세요.');
   const big = () => new AppError('bad_file', '파일이 너무 큽니다', `${LIMITS.videoSize / 1000}GB보다 작은 영상을 넣어 주세요.`), dir = path.join(TEMP, `measure-${randomBytes(6).toString('hex')}`), part = path.join(dir, 'video');
   if (size !== null && size > LIMITS.videoSize * MB) throw big();
-  now = {done: 0, step: 'send'};
+  // 몇 GB를 다 받은 뒤에 거절하지 않는다
+  heavyGuard()();
+  assertTurns();
+  assertDisk(size ?? 0);
+  at(0, 'send');
   try {
     fs.mkdirSync(dir, {recursive: true});
     let got = 0;
-    await pipeline(Readable.fromWeb(body), new Transform({transform(chunk: Buffer, _, next) { got += chunk.length; if (size) now!.done = got / size; next(got > LIMITS.videoSize * MB ? big() : null, chunk); }}), fs.createWriteStream(part), {signal});
+    await pipeline(Readable.fromWeb(body), new Transform({transform(chunk: Buffer, _, next) { got += chunk.length; if (size) at(got / size, 'send'); next(got > LIMITS.videoSize * MB ? big() : null, chunk); }}), fs.createWriteStream(part), {signal});
     const head = Buffer.alloc(16), fd = fs.openSync(part, 'r');
     try { fs.readSync(fd, head, 0, 16, 0); } finally { fs.closeSync(fd); }
     const kind = got ? kindOf(head) : null;
     if (kind !== 'mp4' && kind !== 'webm') throw notVideo();
-    now = {done: 0, step: 'measure'};
-    return readingsOf(await measureFile(part, kind, dir, signal, (done) => { now = {done, step: 'measure'}; }));
+    at(0, 'measure');
+    return readingsOf(await inHeavy(() => { spendTurn('measure', null); return measureFile(part, kind, dir, signal, (done) => at(done, 'measure')); }, {signal, once: true}));
   } catch (e) {
     if (signal.aborted) throw new AppError('changed', '영상 분석을 취소했습니다', '받은 파일은 지웠습니다.');
     throw e;
   } finally {
-    now = null;
+    now.delete(who);
     fs.rmSync(dir, {recursive: true, force: true, maxRetries: 5, retryDelay: 100});
   }
 }

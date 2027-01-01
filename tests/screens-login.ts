@@ -5,6 +5,7 @@ import {after, before, test} from 'node:test';
 import type {Page} from 'playwright-core';
 import {makeHash} from '../src/server/login.ts';
 import {open} from './browser.ts';
+import {faint, wide} from './look-at.ts';
 import {removeFolder, startApp, tempFolder} from './start-app.ts';
 
 /** 서버 모드의 화면: 로그인, 쓰던 중에 로그인이 끝난 때, 로그아웃, 서버에서 달라지는 말과 버튼. 휴대전화 폭도 본다 */
@@ -30,8 +31,9 @@ const enter = async (password: string) => { await page.getByLabel('비밀번호'
 
 test('로그인하지 않으면 로그인 화면만 보이고, 틀리면 까닭을 알린다', async () => {
   await page.goto(`${URL_}/settings`);
-  await page.getByRole('heading', {name: '로그인'}).waitFor();
-  assert.equal(await page.getByRole('heading').count(), 1);
+  await page.getByRole('heading', {name: '출처를 확인하며 만드는 해설 영상'}).waitFor();
+  assert.equal(await page.getByRole('form', {name: '로그인'}).count(), 1);
+  assert.doesNotMatch(await page.locator('body').innerText(), /내 영상|설정/);
   assert.equal(await screen.button('로그인').isDisabled(), true);
   assert.equal(await page.locator('#password').evaluate((e) => e === document.activeElement), true, '바로 적을 수 있다');
   await screen.look('login');
@@ -45,6 +47,55 @@ test('로그인하지 않으면 로그인 화면만 보이고, 틀리면 까닭�
   expected();
   await screen.look('login-wrong');
   await phone('login-wrong');
+});
+
+test('첫 화면: 로그인 전에는 작은 글꼴과 프로그램만 받고, 움직임을 줄이면 예시를 저절로 재생하지 않는다', async () => {
+  const got: string[] = [];
+  // 앞 시험에서 비밀번호를 적을 때 미리 받던 작업실 파일이 섞이지 않게 먼저 떠난다
+  await page.goto('about:blank');
+  page.on('response', (res) => got.push(new URL(res.url()).pathname));
+  await page.goto(URL_);
+  await page.getByRole('heading', {name: '출처를 확인하며 만드는 해설 영상'}).waitFor();
+  await page.waitForLoadState('networkidle');
+  await page.waitForTimeout(1600);
+  assert.deepEqual(got.filter((p) => /Pretendard|Gowun|App-|Film-|\.mp4/.test(p)), []);
+  assert.deepEqual(await page.evaluate(() => [...document.fonts].filter((f) => f.status === 'loaded').map((f) => f.family.replaceAll('"', ''))), ['Studio First', 'Studio First', 'Studio First']);
+  assert.equal(await page.locator('video').evaluate((v: HTMLVideoElement) => v.paused && v.currentTime === 0), true);
+  await page.getByText('발사 약 두 시간 전에 나온 스테이크 아침').waitFor();
+  assert.deepEqual(await faint(page), []);
+  // 장면을 누르면 그 장면에서 멈춘 그림과 근거가 나온다
+  await page.getByRole('button', {name: /샌드위치는 다른 동료가/}).click();
+  await page.getByText('예비 조 선장 월리 시라가 샀다').waitFor();
+  await page.waitForFunction(() => document.querySelector('video')!.currentTime > 9);
+  assert.equal(await page.locator('video').evaluate((v: HTMLVideoElement) => v.paused), true);
+  await page.setViewportSize({width: 390, height: 844});
+  assert.deepEqual(await wide(page), []);
+  await page.setViewportSize({width: 1440, height: 900});
+  await page.goto(`${URL_}/settings`);
+  await page.locator('#password').waitFor();
+  expected();
+});
+
+test('첫 화면의 움직임: 소리 없이 한 번 재생하고, 멈추면 근거가 나오고, 끝나면 되풀이하지 않는다', async () => {
+  const moving = await screen.browser.newPage({viewport: {width: 1280, height: 720}, reducedMotion: 'no-preference'}), button = (name: string) => moving.getByRole('button', {name, exact: true}), video = moving.locator('video');
+  await moving.goto(URL_);
+  await button('멈추기').waitFor();
+  assert.deepEqual(await video.evaluate((v: HTMLVideoElement) => [v.muted, v.loop]), [true, false]);
+  assert.equal(await moving.getByText('발사 약 두 시간 전에 나온 스테이크 아침').isVisible(), true, '첫 장면의 근거는 읽는 동안 남는다');
+  await moving.getByText('그런데 이 사람, 주머니에 샌드위치를 하나 챙겼어요.').waitFor();
+  assert.equal(await moving.getByText('화면에 쓴 자료', {exact: true}).count(), 0, '재생 중에는 대사와 출처만 바뀐다');
+  await button('멈추기').click();
+  await moving.getByText('발사대로 가면서 우주복 주머니에 넣었다').waitFor();
+  await button('이어서 보기').click();
+  await video.evaluate((v: HTMLVideoElement) => { v.currentTime = v.duration - 0.4; });
+  await button('소리와 함께 다시 보기').waitFor();
+  await moving.getByText('처음으로 여섯 번 우주에 간 사람이다').waitFor();
+  await moving.waitForTimeout(400);
+  assert.equal(await video.evaluate((v: HTMLVideoElement) => v.paused && v.ended), true);
+  await button('소리와 함께 다시 보기').click();
+  await button('멈추기').waitFor();
+  assert.equal(await video.evaluate((v: HTMLVideoElement) => v.muted), false);
+  await moving.close();
 });
 
 test('로그인하면 열려던 화면이 나오고, 서버에서 쓸 수 없는 것은 보이지 않는다', async () => {
@@ -70,7 +121,7 @@ test('로그인하면 열려던 화면이 나오고, 서버에서 쓸 수 없는
 test('쓰던 중에 로그인이 끝나면 화면을 덮고, 다시 로그인하면 쓰던 글이 그대로 이어진다', async () => {
   await page.getByLabel('새 영상의 주제').fill('비 오는 날의 기차역');
   await page.keyboard.press('Enter');
-  await screen.ready('어떤 영상을 만들까요?');
+  await screen.ready('주제와 길이를 정해 주세요');
   await page.context().clearCookies();
   await page.getByLabel(/^상세 내용/).fill('로그인이 끝난 뒤에 적은 글');
   await page.getByRole('heading', {name: '다시 로그인해 주세요'}).waitFor();
@@ -83,27 +134,27 @@ test('쓰던 중에 로그인이 끝나면 화면을 덮고, 다시 로그인하
   await page.keyboard.type('!');
   await screen.ready('자동 저장됨');
   await page.reload();
-  await screen.ready('어떤 영상을 만들까요?');
+  await screen.ready('주제와 길이를 정해 주세요');
   assert.equal(await page.getByLabel(/^상세 내용/).inputValue(), '로그인이 끝난 뒤에 적은 글!');
   expected();
 });
 
 test('로그아웃하면 뒤로 가도 아무것도 보이지 않고, 여러 번 틀리면 기다리게 한다', async () => {
   await page.goto(`${URL_}/settings#login`);
-  await screen.button('모든 기기에서 로그아웃').click();
+  await page.locator('main').getByRole('button', {name: '모든 기기에서 로그아웃'}).click();
   await screen.look('logout-all');
   await screen.button('취소').click();
   // 디스크가 가득 차도 로그아웃되고, 적지 못한 것을 알린다
   fs.writeFileSync(`${dir}/full.txt`, '');
-  await screen.button('로그아웃').click();
+  await page.locator('main').getByRole('button', {name: '로그아웃', exact: true}).click();
   await screen.ready('로그아웃했지만 서버에 기록하지 못했습니다');
   await screen.look('logout-unsaved');
   fs.rmSync(`${dir}/full.txt`);
   await enter(PASSWORD);
   await page.getByRole('heading', {name: '내 영상'}).waitFor();
   await page.goto(`${URL_}/settings#login`);
-  await screen.button('로그아웃').click();
-  await page.getByRole('heading', {name: '로그인', exact: true}).waitFor();
+  await page.locator('main').getByRole('button', {name: '로그아웃', exact: true}).click();
+  await page.getByRole('form', {name: '로그인'}).waitFor();
   await page.locator('#password').waitFor();
   await page.goBack();
   await page.locator('#password').waitFor();

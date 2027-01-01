@@ -2,28 +2,34 @@ import fs from 'node:fs';
 import path from 'node:path';
 import {MAKERS, SPEAKERS} from '../models.ts';
 import {UsageLine, VERSION} from '../schema.ts';
-import {DATA, listTrash} from './files.ts';
+import {account} from './account.ts';
+import {listTrash} from './files.ts';
 
 /** 사용량 기록. 한 번에 한 줄을 더하고 고치지 않는다. 영상을 지워도 남는다 */
-const FILE = path.join(DATA, 'usage.jsonl');
+const fileOf = () => path.join(account().dir, 'usage.jsonl');
 
 export function record(line: Omit<UsageLine, 'v' | 'at'>) {
-  fs.mkdirSync(DATA, {recursive: true});
+  const file = fileOf();
+  fs.mkdirSync(path.dirname(file), {recursive: true});
   // 쓰다 꺼져 줄이 끊겼으면 다음 줄까지 버리지 않게 줄을 바꾸고 쓴다
-  const old = fs.existsSync(FILE) ? fs.readFileSync(FILE) : Buffer.alloc(0), cut = old.length > 0 && old.at(-1) !== 10;
-  fs.appendFileSync(FILE, `${cut ? '\n' : ''}${JSON.stringify({v: VERSION, at: new Date().toISOString(), ...line})}\n`, {flush: true});
+  const old = fs.existsSync(file) ? fs.readFileSync(file) : Buffer.alloc(0), cut = old.length > 0 && old.at(-1) !== 10;
+  fs.appendFileSync(file, `${cut ? '\n' : ''}${JSON.stringify({v: VERSION, at: new Date().toISOString(), ...line})}\n`, {flush: true});
 }
 
 /** 같은 작업(ref)을 다시 적은 줄은 마지막 것만 센다. 때와 차례는 처음 시킨 때다. 요금이 나가지 않은 것으로 끝나면 0회라 뺀다 */
 function readAll(): UsageLine[] {
-  if (!fs.existsSync(FILE)) return [];
-  const lines = fs.readFileSync(FILE, 'utf8').split('\n').flatMap((text) => {
+  const file = fileOf();
+  if (!fs.existsSync(file)) return [];
+  const lines = fs.readFileSync(file, 'utf8').split('\n').flatMap((text) => {
     try { return [UsageLine.parse(JSON.parse(text))]; } catch { return []; }
   });
   const all = new Map<unknown, UsageLine>();
   for (const l of lines) { const key = l.ref === undefined ? l : `${l.project} ${l.ref}`, first = all.get(key); all.set(key, first ? {...l, at: first.at} : l); }
   return [...all.values()].filter((l) => l.ref === undefined || l.count > 0);
 }
+
+/** 오늘 이 도구로 한 횟수. 하루는 서버의 시각으로 자정부터다 */
+export const countToday = (tool: UsageLine['tool']) => { const from = new Date().setHours(0, 0, 0, 0); return readAll().filter((l) => l.tool === tool && Date.parse(l.at) >= from).reduce((n, l) => n + l.count, 0); };
 
 export const monthOf = (at: string | Date) => {
   const d = new Date(at);

@@ -29,6 +29,7 @@ export async function startDub(t: Tools) {
 
 export function Dub({line, at}: {line: Line; at: number}) {
   const t = useCurrent(), {view, job, voice} = t.data, own = t.project.voice, name = useVoiceName()(own), takes = voice.lines.find((v) => v.line_id === line.id), any = view.lines.some((l) => l.voice !== 'none'), [choosing, setChoosing] = useState(false);
+  if (t.running === 'dub' && job?.ahead != null) return <div className={part.scroll}><Notice icon="clock" title={`앞에 ${job.ahead}명이 있습니다`}>서버는 더빙과 영상 만들기를 한 번에 하나씩 합니다. 차례가 되면 저절로 시작합니다. 창을 닫아도 차례는 그대로입니다.</Notice></div>;
   if (t.running === 'dub') return <div className={part.scroll}><Notice title={own.mine ? `“${name}” 목소리로 더빙하는 중입니다` : `${name}로 더빙하는 중입니다`}>음성 길이에 맞춰 장면의 길이가 정해집니다.<div className={part.progress}><i style={{width: `${job?.step === '더빙' && job.total ? (job.done / job.total) * 100 : 0}%`}} /></div>{job?.step === '더빙' ? `문장 ${job.done}/${job.total} 완료` : `${job?.step} 중`}</Notice></div>;
   if (!any || choosing) return (
     <div className={part.scroll}>

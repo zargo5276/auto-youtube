@@ -1,8 +1,8 @@
-import {flushSync} from 'react-dom';
 import {Redirect, Route, Router, Switch, type AroundNavHandler} from 'wouter';
 import {useOnline} from './api.ts';
 import css from './frame.module.css';
 import {leaving} from './leave.ts';
+import {moveTo} from './morph.ts';
 import {Home} from './pages/Home.tsx';
 import {NewTemplate} from './pages/NewTemplate.tsx';
 import {Project} from './pages/Project.tsx';
@@ -15,9 +15,7 @@ import {Notice, Toast} from './ui.tsx';
 
 /** 화면이 바뀔 때 왼쪽 메뉴와 위쪽 줄이 제자리에서 이어지게 한다 */
 const aroundNav: AroundNavHandler = (navigate, to, options) => leaving(() => {
-  if (matchMedia('(prefers-reduced-motion:reduce)').matches) return navigate(to, options);
-  // 넘어가는 중에 또 누르면 앞의 움직임은 건너뛴다. 그때 나오는 알림은 오류가 아니다
-  document.startViewTransition(() => flushSync(() => navigate(to, options))).ready.catch(() => {});
+  moveTo(() => navigate(to, options));
 });
 
 export const App = () => (

@@ -15,15 +15,18 @@
 .column h3>:first-child{overflow:hidden;text-overflow:ellipsis}
 .column h3::after{content:"";height:1px;flex:1;background:var(--scroll);min-width:8px}
 .column .on::after{margin-left:-12px}
-.cell{width:100%;border:0;background:var(--work);padding:0;text-align:left;border-radius:5px;overflow:hidden;display:block;min-width:0;position:relative}
+.cell{width:100%;border:0;background:var(--work);padding:0;text-align:left;border-radius:6px;overflow:hidden;display:block;min-width:0;position:relative}
 button.cell:hover{box-shadow:0 0 0 4px var(--ink)}
 .cell p{padding:7px 10px 0;border-bottom:9px solid transparent;line-height:1.4;min-height:55px;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
-.flag{box-shadow:0 0 0 3px var(--ask-line)}
+.flag{box-shadow:0 0 0 2px var(--ask-line)}
 .missing{box-shadow:0 0 0 3px var(--bad)}
 .current{box-shadow:0 0 0 4px var(--pri)}
 .picture{position:relative;display:block}
 .picture>:first-child{border-radius:0}
 .picture img{object-position:50% 40%}
+/* 찾은 그림이 제자리에서 나타난다 */
+.filling .picture img{animation:found .3s var(--in)}
+@keyframes found{from{opacity:0}}
 .tall>:first-child{aspect-ratio:9/16}
 .none{display:grid;place-items:center;width:100%;aspect-ratio:16/9;background:var(--planned);border:1px dashed var(--planned-line);color:var(--planned-ink)}
 .top,.bottom{position:absolute;display:flex;gap:4px}
@@ -31,15 +34,15 @@ button.cell:hover{box-shadow:0 0 0 4px var(--ink)}
 .bottom{right:5px;bottom:5px}
 .tiny .cells{gap:4px}
 .mark{display:none}
-.tiny .mark{position:absolute;left:2px;top:2px;width:16px;height:16px;border-radius:2px;background:var(--ask-line);color:var(--on-dark);display:grid;place-items:center}
+.tiny .mark{position:absolute;left:2px;top:2px;width:16px;height:16px;border-radius:3px;background:var(--ask-line);color:var(--on-dark);display:grid;place-items:center}
 .mark svg{width:12px;height:12px;stroke-width:2}
 .missing .mark{background:var(--bad)}
 .tiny .cell p,.tiny .top,.tiny .bottom{display:none}
-.tiny .cell{border-radius:2px}
+.tiny .cell{border-radius:3px}
 .tiny h3{padding:9px 0 5px}
 .log{list-style:none;padding:0;margin-top:10px}
 .log li{display:grid;grid-template-columns:20px minmax(0,1fr);gap:9px;padding:8px 0;border-bottom:1px solid var(--line);overflow-wrap:anywhere}
-.log svg{width:16px;height:16px;margin-top:2px;color:var(--pri)}
+.log svg{width:16px;height:16px;margin-top:2px;color:var(--sub)}
 .check{display:grid;grid-template-columns:76px minmax(0,1fr);gap:12px;align-items:start;border:0;background:none;text-align:left;padding:7px 8px;border-radius:6px;margin:0 -8px;width:calc(100% + 16px)}
 .check:hover{background:var(--hov)}
 .check b,.check b+span{display:block}

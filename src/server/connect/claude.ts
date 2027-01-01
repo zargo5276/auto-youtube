@@ -4,6 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import {z} from 'zod';
 import {TASKS, type Task} from '../../ai/forms.ts';
+import {isOwner} from '../account.ts';
 import {AppError, ROOT, SERVER_MODE} from '../files.ts';
 import {record} from '../usage.ts';
 
@@ -71,10 +72,11 @@ async function login(): Promise<Login> {
 /** limits가 null이면 "확인할 수 없음"이다. 0%로 보이지 않게 한다 */
 export type Plan = {at: string; login: Login; limits: {kind: string; model: string | null; percent: number; resets_at: string | null}[] | null; extra: boolean | null};
 let plan: Plan | null = null, reading: Promise<Plan> | null = null;
-export const lastPlan = () => plan;
+/** 구독은 운영자의 것이다. 회원에게는 쓴 비율도 알리지 않는다 */
+export const lastPlan = () => (isOwner() ? plan : null);
 
 /** 계정 전체의 구독 비율. 저장하지 않고 읽은 시각과 함께 기억한다 */
-export const refreshPlan = () => (reading ??= readPlan().then((p) => (plan = p)).finally(() => (reading = null)));
+export const refreshPlan = (): Promise<Plan> => (!isOwner() ? Promise.resolve({at: new Date().toISOString(), login: 'missing', limits: null, extra: null}) : reading ??= readPlan().then((p) => (plan = p)).finally(() => (reading = null)));
 async function readPlan(): Promise<Plan> {
   const at = new Date().toISOString(), unknown = {at, limits: null, extra: null};
   const state = await login();
@@ -115,6 +117,8 @@ const LOGIN_ERROR: Record<Exclude<Login, 'ok'>, [string, string]> = {
 const NO_PLAN = ['서버에는 Claude 구독이 연결되어 있지 않습니다', '설정의 글 AI에서 Gemini 같은 다른 AI를 골라 주세요.'] as const;
 /** 켜 둔 사이에 로그인이 바뀔 수 있어 부르기 전마다 본다. 0.4초 걸리고 모델은 부르지 않는다 */
 export async function assertPlan() {
+  // 서버에 운영자의 구독이 로그인되어 있어도 회원의 일을 시키지 않는다
+  if (!isOwner()) throw new AppError('not_ready', ...NO_PLAN);
   const state = await login();
   if (state !== 'ok') { const [message, next] = SERVER_MODE ? NO_PLAN : LOGIN_ERROR[state]; throw new AppError('not_ready', message, next); }
 }

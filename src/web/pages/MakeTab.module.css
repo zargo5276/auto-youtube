@@ -8,7 +8,7 @@
 .text{height:216px;overflow:auto;font-size:13px}
 .note{font-size:13px;color:var(--warn-ink);margin-top:6px}
 .way{display:grid;gap:10px;border-top:1px solid var(--line);padding-top:14px}
-.drop{display:flex;align-items:center;gap:12px;border:1.5px dashed var(--edge);border-radius:8px;padding:16px;background:var(--work);text-align:left;width:100%}
+.drop{display:flex;align-items:center;gap:12px;border:1.5px dashed var(--edge);border-radius:6px;padding:16px;background:var(--work);text-align:left;width:100%}
 .drop:hover:not(:disabled){border-color:var(--pri);background:var(--soft)}
 .drop>span:last-child>*{display:block}
 .tool{width:160px}

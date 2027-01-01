@@ -110,7 +110,7 @@ function Words({s}: {s: Kept}) {
   return (
     <div className={css.form}>
       <label className={part.field}><b>{draft ? '말로 더 고치기' : '원하는 느낌'}</b><textarea className={ui.input} rows={4} maxLength={LIMITS.request} aria-label={draft ? '고칠 내용' : '원하는 느낌'} placeholder={draft ? '예: 자막을 조금 더 크게, 배경은 더 진하게' : '예: 옛날 신문 느낌, 자막은 아래 검은 띠로'} value={text} onChange={(x) => set({text: x.target.value})} onKeyDown={(x) => { if (x.key === 'Enter' && !x.shiftKey && !x.nativeEvent.isComposing) { x.preventDefault(); send(); } }} /></label>
-      <div className={css.row}><Button look={draft ? undefined : 'primary'} disabled={!ok} onClick={send}>{draft ? '고치기' : made ? '이 말로 다시 요청' : '후보 3개 만들기'}</Button>{busy && <><Spinner /><span className={ui.s}>{draft ? '고치는 중' : '후보를 만드는 중'}</span></>}</div>
+      <div className={css.row}><Button look={draft ? undefined : 'primary'} disabled={!ok} onClick={send}>{draft ? '고치기' : made ? '이 말로 다시 요청' : '후보 3개 만들기'}</Button>{busy && <><Spinner told /><span className={ui.s}>{draft ? '고치는 중' : '후보를 만드는 중'}</span></>}</div>
       {!draft && made && <Button size="small" icon="redo" disabled={busy} onClick={() => ask(made.request)}>같은 말로 다른 후보 3개</Button>}
       {draft && s.told && <Notice title="알려 드립니다">{s.told}</Notice>}
       <p className={ui.s}>{note}</p>
@@ -219,7 +219,7 @@ function Youtube({s: {link, from, minutes, watching, failed, tube, view, drafts:
       {bad && <p className={css.wrong} role="alert"><b>{bad.message}.</b> {bad.next}</p>}
       <label className={part.field}><b>볼 구간의 시작</b><span className={css.row}><input className={ui.input} style={{width: 84}} type="number" min={0} max={LIMITS.tubeStart} disabled={busy} value={from} onChange={(x) => set({from: Math.min(LIMITS.tubeStart, Math.max(0, Math.round(Number(x.target.value) || 0)))})} />분부터</span></label>
       <div className={part.field}><b>볼 길이</b><Segmented label="볼 길이" value={minutes} options={WATCH.map((n) => ({value: n, text: `${n}분`}))} onChange={(n) => set({minutes: n})} /></div>
-      <div className={css.row}>{busy ? <><Button onClick={() => { watching.abort(); set({watching: null}); }}>취소</Button><Spinner /><span className={ui.s}>영상을 보는 중. 1~3분 걸립니다</span></> : <Button look="primary" disabled={!typed || bad !== null || !keys} onClick={start}>영상 분석</Button>}</div>
+      <div className={css.row}>{busy ? <><Button onClick={() => { watching.abort(); set({watching: null}); }}>취소</Button><Spinner told /><span className={ui.s}>영상을 보는 중. 1~3분 걸립니다</span></> : <Button look="primary" disabled={!typed || bad !== null || !keys} onClick={start}>영상 분석</Button>}</div>
       {failed && <><Notice tone="bad" icon="warn" title={failed.message}>{failed.next}</Notice>{others}</>}
       <p className={ui.s}>공개 영상만 볼 수 있습니다. 주소와 제목을 Google의 Gemini 무료에 보내며, 추가 비용은 없습니다. 도입을 배우려면 0분부터 보세요.</p>
       <p className={ui.s}>모양은 자리, 리듬, 색감만 참고하고 로고, 인물, 그림은 가져오지 않습니다. 배울 점은 AI가 방법만 요약하게 하고 따옴표로 옮긴 말은 뺍니다. 그래도 영상의 표현이 섞일 수 있으니 읽어 보고 골라 주세요.</p>

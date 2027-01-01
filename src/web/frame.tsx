@@ -6,10 +6,14 @@ import css from './frame.module.css';
 import mark from './mark.svg';
 import {PlanMeters} from './pages/PlanMeters.tsx';
 import {KeysDialog} from './keys.tsx';
-import {canPlay, Remaining} from './board.tsx';
+import {canPlay, mediaOf, Remaining} from './board.tsx';
 import {CommonStrip, Slot, type StripUse} from './monitor.tsx';
+import type {JobKind} from '../schema.ts';
+import {usePhone} from './media.ts';
 import {useCurrent, type Page} from './project.tsx';
-import {HERE, SITE} from './site.ts';
+import {HERE, SITE, useSigned} from './site.ts';
+import {Me} from './account.tsx';
+import {isTour, TourBar, viewOnly} from './tour.tsx';
 import {useTitle} from './title.ts';
 import {Button, clock, cx, Dialog, formatName, Icon, IconButton, timeText, tokens, ui, type IconName} from './ui.tsx';
 
@@ -23,15 +27,20 @@ const MENU: {name: string; icon: IconName; to?: string}[] = [
   {name: '설정', icon: 'gear', to: '/settings'},
 ];
 
+/** 좁은 화면에서는 메뉴를 접어 두고, 화면을 옮기면 다시 접는다 */
 function Side({compact}: {compact?: boolean}) {
-  const [here] = useLocation(), [keys, setKeys] = useState(false);
+  const [here] = useLocation(), [keys, setKeys] = useState(false), [open, setOpen] = useState(false), signed = useSigned();
+  useEffect(() => setOpen(false), [here]);
   return (
-    <nav className={css.side} aria-label="주 메뉴">
+    <nav className={cx(css.side, open && css.opened)} aria-label="주 메뉴">
       <Link href="/" className={css.brand} aria-label="영상 작업실, 처음으로"><img src={mark} alt="" /><span>영상 작업실</span></Link>
-      {MENU.map(({name, icon, to}) => to
+      <button type="button" className={css.burger} aria-expanded={open} onClick={() => setOpen(!open)}><Icon name={open ? 'x' : 'menu'} />{open ? '메뉴 닫기' : '메뉴 열기'}</button>
+      {/* 로그인하지 않고 예시를 둘러볼 때는 갈 수 있는 곳만 둔다 */}
+      {(signed ? MENU : [{name: '처음으로', icon: 'film', to: '/'} as const]).map(({name, icon, to}) => to
         ? <Link key={name} href={to} className={css.nav} aria-current={here === to ? 'page' : undefined} aria-label={name} title={compact ? name : undefined}><Icon name={icon} /><span>{name}</span></Link>
         : <span key={name} className={css.nav} role="link" aria-disabled="true" aria-label={`${name}, 준비 중`} title={compact ? `${name} (준비 중)` : undefined}><Icon name={icon} /><span>{name}</span><small>준비 중</small></span>)}
       {compact && <><span className={css.spare} /><button type="button" className={css.nav} aria-label="단축키" title="단축키" onClick={() => setKeys(true)}><Icon name="keys" /></button></>}
+      {SITE && signed && <Me compact={compact} />}
       {keys && <KeysDialog onClose={() => setKeys(false)} />}
     </nav>
   );
@@ -45,6 +54,18 @@ export function HomeFrame({title, action, children}: {title: string; action?: Re
 const lengthName = (seconds: number) => (seconds % 60 ? `${seconds}초` : `${seconds / 60}분`);
 
 const PAGES: Record<Page, string> = {topic: '주제', brief: '세부 정하기', directions: '이야기 방향', outline: '구성', script: '대본', ask: '자료 요청', check: '검색 내용 확인', compare: '바뀔 장면', scenes: '장면', material: '장면별 자료', edit: '편집', play: '전체 미리보기', done: '완성', shorts: '쇼츠로 바꾸기'};
+
+/** 브라우저 탭에 적는 지금 하는 일 */
+const RUNNING: Record<JobKind, string> = {research: '조사 중', more: '조사 중', outline: '구성 만드는 중', script: '대본 쓰는 중', facts: '사실 확인 중', dub: '더빙 중', refine: '검색어 만드는 중', compare: '바뀔 장면 찾는 중', find: '자료 찾는 중', render: '영상 만드는 중'};
+
+/** 끝낸 단계가 늘어난 때. 단계마다 틀을 새로 그리므로 화면 밖에 적어 둔다 */
+let passed = {id: '', count: 0, from: 0, at: 0};
+/** 방금 끝낸 단계인가. 그 체크만 한 번 그린다 */
+function newly(id: string, count: number, i: number) {
+  if (passed.id !== id) passed = {id, count, from: count, at: 0};
+  else if (passed.count !== count) passed = {id, count, from: passed.count, at: Date.now()};
+  return i >= passed.from && Date.now() - passed.at < 600;
+}
 
 /** 아래 구역의 높이를 재어 알림이 그 위에 뜨게 한다. 타임라인의 높이는 단계와 창의 크기마다 다르다 */
 function useStripHeight() {
@@ -60,8 +81,18 @@ function useStripHeight() {
 export function ProjectFrame({action, strip, plan, at: scene, onPick, quiet, children}: StripUse & {/** 멈춘 까닭을 화면이 직접 보인다 */ quiet?: boolean; action?: ReactNode; /** 재생 화면이 있는 단계가 제 화면에 이은 타임라인. 없으면 모든 단계가 같은 것을 쓴다 */ strip?: ReactNode; children: ReactNode}) {
   const [slot, setSlot] = useState<HTMLElement | null>(null), monitor = useMemo(() => ({slot, setSlot}), [slot]);
   const t = useCurrent(), {project, state, script} = t.data, at = ['done', 'shorts'].includes(t.page) ? 4 : ['edit', 'play'].includes(t.page) ? 3 : ['ask', 'check', 'compare', 'scenes', 'material'].includes(t.page) ? 2 : t.page === 'script' ? 1 : 0, far = {topic: 0, script: 1, scenes: 2, edit: 3, done: 4}[state.step];
-  const bottom = useStripHeight();
-  useTitle(PAGES[t.page], t.data.project.title);
+  const bottom = useStripHeight(), tour = isTour(t.id), main = useRef<HTMLElement>(null);
+  // 예시 영상의 글 칸은 읽고 선택할 수만 있다
+  useEffect(() => {
+    const el = main.current!, stop = (e: Event) => { e.preventDefault(); viewOnly(); };
+    if (!tour) return;
+    el.addEventListener('beforeinput', stop, true);
+    return () => el.removeEventListener('beforeinput', stop, true);
+  }, [tour]);
+  // 몇 분씩 걸리는 일은 다른 탭에서도 끝났는지 보이게 이름 앞에 적는다
+  const {job} = t.data, doing = t.running && RUNNING[t.running];
+  useTitle(doing ? `${doing}${t.running === 'render' && job?.total ? ` ${Math.round((job.done / job.total) * 100)}%` : ''}` : '', PAGES[t.page], t.data.project.title);
+  const phone = usePhone(), here = !phone || t.page === 'done' || t.page === 'topic';
   // 글 칸 안에서는 브라우저의 되돌리기를 쓴다
   useEffect(() => {
     const key = (e: KeyboardEvent) => {
@@ -84,14 +115,15 @@ export function ProjectFrame({action, strip, plan, at: scene, onPick, quiet, chi
     {name: '편집', note: t.page === 'play' ? '미리보기' : far === 3 || (far === 4 && at === 3 && state.status !== 'done') ? state.stage : far > 3 ? t.data.edit.template?.name ?? '직접 정한 모양' : '시작 전', to: t.page === 'edit' || !canPlay(t.data) || t.running === 'find' ? null : 'edit'},
     {name: '완성', note: far < 4 ? '시작 전' : t.running === 'render' ? '제작 중' : state.status === 'stopped' ? '멈춤' : state.status === 'done' ? '완료' : '다시 만들기 필요', to: far < 4 || t.page === 'done' ? null : 'done'},
   ];
+  const isDone = (i: number) => i < at || (at > 0 && (i < far || (i === 4 && state.status === 'done'))), count = steps.filter((_, i) => isDone(i)).length;
   return (
     <Slot value={monitor}><div className={cx(css.app, css.project)}>
       <Side compact />
       <header className={css.top}>
-        <div className={css.title}><b>{t.project.title}</b><span>{{saved: '자동 저장됨', saving: '저장 중', failed: '저장하지 못함'}[t.saving]}</span></div>
+        <div className={css.title}><b>{t.project.title}</b><span>{tour ? '예시, 보기 전용' : {saved: '자동 저장됨', saving: '저장 중', failed: '저장하지 못함'}[t.saving]}</span></div>
         <ol className={css.steps} aria-label="제작 단계">
           {steps.map(({name, note, to}, i) => {
-            const done = i < at || (at > 0 && (i < far || (i === 4 && state.status === 'done'))), inside = <><em>{done ? <Icon name="check" /> : i + 1}</em><span><b>{name}</b><span>{note}</span></span></>;
+            const done = isDone(i), inside = <><em className={done && newly(t.id, count, i) ? css.drawn : undefined}>{done ? <Icon name="check" /> : i + 1}</em><span><b>{name}</b><span>{note}</span></span></>;
             return <li key={name} className={done ? css.done : undefined}>{to
               ? <button type="button" className={done ? css.done : undefined} aria-current={i === at ? 'step' : undefined} title={i === at ? `${name} 처음으로` : undefined} onClick={() => t.go(to)}>{inside}</button>
               : <div aria-current={i === at ? 'step' : undefined}>{inside}</div>}</li>;
@@ -100,13 +132,27 @@ export function ProjectFrame({action, strip, plan, at: scene, onPick, quiet, chi
         <div className={css.tools}>
           <IconButton icon="undo" label="되돌리기 Ctrl+Z" disabled={!t.canUndo} onClick={t.undo} />
           <IconButton icon="redo" label="다시 실행 Ctrl+Y" disabled={!t.canRedo} onClick={t.redo} />
-          <Cost />
+          {!tour && <Cost />}
         </div>
-        {action}
+        {here && !tour && action}
       </header>
-      <main className={css.main}>{!quiet && <Stopped />}{children}</main>
-      <footer ref={bottom} className={css.strip}><Remaining />{strip ?? <CommonStrip plan={plan} at={scene} onPick={onPick} />}</footer>
+      <main className={cx(css.main, tour && css.touring)} ref={main}>{tour && <TourBar page={t.page} />}{!quiet && !tour && <Stopped />}{here ? children : <OnPc />}</main>
+      <footer ref={bottom} className={css.strip}>{here && !(phone && t.page === 'topic') && <>{!phone && !tour && <Remaining />}{strip ?? <CommonStrip plan={plan} at={scene} onPick={onPick} />}</>}</footer>
     </div></Slot>
+  );
+}
+
+/** 휴대전화에서는 만들던 것을 보기만 한다 */
+function OnPc() {
+  const t = useCurrent(), {data} = t, {film, state} = data, first = data.view.board.map((row) => mediaOf(data, row).picked).find((m) => m?.thumb);
+  return (
+    <div className={css.onpc}>
+      {film ? <video controls playsInline preload="metadata" src={`/api/media/${t.id}/film/mp4?v=${encodeURIComponent(film.made)}`} /> : first && <img src={`/api/media/${t.id}/thumb/${first.id}`} alt="" />}
+      <h1>{PAGES[t.page]} 화면은 PC에서 열어 주세요</h1>
+      <p>지금 상태는 “{state.stage}”입니다. 만든 내용은 저장되어 있고, PC에서 열면 그대로 이어집니다.</p>
+      {data.view.board.length > 0 && <ol>{data.view.board.map((row) => <li key={row.id}><span>{clock(row.start)}</span>{row.text}</li>)}</ol>}
+      <div>{film && <Button look="primary" size="large" onClick={() => t.go('done')}>완성 화면 보기</Button>}<Link href="/">내 영상으로 돌아가기</Link></div>
+    </div>
   );
 }
 
@@ -126,12 +172,12 @@ function Stopped() {
 }
 
 function Cost() {
-  const {data: {usage}} = useCurrent(), [open, setOpen] = useState(false), [, go] = useLocation(), plan = usePlan().data, ai = useSettings().data?.settings.ai, needed = !ai || usesClaude(ai);
+  const {data: {usage}} = useCurrent(), [open, setOpen] = useState(false), [, go] = useLocation(), plan = usePlan().data, ai = useSettings().data?.settings.ai, needed = !SITE && (!ai || usesClaude(ai));
   const now = plan?.limits?.find((l) => l.kind === 'session');
   return (
     <>
       <button type="button" className={css.cost} onClick={() => setOpen(true)} title="사용량 보기">
-        <span>{ai && ai.main.maker !== 'claude' ? nameOf(ai.main) : now ? <>Claude 5시간 <b>{Math.round(now.percent)}%</b></> : plan ? 'Claude 확인 불가' : 'Claude 사용량'}</span>
+        <span>{ai && ai.main.maker !== 'claude' ? nameOf(ai.main) : SITE ? 'AI 선택 전' : now ? <>Claude 5시간 <b>{Math.round(now.percent)}%</b></> : plan ? 'Claude 확인 불가' : 'Claude 사용량'}</span>
         <span>이 영상 <b>{moneyText(usage)}</b></span>
       </button>
       {open && (
@@ -141,7 +187,7 @@ function Cost() {
           {plan ? <PlanMeters plan={plan} needed /> : <p className={ui.s}>아직 확인하지 않았습니다. 전체 사용량 보기를 누르면 확인합니다.</p>}</>}
           <h3 className={ui.label} style={needed ? {marginTop: 18} : undefined}>이 영상</h3>
           <table className={css.bill}><tbody>
-            <tr><td>Claude 호출 {usage.claude.calls}회, {tokens(usage.claude.tokens)}</td><td>구독에 포함</td></tr>
+            {(!SITE || usage.claude.calls > 0) && <tr><td>Claude 호출 {usage.claude.calls}회, {tokens(usage.claude.tokens)}</td><td>구독에 포함</td></tr>}
             {usage.others.map((x) => <tr key={x.maker}><td>{NAME[x.maker]} 호출 {x.calls}회, {tokens(x.tokens)}</td><td>{x.maker === 'gemini' ? '무료' : moneyText(x)}</td></tr>)}
             {usage.speakers.map((x) => <tr key={x.maker}><td>{NAME[x.maker]} 음성 {x.calls}개, {x.chars.toLocaleString('ko')}자</td><td>{moneyText(x)}</td></tr>)}
             {usage.web > 0 && <tr><td>Tavily 웹 검색 {usage.web}회</td><td>무료 횟수에 포함</td></tr>}

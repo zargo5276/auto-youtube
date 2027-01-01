@@ -2,13 +2,15 @@ import {serve} from '@hono/node-server';
 import fs from 'node:fs';
 import {setTimeout as wait} from 'node:timers/promises';
 import {createApp, SERVER} from '../src/server/app.ts';
-import {clearTemp, DATA} from '../src/server/files.ts';
+import {DATA} from '../src/server/files.ts';
 import {closeDown} from '../src/server/close.ts';
 import {limits} from '../src/server/film.ts';
 import {makeLogin} from '../src/server/login.ts';
 import {siteOf} from '../src/server/site.ts';
-import {markInterrupted, type Runner} from '../src/server/jobs.ts';
-import {clearHalfVoices, waits} from '../src/server/my-voices.ts';
+import {tidy} from '../src/server/tidy.ts';
+import {useVault} from '../src/server/vault.ts';
+import type {Runner} from '../src/server/jobs.ts';
+import {waits} from '../src/server/my-voices.ts';
 import {local} from '../src/server/connect/custom.ts';
 import {hosts} from '../src/server/connect/reply.ts';
 import {useFakeWeb} from './fake-web.ts';
@@ -51,15 +53,25 @@ fs.renameSync = (from, to) => {
   rename(from, to);
 };
 const site = siteOf({...process.env, PORT: String(port)});
+/** 가짜 Google. 화면 시험이 Google에서 돌아올 때의 code에 누구인지를 적어 온다 (screens-google.ts) */
+async function googleDoor() {
+  const {url, secret, google, keys} = site!, before = globalThis.fetch;
+  useVault(keys);
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    if (!String(input instanceof Request ? input.url : input).startsWith('https://oauth2.googleapis.com/token')) return before(input, init);
+    const code = new URLSearchParams(String(init?.body ?? await (input as Request).text())).get('code')!, now = Math.floor(Date.now() / 1000), claims = {iss: 'https://accounts.google.com', aud: google!.id, email_verified: true, hd: 'example.com', iat: now, exp: now + 3600, ...JSON.parse(Buffer.from(code, 'base64url').toString('utf8'))};
+    return Response.json({access_token: 'x', expires_in: 3600, token_type: 'Bearer', scope: 'openid email profile', id_token: ['{"alg":"RS256","kid":"k"}', JSON.stringify(claims), 'x'].map((x) => Buffer.from(x).toString('base64url')).join('.')});
+  }) as typeof fetch;
+  return (await import('../src/server/auth.ts')).makeGoogleLogin({origin: url!.origin, secret, google: google!}, `${DATA}/auth.db`);
+}
+const login = !site ? null : site.google ? await googleDoor() : makeLogin({hash: site.hash, secret: site.secret}, `${DATA}/login.json`);
 const app = createApp({
-  ports: [port], ...(site && {site: {url: site.url, port, login: makeLogin(site, `${DATA}/login.json`)}}),
+  ports: [port], ...(site && {site: {url: site.url, port, login: login!}}),
   ...(!site && {openFolder: (dir: string) => fs.appendFileSync(`${DATA}/opened.txt`, `${dir}\n`)}),
   jobs: fs.existsSync(`${process.env.TEMP}/slow.txt`) ? {research: forever} : {},
 });
 const server = serve({serverOptions: SERVER, fetch: app.fetch, hostname: '127.0.0.1', port}, () => {
-  clearTemp();
-  clearHalfVoices();
-  markInterrupted();
+  tidy(login?.drop);
   console.log('ready');
 });
 // 윈도에서는 끄라는 신호(SIGTERM)를 보낼 수 없어, 신호를 받은 뒤에 하는 일을 글로 시킨다

@@ -7,16 +7,18 @@ import type {ReadableStream} from 'node:stream/web';
 import {LIMITS} from '../look.ts';
 import type {Edit, FilmFile, Sound, SoundInfo, Sounds} from '../schema.ts';
 import {isBasic, refusal} from '../sound.ts';
-import {ff} from './ffmpeg.ts';
+import {ff, TooSlow} from './ffmpeg.ts';
 import {AppError, editPart, isFull, projectDir, readEdit, readFilm, readPart, rename, writeJson} from './files.ts';
 import {integrated, loudest, measureWav} from './loudness.ts';
-import {kindOf, nextId} from './media.ts';
+import {kindOf, limits, nextId} from './media.ts';
 import {soundFile} from './mix.ts';
 import {soundCredit} from './view.ts';
 
 /** 이용자가 올린 음악과 효과음. 표는 sounds.json, 파일은 sounds 폴더에 있다 */
 
 const MB = 1024 * 1024, minutes = (s: number) => (s >= 60 ? `${Math.floor(s / 60)}분${s % 60 ? ` ${s % 60}초` : ''}` : `${s}초`);
+/** 정한 시간 안에 읽지 못한 파일. 일부러 오래 걸리게 만든 것일 수 있다 */
+export const tooSlow = () => new AppError('bad_file', '파일을 읽는 데 너무 오래 걸려 멈췄습니다', '짧게 자르거나 다른 형식으로 저장해 다시 넣어 주세요.');
 const notSound = () => new AppError('bad_file', '사용할 수 없는 소리 파일입니다', 'MP3, M4A, AAC, WAV, OGG 파일을 넣어 주세요.');
 
 /** 이름이나 보낸 쪽의 말이 아니라 파일의 앞부분으로 종류를 정한다. 재생 목록처럼 다른 파일을 가리키는 것은 여기에 없어 거절된다 */
@@ -33,10 +35,10 @@ export function soundKind(head: Buffer): 'mp3' | 'aac' | 'm4a' | 'wav' | 'ogg' |
 
 type Probe = {streams?: {codec_type?: string; disposition?: {attached_pic?: number}}[]; format?: {duration?: string}};
 /** 받는 대로 쓰고, 넘치면 바로 멈춘다 */
-export async function receive(body: ReadableStream<Uint8Array>, file: string, most: number) {
+export async function receive(body: ReadableStream<Uint8Array>, file: string, most: number, /** 이용자가 창을 닫아 전송이 끊겼는가 */ signal?: AbortSignal) {
   let size = 0;
   const limit = new Transform({transform(chunk: Buffer, _, next) { size += chunk.length; next(size > most * MB ? new AppError('bad_file', '파일이 너무 큽니다', `${most}MB보다 작은 파일을 넣어 주세요.`) : null, chunk); }});
-  await pipeline(Readable.fromWeb(body), limit, fs.createWriteStream(file));
+  await pipeline(Readable.fromWeb(body), limit, fs.createWriteStream(file), {signal});
   if (!size) throw new AppError('bad_file', '비어 있는 파일입니다', '다른 파일을 넣어 주세요.');
 }
 export const headOf = (file: string) => { const head = Buffer.alloc(16), fd = fs.openSync(file, 'r'); try { fs.readSync(fd, head, 0, 16, 0); } finally { fs.closeSync(fd); } return head; };
@@ -46,13 +48,13 @@ async function hashOf(file: string) { const h = createHash('sha256'); for await 
  * 파일을 끝까지 풀어 본다. 푼 것(48kHz WAV)을 미리보기와 완성본이 함께 읽어 두 곳의 시각이 어긋나지 않는다.
  * MP3는 브라우저와 FFmpeg가 앞의 빈 곳을 다르게 다룬다
  */
-async function decode(from: string, to: string, kind: Sound['kind']) {
+async function decode(from: string, to: string, kind: Sound['kind'], signal?: AbortSignal) {
   const [least, most] = kind === 'music' ? LIMITS.song : LIMITS.effect;
-  const {stdout, stderr} = await ff('ffprobe', ['-v', 'warning', '-show_entries', 'stream=codec_type:stream_disposition=attached_pic:format=duration', '-of', 'json', from]).catch((e: unknown) => { if (isFull(e)) throw e; throw notSound(); }), probe = JSON.parse(stdout) as Probe;
+  const {stdout, stderr} = await ff('ffprobe', ['-v', 'warning', '-show_entries', 'stream=codec_type:stream_disposition=attached_pic:format=duration', '-of', 'json', from], {signal, seconds: limits.probe}).catch((e: unknown) => { signal?.throwIfAborted(); throw isFull(e) ? e : e instanceof TooSlow ? tooSlow() : notSound(); }), probe = JSON.parse(stdout) as Probe;
   // 앨범 그림은 영상이 아니다
   if (!probe.streams?.some((s) => s.codec_type === 'audio') || probe.streams.some((s) => s.codec_type === 'video' && !s.disposition?.attached_pic)) throw notSound();
-  await ff('ffmpeg', ['-y', '-v', 'error', '-i', from, '-map', '0:a:0', '-t', String(most + 1), '-ar', '48000', '-ac', '2', '-c:a', 'pcm_s16le', to]).catch((e: unknown) => { if (isFull(e)) throw e; throw new AppError('bad_file', '파일이 깨져 있어 읽을 수 없습니다', '파일을 다시 받아 넣어 주세요.'); });
-  const {seconds, parts} = await measureWav(to), told = Number(probe.format?.duration);
+  await ff('ffmpeg', ['-y', '-v', 'error', '-i', from, '-map', '0:a:0', '-t', String(most + 1), '-ar', '48000', '-ac', '2', '-c:a', 'pcm_s16le', to], {signal, seconds: limits.sound}).catch((e: unknown) => { signal?.throwIfAborted(); throw isFull(e) ? e : e instanceof TooSlow ? tooSlow() : new AppError('bad_file', '파일이 깨져 있어 읽을 수 없습니다', '파일을 다시 받아 넣어 주세요.'); });
+  const {seconds, parts} = await measureWav(to, signal), told = Number(probe.format?.duration);
   if (seconds > most) throw new AppError('bad_file', `${kind === 'music' ? '음악' : '효과음'}이 너무 깁니다`, `${minutes(most)}까지 넣을 수 있습니다. 잘라서 넣어 주세요.`);
   if (seconds < least) throw new AppError('bad_file', `${kind === 'music' ? '음악' : '효과음'}이 너무 짧습니다`, `${kind === 'music' ? `${least}초보다 긴 음악을` : '소리가 들어 있는 파일을'} 넣어 주세요.`);
   // 길이가 적혀 있지 않은 MP3와 AAC는 앞부분으로 어림한 값이라 끊긴 파일인지 알 수 없다. 막지 않고 알린다
@@ -93,12 +95,12 @@ export async function addSound(project: string, body: ReadableStream<Uint8Array>
   // WAV를 올리면 받은 파일이 .part.wav가 되므로 푼 것의 이름은 달라야 한다
   let named = part;
   try {
-    await receive(body, part, LIMITS.soundSize);
+    await receive(body, part, LIMITS.soundSize, signal);
     const type = soundKind(headOf(part));
     if (!type) throw notSound();
     // ffmpeg는 확장자를 보고 여는 것이 있다
     fs.renameSync(part, named = `${part}.${type}`);
-    const sha = await hashOf(named), {made, unsure} = await decode(named, wav, kind), short = sha.slice(0, 16), file = `${short}-48k.wav`, original = `${short}.${type}`;
+    const sha = await hashOf(named), {made, unsure} = await decode(named, wav, kind, signal), short = sha.slice(0, 16), file = `${short}-48k.wav`, original = `${short}.${type}`;
     signal?.throwIfAborted();
     const last = openTable(project), {edit} = readEdit(project), inUse = [...edit.music, ...edit.effects.map((x) => ({id: x.sound}))];
     let row!: Sound;
@@ -125,18 +127,21 @@ export function patchSound(project: string, id: string, info: Partial<SoundInfo>
   creditFilm(project, soundOf(project, id));
 }
 /** 이용 허락을 보여 주는 파일. 분쟁이 나면 낸다 */
-export async function addProof(project: string, id: string, body: ReadableStream<Uint8Array>) {
+export async function addProof(project: string, id: string, body: ReadableStream<Uint8Array>, signal?: AbortSignal) {
   soundOf(project, id);
   const dir = path.join(projectDir(project), 'sounds'), part = path.join(dir, `${randomBytes(8).toString('hex')}.part`);
   fs.mkdirSync(dir, {recursive: true});
   try {
-    await receive(body, part, LIMITS.proofSize);
+    await receive(body, part, LIMITS.proofSize, signal);
     const bytes = fs.readFileSync(part), picture = kindOf(bytes.subarray(0, 16)), isText = () => { try { return !new TextDecoder('utf-8', {fatal: true}).decode(bytes).includes('\0'); } catch { return false; } };
     const type = picture === 'jpg' || picture === 'png' ? picture : bytes.toString('latin1', 0, 5) === '%PDF-' ? 'pdf' : isText() ? 'txt' : null;
     if (!type) throw new AppError('bad_file', '사용할 수 없는 증명 파일입니다', 'PDF, JPG, PNG, TXT 파일을 넣어 주세요.');
     const name = `proof-${(await hashOf(part)).slice(0, 16)}.${type}`;
     fs.renameSync(part, path.join(dir, name));
     editPart(project, 'sounds', ({sounds}) => ({sounds: sounds.map((s) => (s.id === id ? {...s, proof: name} : s))}));
+  } catch (e) {
+    if (signal?.aborted) throw new AppError('changed', '올리기를 취소했습니다', '증명 파일을 넣지 않았습니다.');
+    throw e;
   } finally {
     fs.rmSync(part, {force: true});
   }

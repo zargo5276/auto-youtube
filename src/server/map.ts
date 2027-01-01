@@ -1,5 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import type {Media} from '../schema.ts';
 import type {MapShape} from '../video/input.ts';
 
 /** 지도 자료(Natural Earth)에서 나라, 주, 도시의 자리와 모양을 찾는다. 출처와 조건은 maps/출처.txt */
@@ -84,3 +85,36 @@ export function shapeOf({highlight, point_at}: {highlight: string; point_at: Lon
   const shapes = all.map((a) => ({on: a === area, rings: a.rings.filter(inView)})).filter((s) => s.rings.length);
   return {shapes, span: [Math.max(wide, 0.5), Math.max(tall, 0.5)]};
 }
+
+/* ───────── 지도 경로 ───────── */
+
+type Ask = {country: string; region: string; place: string; label: string};
+type Stop = {label: string; highlight: string; at: LonLat};
+/** 두 도시 사이가 이보다 가까우면 도시 안의 이동이고(km), 이보다 넓으면 평면 지도의 모양이 크게 틀어진다(도) */
+const NEAR = 30, WIDE = 100, HIGH = 70;
+function distance([a, b]: LonLat, [c, d]: LonLat) {
+  const r = Math.PI / 180, h = Math.sin(((d - b) * r) / 2) ** 2 + Math.cos(b * r) * Math.cos(d * r) * Math.sin(((c - a) * r) / 2) ** 2;
+  return 12742 * Math.asin(Math.sqrt(h));
+}
+/** 출발, 들른 곳, 도착의 자리. 도시를 하나라도 찾지 못하거나 평면 지도로 그릴 수 없는 길이면 null이다 */
+export function locateRoute(asks: Ask[]): Stop[] | null {
+  const stops = asks.flatMap((ask): Stop[] => { const got = ask.place.trim() && ask.label.trim() ? locate({...ask, region_label: ask.label, place_label: ask.label}) : null; return got?.point_at ? [{label: ask.label.trim(), highlight: got.highlight, at: got.point_at}] : []; });
+  if (stops.length !== asks.length || stops.length < 2 || stops.length > 4) return null;
+  const xs = stops.map((s) => s.at[0]), ys = stops.map((s) => s.at[1]);
+  // 날짜선을 넘는 길은 경도의 차이가 크게 나와 여기서 함께 걸린다
+  if (Math.max(...xs) - Math.min(...xs) > WIDE || Math.max(...ys.map(Math.abs)) > HIGH) return null;
+  return stops.slice(1).every((s, i) => distance(stops[i]!.at, s.at) >= NEAR) ? stops : null;
+}
+/** 경로의 지도. 두 끝이 있는 곳과 화면에 들어오는 이웃을 넘긴다. 지금의 국경이라 옛 나라처럼 보이지 않게 땅을 따로 칠하지 않는다 */
+function routeShape(stops: Stop[]): MapShape {
+  const {countries, states} = data(), [l, b, r, t] = boundsOf(stops.map((s) => s.at)), squeeze = Math.cos((((b + t) / 2) * Math.PI) / 180), span: LonLat = [Math.max(r - l, 0.3), Math.max(t - b, 0.3)], reach = Math.max(span[0], span[1] / squeeze) * 2.4;
+  const inView = (ring: LonLat[]) => { const [x, y, x2, y2] = boundsOf(ring); return x < r + reach && x2 > l - reach && y < t + reach && y2 > b - reach; };
+  // 한 나라 안의 길이면 주의 경계까지 그린다
+  const owner = new Set(stops.map((s) => s.highlight.split('/')[0]!)), inside = owner.size === 1 ? states.filter((s) => owner.has(s.country)) : [], all: Area[] = inside.length ? [...countries.filter((c) => !owner.has(c.name)), ...inside] : countries;
+  return {shapes: all.map((a) => ({on: 'country' in a || owner.has(a.name), rings: a.rings.filter(inView)})).filter((s) => s.rings.length), span};
+}
+
+/** 그린 자료가 지도면 화면에 그릴 모양. 지도가 아니거나 모양을 찾지 못하면 undefined다 */
+export const mapOf = ({drawn}: Pick<Media['media'][number], 'drawn'>): MapShape | undefined => (!drawn ? undefined : 'region_at' in drawn ? shapeOf(drawn) : 'stops' in drawn ? routeShape(drawn.stops) : undefined);
+/** 쓰는 자료 가운데 지도의 모양을 번호마다 */
+export const mapsOf = (media: Pick<Media['media'][number], 'id' | 'drawn'>[]): Record<string, MapShape> => Object.fromEntries(media.flatMap((m) => { const shape = mapOf(m); return shape ? [[m.id, shape]] : []; }));

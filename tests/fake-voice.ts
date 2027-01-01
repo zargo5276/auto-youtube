@@ -1,5 +1,6 @@
 import http from 'node:http';
 import type {AddressInfo} from 'node:net';
+import {listenAnywhere} from '../src/server/port.ts';
 
 /** 내 목소리로 읽는 가짜 회사 둘. 길과 양식은 2026-12-31에 공식 문서에서 옮겼다. 진짜 키로 확인한 것은 아니다. 할 답은 plan에 차례로 적고, 비면 잘 된 답을 낸다 */
 export const VOICE_KEYS = {qwen: 'fake-qwen-voice-key-GGG7', elevenlabs: 'sk_fake_eleven_voice_key_HHH8'};
@@ -107,7 +108,7 @@ export async function fakeVoices() {
       return res.end(sound(body.text));
     });
   });
-  await new Promise<void>((ok) => server.listen(0, '127.0.0.1', ok));
+  await listenAnywhere(server, '127.0.0.1');
   const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
   return {got, plan, state, url, hosts: {qwen: url, elevenlabs: url}, close: () => { server.closeAllConnections(); return new Promise<void>((ok) => server.close(() => ok())); }};
 }

@@ -2,6 +2,7 @@ import {useEffect, useRef, useState, type KeyboardEvent} from 'react';
 import {act, read, server} from '../api.ts';
 import {mediaOf} from '../board.tsx';
 import {ProjectFrame, Strip, type Clip} from '../frame.tsx';
+import {isCalm} from '../media.ts';
 import {MonitorSlot} from '../monitor.tsx';
 import {AiNote, Ask, Bones, Planned, part, plannedText, Radio, SourceDialog, Tabs, Thumb, Todo, useDraft} from '../parts.tsx';
 import {useCurrent, type Line, type SentLine, type Tools} from '../project.tsx';
@@ -30,6 +31,9 @@ function groupsOf({script, view}: Tools['data']) {
 export function Script() {
   const t = useCurrent(), {script, view, scenes, reviews} = t.data, writing = t.running === 'script', dubbing = t.running === 'dub';
   const [picked, setPicked] = useState<string | null>(null), [tabState, setTab] = useState<Tab>('why'), [suggestion, setSuggestion] = useState<Suggestion | null>(null), [plain, setPlain] = useState(false), [facts, setFacts] = useState(false);
+  /** 마우스로 고른 문장에만 밑줄을 긋는 움직임을 준다. 방향키로 빠르게 넘길 때는 바로 보인다 */
+  const [drawn, setDrawn] = useState(false), /** AI가 바꾼 문장. 바뀐 낱말을 잠깐 칠해 둔다 */ [changed, setChanged] = useState<{line: string; before: string} | null>(null);
+  useEffect(() => { if (!changed || isCalm()) return; const timer = setTimeout(() => setChanged(null), 2600); return () => clearTimeout(timer); }, [changed]);
   const tab = dubbing ? 'voice' : tabState, at = Math.max(0, script.lines.findIndex((l) => l.id === picked)), line = script.lines[at], groups = groupsOf(t.data);
   const plannedOf = (id: string) => { const s = scenes.scenes.find((x) => x.line_id === id); return plannedText(s?.draw?.kind, s?.media === 'clip'); };
   const plan = !script.lines.length ? <Waiting /> : <Strip total={view.total || t.project.target_seconds} at={line?.id} onPick={writing ? undefined : (id) => pick(id)}
@@ -59,12 +63,12 @@ export function Script() {
 
   return (
     <ProjectFrame plan={plan} at={view.board.find((b) => b.line_id === line.id)?.id} onPick={(id) => pick(view.board.find((b) => b.id === id)!.line_id)} action={action}>
-      <div className={css.three}>
+      <div className={cx(css.three, drawn && css.draws)} onPointerDown={() => setDrawn(true)} onKeyDown={() => setDrawn(false)}>
         <nav className={cx(part.pane, part.left)} aria-label="구간">
           <div className={part.head}><h2>구간</h2></div>
           <div className={part.scroll} style={{padding: '10px 8px'}}>{groups.map((g, i) => {
             const left = g.lines.filter((l) => view.lines[l.at]!.need), bad = left.some((l) => view.lines[l.at]!.need !== 'check');
-            return <button key={`${g.id}${i}`} type="button" className={css.section} aria-current={g.lines.some((l) => l.line.id === line.id)} onClick={() => pick(g.lines[0]!.line.id)}><b>{g.name}</b><span>{view.guess && '예상 '}{clock(g.start)}, {g.lines.length}문장{left.length > 0 && <span className={cx(ui.tag, bad ? ui.tagBad : ui.tagAsk)}>확인 {left.length}</span>}</span></button>;
+            return <button key={`${g.id}${i}`} type="button" className={css.section} aria-current={g.lines.some((l) => l.line.id === line.id)} onClick={() => pick(g.lines[0]!.line.id)}><b>{g.name}</b><span>{view.guess && '예상 '}{clock(g.start)}, {g.lines.length}문장{left.length > 0 && <span className={bad ? css.wrong : undefined}>{bad ? '고칠' : '확인할'} 문장 {left.length}개</span>}</span></button>;
           })}</div>
           <div className={cx(part.foot, ui.s)} style={{display: 'block'}}>{script.lines.length}문장, {view.guess && '약 '}{clock(view.total)}<br />{comma(view.letters)}자</div>
         </nav>
@@ -77,9 +81,9 @@ export function Script() {
             return (
               <div key={l.id} id={`line-${l.id}`} className={cx(css.line, l.id === line.id && css.on)} onClick={() => { if (l.id !== line.id) pick(l.id); }}>
                 <i>{clock(start)}</i>
-                <div><Sentence line={l} number={n + 1} need={need} onFocus={() => pick(l.id)} />
+                <div><Sentence line={l} number={n + 1} need={need} before={changed?.line === l.id ? changed.before : undefined} onFocus={() => pick(l.id)} />
                   <div className={css.state}>
-                    {need === 'source' || need === 'fix' ? <span className={cx(ui.tag, ui.tagBad)}><Icon name="warn" />{need === 'source' ? '근거 필요' : '수정 필요'}</span> : need === 'check' ? <Button look="warn" size="small" onClick={() => pick(l.id, 'why')}>사실 확인</Button> : l.checked && l.source_ids.length > 0 ? <span className={cx(ui.tag, ui.tagGood)}><Icon name="check" />확인 완료</span> : null}
+                    {need === 'source' || need === 'fix' ? <span className={cx(ui.tag, ui.tagBad)}><Icon name="warn" />{need === 'source' ? '근거 필요' : '수정 필요'}</span> : <Checked need={need === 'check'} done={Boolean(l.checked) && l.source_ids.length > 0} onOpen={() => pick(l.id, 'why')} />}
                     <Button look="ghost" size="small" className={css.hover} onClick={() => pick(l.id, 'ai')}>AI로 수정</Button>
                     {voice === 'stale' && !dubbing && <span className={cx(ui.tag, ui.tagAsk)}>음성 다시 만들기 필요</span>}
                   </div></div>
@@ -92,7 +96,7 @@ export function Script() {
           <Tabs value={tab} onChange={setTab} options={[{value: 'why', text: '근거', icon: 'link'}, {value: 'ai', text: 'AI 도움'}, {value: 'template', text: '템플릿', icon: 'list'}, {value: 'voice', text: '더빙', icon: 'mic'}]} />
           <MonitorSlot />
           {tab === 'why' && <Why key={line.id} line={line} number={at + 1} issues={reviews.script?.issues ?? []} toAi={() => setTab('ai')} onChecked={goNext} />}
-          {tab === 'ai' && <Help line={line} at={at} suggestion={suggestion} setSuggestion={setSuggestion} pick={pick} />}
+          {tab === 'ai' && <Help line={line} at={at} suggestion={suggestion} setSuggestion={setSuggestion} pick={pick} onChanged={(id, before) => setChanged({line: id, before})} />}
           {tab === 'template' && <Template />}
           {tab === 'voice' && <><Dub key={line.id} line={line} at={at} /><DubFoot /></>}
         </aside>
@@ -107,7 +111,7 @@ export function Script() {
 const setLine = (t: Tools, id: string, patch: Partial<SentLine>) => t.editLines((all) => all.map((l) => (l.id === id ? {...l, ...patch} : l)));
 
 /** 바로 고치는 문장. 모두 지우면 문장을 없앤다. 쓰지 않을 때만 숫자에 표시를 한다 */
-function Sentence({line, number, need, onFocus}: {line: Line; number: number; need: string | null; onFocus: () => void}) {
+function Sentence({line, number, need, before, onFocus}: {line: Line; number: number; need: string | null; /** AI가 바꾸기 전의 문장 */ before?: string; onFocus: () => void}) {
   const t = useCurrent(), ref = useRef<HTMLSpanElement>(null), [focus, setFocus] = useState(false);
   const {text, change, flush} = useDraft(line.text, async (next) => {
     const clean = next.replace(/\s+/g, ' ').trim();
@@ -120,7 +124,13 @@ function Sentence({line, number, need, onFocus}: {line: Line; number: number; ne
   useEffect(() => {
     const el = ref.current;
     if (!el || focus) return;
-    const mark = need === 'source' ? css.bad : need === 'check' ? css.ask : null;
+    if (before !== undefined) {
+      const old = new Set(before.split(/\s+/));
+      el.replaceChildren(...text.split(/(\s+)/).map((word) => { if (!word.trim() || old.has(word)) return document.createTextNode(word); const node = document.createElement('mark'); node.className = css.added!; node.textContent = word; return node; }));
+      return;
+    }
+    // 근거가 있는 문장의 숫자에는 고른 동안에만 밑줄이 보인다
+    const mark = need === 'source' ? css.bad : need === 'check' ? css.ask : line.source_ids.length ? css.pair : null;
     el.replaceChildren(...(mark ? text.split(/(\d[\d,.]*\d|\d)/) : [text]).map((x, i) => {
       if (!mark || i % 2 === 0) return document.createTextNode(x);
       const node = document.createElement('mark');
@@ -128,12 +138,19 @@ function Sentence({line, number, need, onFocus}: {line: Line; number: number; ne
       node.textContent = x;
       return node;
     }));
-  }, [text, need, focus]);
+  }, [text, need, focus, before, line.source_ids.length]);
   return (
     <span ref={ref} className={css.text} contentEditable="plaintext-only" suppressContentEditableWarning spellCheck={false} role="textbox" tabIndex={0} aria-label={`${number}번 문장`}
       onFocus={() => { setFocus(true); onFocus(); }} onBlur={() => { setFocus(false); void flush(); }} onInput={(e) => change(e.currentTarget.textContent ?? '')}
       onKeyDown={(e: KeyboardEvent<HTMLElement>) => { if (e.key === 'Enter' && !e.nativeEvent.isComposing) { e.preventDefault(); e.currentTarget.blur(); } }} />
   );
+}
+
+/** 확인할 문장의 표시. 확인을 마치면 그 자리에서 깃발이 체크로 바뀐다 */
+function Checked({need, done, onOpen}: {need: boolean; done: boolean; onOpen: () => void}) {
+  const was = useRef(need), turned = was.current && !need;
+  if (need) return <button type="button" className={css.need} onClick={onOpen}><Icon name="flag" />확인 필요</button>;
+  return done ? <span className={cx(css.sure, turned && css.turned)}><Icon name="check" />확인 완료</span> : null;
 }
 
 /* ───────── 근거 ───────── */
@@ -197,7 +214,7 @@ function Origin({of: m}: {of: Material}) {
 
 const JOBS: [HelpJob, string, IconName][] = [['rewrite', 'AI로 다시 쓰기', 'redo'], ['shorter', '짧게', 'cut'], ['longer', '길게', 'list'], ['easier', '쉽게', 'eye'], ['tone', '친근한 말투로', 'chat']];
 
-function Help({line, at, suggestion: g, setSuggestion, pick}: {line: Line; at: number; suggestion: Suggestion | null; setSuggestion: (s: Suggestion | null) => void; pick: (id: string) => void}) {
+function Help({line, at, suggestion: g, setSuggestion, pick, onChanged}: {line: Line; at: number; suggestion: Suggestion | null; setSuggestion: (s: Suggestion | null) => void; pick: (id: string) => void; onChanged: (id: string, before: string) => void}) {
   const t = useCurrent(), {view, script} = t.data, last = script.lines.at(-1)!, busy = t.busy === 'line', current = g && script.lines.find((l) => l.id === g.line), option = g && g.pick !== null ? g.options[g.pick] : undefined;
   const ask = async (job: HelpJob, request?: string, id = line.id) => {
     setSuggestion(null);
@@ -215,6 +232,7 @@ function Help({line, at, suggestion: g, setSuggestion, pick}: {line: Line; at: n
     });
     if (!ok) return;
     setSuggestion(null);
+    onChanged(made, g.job === 'continue' ? '' : current?.text ?? '');
     pick(made);
     toast(g.job === 'continue' ? '문장을 이어 썼습니다' : '문장을 바꿨습니다', t.undo);
   };
@@ -224,7 +242,7 @@ function Help({line, at, suggestion: g, setSuggestion, pick}: {line: Line; at: n
         <p><b>{at + 1}번 문장</b> <span className={ui.s}>{view.guess && '예상 '}{clock(view.lines[at]!.start)}</span><br />{line.text}</p>
         <div className={css.jobs}>{JOBS.map(([job, name, icon]) => <Button key={job} size="small" icon={name.includes('AI') ? undefined : icon} look={g?.job === job && g.line === line.id ? 'on' : undefined} disabled={t.busy !== null} onClick={() => ask(job)}>{name}</Button>)}
           {at === 0 && <Button size="small" icon="list" look={g?.job === 'hooks' ? 'on' : undefined} disabled={t.busy !== null} onClick={() => ask('hooks')}>첫 문장 후보 3개</Button>}</div>
-        {busy && <div className={cx(css.card, part.row)}><Spinner /><span>AI가 고치고 있습니다</span></div>}
+        {busy && <div className={cx(css.card, part.row)}><Spinner told /><span>AI가 고치고 있습니다</span></div>}
         {g && current && <div className={css.card}>
           {g.request && <p className={part.request}>{g.request}</p>}
           {g.job === 'hooks'

@@ -2,6 +2,10 @@
 @font-face{font-family:Pretendard;font-weight:400;src:url(../video/fonts/Pretendard-Regular.woff2) format("woff2")}
 @font-face{font-family:Pretendard;font-weight:600;src:url(../video/fonts/Pretendard-SemiBold.woff2) format("woff2")}
 @font-face{font-family:Pretendard;font-weight:700;src:url(../video/fonts/Pretendard-Bold.woff2) format("woff2")}
+/* 로그인 전 화면의 글자만 담은 작은 글꼴 */
+@font-face{font-family:"Studio First";font-weight:400;font-display:swap;src:url(./fonts/first-Regular.woff2) format("woff2")}
+@font-face{font-family:"Studio First";font-weight:600;font-display:swap;src:url(./fonts/first-SemiBold.woff2) format("woff2")}
+@font-face{font-family:"Studio First";font-weight:700;font-display:swap;src:url(./fonts/first-Bold.woff2) format("woff2")}
 @font-face{font-family:"Gowun Batang";font-weight:700;src:url(../video/fonts/GowunBatang-Bold.woff2) format("woff2")}
 @font-face{font-family:"Gowun Dodum";font-weight:400;src:url(../video/fonts/GowunDodum-Regular.woff2) format("woff2")}
 
@@ -11,7 +15,7 @@
   /* 글자 */
   --ink:#1A1D21; --sub:#565C66; --quiet:#3C424B; --hint:#686E78; --off:#6A707A; --on-dark:#FFF; --on-dark-sub:#B4BBC7;
   /* 선 */
-  --line:#D2D6DC; --edge:#868D98; --edge-soft:#B9BFC8; --strong:#59606B; --step:#9AA1AC; --slot:#A2A9B4;
+  --line:#D2D6DC; --edge:#868D98; --edge-soft:#B9BFC8; --strong:#59606B; --step:#868D98; --slot:#A2A9B4;
   /* 뜻이 있는 색 */
   --pri:#0D665B; --prih:#0A5249; --prid:#073D36; --soft:#DCEDEA; --glow:rgba(13,102,91,.18);
   --asks:#FFF2D2; --asks-ink:#4C3200; --bad:#B3261E; --bads:#FBE8E6; --bads-ink:#6E140E; --link-dark:#7FDCCD;
@@ -21,15 +25,18 @@
   --toast-hov:#363B44; --backdrop:rgba(15,17,21,.5); --added:#CFE9E4; --band:rgba(16,19,28,.72); --covered:rgba(200,50,58,.3); --shade:rgba(10,12,16,.4); --lift:rgba(0,0,0,.18); --scroll:#B4BAC4; --caption-line:#000;
   /* 확인 표시의 선과 바탕. 벽에서 4.00, 타임라인에서 4.51, 흰 아이콘과 5.24 */ --ask-line:#946200; --ask:#E5A71F; --ask-ink:#231700; --warn-line:#C98F12; --warn-ink:#5E3C00; --warn-hov:#FFE7AE; --mark:#FFE29A; --mark-bad:#F7C6C1;
   /* 어두운 구역(그림) 안의 버튼과 선 */
-  --dark-btn:#30343D; --dark-edge:#565D6A; --dark-hov:#3F4550; --dark-off:#646B77; --dark-line:#444B57; --dark-cell:#3A3F49; --dark-cap:#2A2E36; --head:#C8323A; --wave:#7FAFA6; --inner:#F4D35E;
+  --dark-btn:#30343D; --dark-edge:#565D6A; --dark-hov:#3F4550; --dark-off:#646B77; --dark-line:#444B57; --dark-cell:#3A3F49; --dark-cap:#2A2E36; --head:#C8323A; --wave:#7C8490; --inner:#F4D35E;
+  /* Google이 정한 로그인 버튼의 색 */
+  --google:#FFF; --google-line:#747775; --google-ink:#1F1F1F; --google-hov:#F8F9FA;
   /* 자료의 종류 */
   --real:#D5E3F3; --real-ink:#143E6B; --ref:#FBE3CF; --ref-ink:#6B3200; --ai-note:#EDF0F3; --ai-ink:#46505C;
   /* 칸과 줄 */
-  --planned:#F1F3F5; --planned-line:#98A0AC; --planned-ink:#454C56; --bone:#DDE1E6; --bone2:#CDD2D9; --meter-off:#CFD4DB; --paper-line:#C6CBD3; --row-hov:#E9ECF0; --clip-on:#B9DAD4; --me:#DDE3EA; --step-done:#4A505A; --sec-line:#7C8490; --round:rgba(255,255,255,.92); --paper:rgba(20,24,30,.1);
+  --tile:#666C77; --planned:#F1F3F5; --planned-line:#98A0AC; --planned-ink:#454C56; --bone:#DDE1E6; --bone2:#CDD2D9; --meter-off:#CFD4DB; --paper-line:#C6CBD3; --row-hov:#E9ECF0; --clip-on:#B9DAD4; --me:#DDE3EA; --step-done:#4A505A; --sec-line:#7C8490; --round:rgba(255,255,255,.92); --paper:rgba(20,24,30,.1);
   /* 아래 타임라인의 높이. 화면이 재서 넣고(frame.tsx), 알림이 그 위에 뜬다 */
   --strip:0px;
   /* 움직임 */
-  --in:cubic-bezier(0,0,.38,.9); --mv:cubic-bezier(.2,0,.38,.9);
+  /* 나타날 때, 사라질 때, 자리를 옮길 때. 길이는 반응, 창과 선택, 화면 이동이다 */
+  --in:cubic-bezier(0,0,.38,.9); --out:cubic-bezier(.2,0,1,.9); --mv:cubic-bezier(.2,0,.38,.9); --t1:.1s; --t2:.2s; --t3:.32s;
 }
 
 *{box-sizing:border-box;margin:0}
@@ -47,13 +54,19 @@ code{font:13px Consolas,monospace;background:var(--meter);padding:1px 5px;border
 kbd{font:600 12px/18px Pretendard;border:1px solid currentColor;border-radius:3px;padding:0 5px;opacity:.75}
 summary{cursor:pointer}
 summary::marker{color:var(--sub)}
-:focus-visible{outline:2px solid var(--pri);outline-offset:2px;border-radius:4px}
+:focus-visible{outline:2px solid var(--pri);outline-offset:2px;border-radius:3px}
 ::-webkit-scrollbar{width:10px;height:10px}
-::-webkit-scrollbar-thumb{background:var(--scroll);border-radius:5px;border:2px solid transparent;background-clip:padding-box}
+::-webkit-scrollbar-thumb{background:var(--scroll);border-radius:6px;border:2px solid transparent;background-clip:padding-box}
 ::-webkit-scrollbar-thumb:hover{background-color:var(--edge)}
 
 /* 화면이 바뀔 때 구역은 제자리에서 커지고 줄어든다 */
 ::view-transition{pointer-events:none}
-::view-transition-group(*){animation-duration:.32s;animation-timing-function:var(--mv)}
-::view-transition-old(*),::view-transition-new(*),::view-transition-group(root){animation-duration:.2s}
+::view-transition-group(*){animation-duration:var(--t3);animation-timing-function:var(--mv)}
+::view-transition-old(*),::view-transition-new(*),::view-transition-group(root){animation-duration:var(--t2)}
+/* 누른 그림이 큰 그림으로 이어진다 */
+::view-transition-group(film){z-index:3}
+::view-transition-old(film),::view-transition-new(film){width:100%;height:100%;object-fit:cover}
+/* 카드가 먼저 사라지고 나머지가 그 자리를 채운다 */
+::view-transition-group(*.card){animation-duration:var(--t2);animation-delay:.15s}
+::view-transition-old(*.card),::view-transition-new(*.card){animation-duration:.15s}
 @media(prefers-reduced-motion:reduce){*,::before,::after,::view-transition-group(*),::view-transition-old(*),::view-transition-new(*){animation:none!important;transition:none!important}}

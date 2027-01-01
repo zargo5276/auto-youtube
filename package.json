@@ -1,6 +1,6 @@
 {
   "name": "auto-youtube",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "private": true,
   "type": "module",
   "engines": {
@@ -16,7 +16,7 @@
     "typecheck": "tsc",
     "test": "node --test tests/dub-alone.ts && node --test --test-concurrency=4 \"tests/*.test.ts\"",
     "test:film": "vite build --logLevel warn && node --test tests/mix-long.ts && node --test tests/render.ts && node --test tests/render-shorts.ts",
-    "test:screens": "vite build --logLevel warn && node --test --test-concurrency=2 tests/screens.ts tests/screens-make.ts tests/screens-topic.ts tests/screens-ask.ts tests/screens-edit.ts tests/screens-film.ts tests/screens-ai.ts tests/screens-templates.ts tests/screens-shorts.ts && node --test tests/screens-login.ts && node --test tests/screens-images.ts && node --test tests/screens-voice.ts && node --test tests/screens-scenes.ts && node --test tests/screens-sound.ts",
+    "test:screens": "vite build --logLevel warn && node --test --test-concurrency=2 tests/screens.ts tests/screens-make.ts tests/screens-topic.ts tests/screens-ask.ts tests/screens-edit.ts tests/screens-film.ts tests/screens-ai.ts tests/screens-templates.ts tests/screens-shorts.ts && node --test tests/screens-login.ts tests/screens-google.ts && node --test tests/screens-look.ts && node --test tests/screens-images.ts && node --test tests/screens-voice.ts && node --test tests/screens-scenes.ts && node --test tests/screens-mark.ts && node --test tests/screens-sound.ts",
     "docs": "node docs/make-html.mjs"
   },
   "dependencies": {
@@ -31,6 +31,7 @@
     "@remotion/renderer": "4.0.552",
     "@remotion/web-renderer": "4.0.552",
     "@tanstack/react-query": "5.109.0",
+    "better-auth": "1.7.32",
     "hono": "5.0.7",
     "openai": "7.83.0",
     "playwright-core": "1.66.1",

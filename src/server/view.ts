@@ -7,7 +7,8 @@ import {chaptersOf} from '../chapters.ts';
 import {averageSeconds, CHARS_PER_SECOND} from '../style.ts';
 import {FPS, type Orientation} from '../video/input.ts';
 import {piecesOf, type Piece} from '../video/sound.ts';
-import {buildTimeline, fitClip, runsOf, timesOf, type RowIn, type SceneIn, type Timeline} from '../video/timeline.ts';
+import {buildTimeline, fitClip, runsOf, shownMark, timesOf, type RowIn, type SceneIn, type Timeline} from '../video/timeline.ts';
+import {own} from './account.ts';
 import {isHeld} from './connect/nasa.ts';
 import {AppError, droppedLayout, print, readEdit, readPart, readSettings} from './files.ts';
 
@@ -31,7 +32,7 @@ function readSounds(id: string): Sounds {
 
 /** 지금 뒤에서 자료를 세고 있는 추천 주제(영상 번호와 주제). 작업실을 껐다 켜면 비므로, 세다 만 카드에는 “다시 확인”이 나온다 */
 export const counting = new Set<string>();
-export const countKey = (id: string, topic: string) => `${id} ${topic}`;
+export const countKey = (id: string, topic: string) => `${own(id)} ${topic}`;
 /** 세부 항목을 추천받을 때의 주제 */
 export const printAbout = ({topic, detail}: Project) => print(topic.trim(), detail.trim());
 /** 지금 주제로 받은 세부 항목이 아니다 */
@@ -66,7 +67,7 @@ export const printKept = (s: Pick<Scene, 'text' | 'shows' | 'must_match' | 'avoi
 /** 지문에 새 칸을 넣을 때: 값이 처음 값과 다를 때만 넣는다. 그래야 전에 완성한 영상이 까닭 없이 "다시 만들기 필요"가 되지 않는다 (docs/28 10장) */
 const unlessFirst = <T,>(now: T, first: T): T[] => (JSON.stringify(now) === JSON.stringify(first) ? [] : [now]);
 /** 장면 하나의 화면을 정하는 것. 다른 방향의 자막 자리는 이 영상에 나오지 않는다 */
-const printRow = (s: SceneIn, side: Orientation) => print(s.id, s.text, s.pick, s.motion, s.transition, s.shift, s.start, s.focus, s.insert, s.caption, ...unlessFirst([s.look?.place[side] ?? null, s.look?.hidden ?? false, s.look?.marks ?? []], [null, false, []]));
+const printRow = (s: SceneIn, side: Orientation) => print(s.id, s.text, s.pick, s.motion, s.transition, s.shift, s.start, s.focus, s.insert, s.caption, ...unlessFirst([s.look?.place[side] ?? null, s.look?.hidden ?? false, s.look?.marks ?? []], [null, false, []]), ...unlessFirst(shownMark(s), null));
 /** 1.0의 template.json과 같은 모양으로 적는다. 전환은 장면의 지문에 들어 있어, 여기에는 만들 때의 값만 있다 */
 const oldShape = ({look, first}: Edit, layout: string) => ({v: 1, layout, logo: look.logo, caption_size: look.caption.size, motion: look.power, transition: first, grade: look.tone === 'film', grain: look.grain, credit: look.credit});
 const captionShape = ({caption: {place, font, color, outline, back, mark}, tone}: Edit['look'], side: Orientation) => [place[side], font, color, outline, shownBack(back), mark, tone === 'film' || tone === 'none' ? null : tone];
@@ -156,8 +157,11 @@ export function whyCheck(s: Scene, media: Media['media'], review: Reviews['scene
 /** 꼭 고치지 않아도 되는 것: 검토 AI의 제안, 다른 장면과 같거나 비슷한 자료 */
 function tipsOf(s: Scene, before: (Scene | undefined)[], media: Map<string, Media['media'][number]>, review: Reviews['scenes']) {
   const mine = media.get(s.pick ?? '');
-  if (!mine || s.kept === printKept(s)) return [];
+  if (!mine) return [];
+  const spot = s.mark && !s.mark.ok && s.mark.media === mine.id ? [{reason: '사진에서 표시할 자리를 AI가 제안했습니다', fix: '아래의 사진 위 표시에서 자리를 확인해 주세요. 확인하기 전에는 영상에 나오지 않습니다.'}] : [];
+  if (s.kept === printKept(s)) return spot;
   const tips = s.reviewed === printShown(s) ? (review?.issues ?? []).filter((i) => i.target_id === s.id && i.severity === 'suggest' && i.closed === null).map((i) => ({reason: i.reason, fix: i.fix})) : [];
+  tips.unshift(...spot);
   const i = before.findIndex((b) => { const other = media.get(b?.pick ?? ''); return other && (other.id === mine.id || sameShoot(mine, other)); });
   return i < 0 ? tips : [...tips, {reason: `${i + 1}번 장면과 ${before[i]!.pick === mine.id ? '같은 자료입니다' : '같은 때 같은 곳에서 찍은 비슷한 자료입니다'}`, fix: '되풀이되는 느낌이 들면 다른 자료로 바꿔 주세요.'}];
 }

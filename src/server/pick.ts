@@ -1,18 +1,18 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import {checkPick} from '../ai/checks.ts';
+import {checkPick, within} from '../ai/checks.ts';
 import {message} from '../ai/message.ts';
 import {ask} from './connect/ask.ts';
 import type {Content} from './connect/claude.ts';
-import type {ScenePatch} from '../schema.ts';
+import type {Mark, ScenePatch} from '../schema.ts';
 import {search, type Found, type Source} from './connect/found.ts';
 import {addDrawn, planDrawn, withBack} from './drawn.ts';
 import {ff} from './ffmpeg.ts';
 import {AppError, editPart, openEdit, patchProject, print, projectDir, readPart, readProject} from './files.ts';
 import type {Work} from './jobs.ts';
 import {addFound, dropUnused, receive, type Item} from './media.ts';
-import {TONES} from '../look.ts';
+import {LIMITS, TONES} from '../look.ts';
 import {saveLines, sourcesOf, twice} from './story.ts';
 import {allowed, fromLibrary, isLocked, partsOf, printPick, printScript, readAsks, viewOf, type Scene} from './view.ts';
 
@@ -28,11 +28,22 @@ const CANDIDATES = 8, CLIPS = {any: 1, photo: 0, clip: 3} as const;
 const FROM_LIBRARY = 3;
 /** AI에게 한 번에 보일 장면 수와 함께 부르는 수 */
 const SCENES = 4, AT_ONCE = 2;
+/** 지도, 문서, 숫자처럼 그려서 만드는 장면과 사진 위 표시는 저마다 열 장면에 하나까지다. 열 장면이 안 되면 하나까지 둔다 (docs/39 4장) */
+const mostOf = (scenes: number) => Math.max(1, Math.floor(scenes / 10));
 /** 고르기 AI에게 보일 그림의 크기. 이 안에 들어가게 줄인다 */
 export const SHEET = {width: 448, height: 252};
 /** 작은 그림의 명암 차례가 이만큼만 다르면 같은 사진으로 본다(64칸 가운데) */
 const SAME = 5;
 
+/** AI가 짚은 자리를 제안으로 담는다. 실제 자료의 사진에서, 여럿 가운데 하나를 가리킬 때만이다. 이름은 자료 설명에 적혀 있을 때만 옮긴다. 확인하기 전에는 영상에 나오지 않는다 */
+export function checkedMark(mark: {kind: Mark['kind']; at: number[]; size: number[]; name: string; evidence: string} | null, m: Pick<Item, 'id' | 'kind' | 'drawn' | 'ai' | 'title' | 'description'>, {relation, seconds, people}: {relation: string | null; seconds: number; people: string[]}): Mark | null {
+  // 사진을 거의 채우는 대상은 표시할 까닭이 없다
+  if (!mark || m.kind !== 'photo' || m.drawn || m.ai || relation !== 'real' || seconds < 2.5 || Math.min(...mark.size) < 0.01 || mark.size[0]! * mark.size[1]! > 0.35) return null;
+  const name = mark.name.trim(), evidence = mark.evidence.trim(), known = within(evidence, `${m.title}\n${m.description}`), english = people.flatMap((p) => { const [, korean, other] = /^(.+?)\s*\((.+)\)$/.exec(p) ?? []; return korean?.trim() === name && other ? [other] : []; });
+  const named = name !== '' && name.length <= LIMITS.markName && known && [name, ...english].some((n) => within(n, evidence));
+  // 이름 없이 가리키는 선만 있으면 무엇을 가리키는지 알 수 없다
+  return {kind: mark.kind === 'line' && !named ? 'ring' : mark.kind, media: m.id, at: [mark.at[0]!, mark.at[1]!], size: [mark.size[0]!, mark.size[1]!], name: named ? name : '', evidence: named ? evidence.slice(0, 500) : '', by: 'ai', ok: false};
+}
 const NAMES = {commons: '위키미디어', nasa: 'NASA', pixabay: 'Pixabay', mine: '내 파일', made: '직접 제작'} as const;
 type Candidate = Scene['candidates'][number];
 type Look = {id: string; images: string[]; start: number};
@@ -125,6 +136,10 @@ export async function pickScenes(work: Work, ids: string[], sources: Source[], d
   const held = new Map(desk ? real().flatMap((s) => [s.pick, backOf(s.pick)].flatMap((id) => (id ? [[id, s.id] as const] : []))) : []), used = (id: string, scene: Scene) => taken.has(id) || (held.has(id) && held.get(id) !== scene.id);
   /** 고른 사진 위에 숫자를 얹을 장면 */
   const numbers = new Map<string, NonNullable<ReturnType<typeof planDrawn>>>();
+  /** 그려서 만들 장면. 앞 장면부터 정하고, 열 장면에 하나를 넘으면 사진을 찾는다. 이어 쓰는 장면은 하나로 센다 */
+  const plans = new Map<string, NonNullable<ReturnType<typeof planDrawn>>>(), most = mostOf(all().length), others = all().filter((s) => !ids.includes(s.id)), drawnNow = new Set(others.flatMap((s) => [s.pick, s.insert?.media]).filter((id) => library().some((m) => m.id === id && m.drawn))).size;
+  let marked = others.filter((s) => s.mark?.media === s.pick && s.mark).length;
+  for (const scene of todo) { if (drawnNow + plans.size >= most) break; const plan = scene.method === 'draw' ? planDrawn(scene.draw, readPart(project, 'research')) : null; if (plan) plans.set(scene.id, plan); }
   const seen = new Map<string, Candidate[]>(todo.map((s) => [s.id, []])), starts = new Map<string, number>(), clips = new Set<string>(), unsearched = new Set<string>();
   let done = 0, resting = 0;
   const step = () => work.step(resting ? 'Pixabay 대기' : '자료 검색', board.length - todo.length + done, board.length);
@@ -138,8 +153,8 @@ export async function pickScenes(work: Work, ids: string[], sources: Source[], d
     work.log(`${numberOf(scene.id)}번. ${text}`);
     step();
   };
-  const choose = (scene: Scene, m: Item, sure: boolean, reason: string, focus: number[] | null = null) =>
-    save(scene, {pick: m.id, first_pick: m.id, pick_by: 'ai', pick_from: printPick(scene), sure, reason, start: starts.get(`${scene.id} ${m.id}`) ?? 0, focus: focus && [focus[0]!, focus[1]!], reviewed: null},
+  const choose = (scene: Scene, m: Item, sure: boolean, reason: string, focus: number[] | null = null, mark: Mark | null = null) =>
+    save(scene, {pick: m.id, mark, first_pick: m.id, pick_by: 'ai', pick_from: printPick(scene), sure, reason, start: starts.get(`${scene.id} ${m.id}`) ?? 0, focus: focus && [focus[0]!, focus[1]!], reviewed: null},
       `${m.drawn ? {map: '지도를', document: '문서 화면을', number: '숫자 화면을'}[m.kind as 'map'] + ' 만들었습니다' : `${NAMES[m.source]}의 “${m.title.slice(0, 40)}” 자료를 골랐습니다`}${sure ? '' : '. 확인이 필요합니다'}`);
 
   async function gather(scene: Scene, round: number): Promise<Item[]> {
@@ -216,7 +231,9 @@ export async function pickScenes(work: Work, ids: string[], sources: Source[], d
         const m = await receive(project, c.media, signal), twin = m?.sha256 && library().some((x) => x.id !== m.id && x.sha256 === m.sha256 && used(x.id, scene));
         if (!m?.file || twin) { taken.delete(c.media); continue; }
         const plan = m.kind === 'photo' ? numbers.get(scene.id) : undefined, made = plan && addDrawn(project, withBack(plan, m), readPart(project, 'research').materials, m), shown = made ? library().find((x) => x.id === made)! : m;
-        choose(scene, shown, got!.sure, c === first ? got!.reason : `먼저 고른 자료를 쓸 수 없어 다음으로 맞는 것을 골랐습니다. ${c.sees}`, c === first ? got!.focus : null);
+        const spot = made || c !== first || marked >= most ? null : checkedMark(got!.mark, m, {relation: c.relation, seconds: board.find((b) => b.id === scene.id)?.seconds ?? 0, people: scene.people});
+        if (spot) marked++;
+        choose(scene, shown, got!.sure, c === first ? got!.reason : `먼저 고른 자료를 쓸 수 없어 다음으로 맞는 것을 골랐습니다. ${c.sees}`, c === first ? got!.focus : null, spot);
         chosen = true;
         break;
       }
@@ -230,7 +247,7 @@ export async function pickScenes(work: Work, ids: string[], sources: Source[], d
   async function group(scenes: Scene[]) {
     const find: Scene[] = [], research = readPart(project, 'research');
     for (const scene of scenes) {
-      const plan = scene.method === 'draw' ? planDrawn(scene.draw, research) : null;
+      const plan = plans.get(scene.id);
       if (!plan) { find.push(scene); continue; }
       // 숫자는 관련 있는 실제 사진을 먼저 찾아 그 위에 얹는다
       if (plan.kind === 'number') { numbers.set(scene.id, plan); find.push({...scene, media: 'photo'}); continue; }
@@ -280,6 +297,10 @@ export function patchScenes(project: string, changes: (ScenePatch & {id: string}
     const m = media.find((x) => x.id === id);
     if (!m || !allowed(m) || (!m.file && !m.drawn)) throw new AppError('not_ready', '아직 쓸 수 없는 자료입니다', '자료를 다시 골라 주세요.');
   }
+  for (const {mark} of changes) {
+    const m = mark && media.find((x) => x.id === mark.media);
+    if (mark && (!m || m.kind !== 'photo' || m.drawn || m.ai)) throw new AppError('not_ready', '이 자료에는 표시를 넣을 수 없습니다', '찾은 사진이나 내 사진에만 넣을 수 있습니다.');
+  }
   const {scenes} = readPart(project, 'scenes');
   if ([...byId.keys()].some((id) => !scenes.some((s) => s.id === id))) throw new AppError('changed', '그 사이에 장면이 바뀌었습니다', '화면을 새로 고친 뒤 다시 시도해 주세요.');
   if (changes.some((c) => c.text !== undefined)) sayLines(project, new Map(changes.flatMap((c) => (c.text === undefined ? [] : [[c.id, c.text]]))));
@@ -301,13 +322,13 @@ function sayLines(project: string, texts: Map<string, string>) {
 }
 
 /** 이용자가 고른 자료를 장면에 넣는다. 그 뒤로 AI가 바꾸지 않는다 */
-export async function putMedia(project: string, sceneId: string, mediaId: string, /** 장면의 이 초부터 끝까지만 잠깐 보인다 */ at?: number) {
+export async function putMedia(project: string, sceneId: string, mediaId: string, /** 장면의 이 초부터 끝까지만 잠깐 보인다 */ at: number | undefined, signal: AbortSignal) {
   const scene = readPart(project, 'scenes').scenes.find((s) => s.id === sceneId), m = readPart(project, 'media').media.find((x) => x.id === mediaId);
   if (!scene || !m) throw new AppError('not_found', '없는 장면이나 자료입니다', '화면을 새로 고쳐 주세요.');
   if (!allowed(m)) throw new AppError('not_ready', '이용 조건을 확인하지 않은 자료입니다', '다른 자료를 골라 주세요.');
-  const got = await receive(project, mediaId, new AbortController().signal);
+  const got = await receive(project, mediaId, signal, true);
   if (!got?.file && !got?.drawn) throw new AppError('not_ready', '이 자료를 받지 못했습니다', '다른 자료를 고르거나 잠시 뒤 다시 시도해 주세요.');
-  editPart(project, 'scenes', ({scenes}) => ({scenes: scenes.map((s) => (s.id !== sceneId ? s : at !== undefined ? {...s, insert: {media: mediaId, at}} : {...s, pick: mediaId, pick_by: 'user', pick_from: printPick(s), sure: true, reason: '직접 골랐습니다', start: 0, focus: null, reviewed: null}))}));
+  editPart(project, 'scenes', ({scenes}) => ({scenes: scenes.map((s) => (s.id !== sceneId ? s : at !== undefined ? {...s, insert: {media: mediaId, at}} : {...s, pick: mediaId, pick_by: 'user', pick_from: printPick(s), sure: true, reason: '직접 골랐습니다', start: 0, focus: null, mark: null, reviewed: null}))}));
 }
 
 /** 장면 편집에서 하는 검색. AI를 부르지 않고 찾은 그대로 보인다 */

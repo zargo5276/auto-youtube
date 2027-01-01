@@ -10,6 +10,7 @@ export const cx = (...names: (string | false | undefined)[]) => names.filter(Boo
 const ICONS = {
   film: 'M3 4h14v12H3zM3 8h14M3 12h14M7 4v4M7 12v4M13 4v4M13 12v4',
   plus: 'M10 4v12M4 10h12',
+  user: 'M10 3.5a3.2 3.2 0 1 0 0 6.4 3.2 3.2 0 0 0 0-6.4zM3.8 16.5a6.2 6.2 0 0 1 12.4 0',
   note: 'M7 14.5a2 2 0 1 1-1.2-1.8V5l9-2v9.5a2 2 0 1 1-1.2-1.8V6.6L7 8z',
   sound: 'M3.5 8v4H6l4 3V5L6 8zM13 7.5a3.5 3.5 0 0 1 0 5M15.5 5.5a6.5 6.5 0 0 1 0 9',
   mic: 'M10 3a2.5 2.5 0 0 1 2.5 2.5v4a2.5 2.5 0 0 1-5 0v-4A2.5 2.5 0 0 1 10 3zM5 9.5a5 5 0 0 0 10 0M10 14.5V17M7 17h6',
@@ -29,7 +30,7 @@ const ICONS = {
   list: 'M4 5h12M4 10h12M4 15h12',
   cr: 'M8 5l5 5-5 5',
   cl: 'M12 5l-5 5 5 5',
-  cd: 'M5 8l5 5 5-5',
+  cd: 'M5 8l5 5 5-5', cu: 'M5 12l5-5 5 5',
   clock: 'M10 3a7 7 0 1 0 0 14 7 7 0 0 0 0-14zM10 6v4.5l3 1.5',
   pen: 'M4 16l1-4 8-8 3 3-8 8zM11.5 5.5l3 3',
   trash: 'M4 6h12M8 6V4h4v2M6 6l1 11h6l1-11',
@@ -56,13 +57,15 @@ const ICONS = {
   down: 'M10 4v9M6 9.5l4 4 4-4M4 16.5h12',
   keys: 'M2.5 5.5h15v9h-15zM5.5 8.5v.1M8.5 8.5v.1M11.5 8.5v.1M14.5 8.5v.1M6.5 11.5h7',
   split: 'M10 3v14M3 7h4v6H3M17 7h-4v6h4',
+  text: 'M4 6V4h12v2M10 4v12M7.5 16h5', menu: 'M3 5h14M3 10h14M3 15h14',
   file: 'M3 5.5h5l1.5 2H17V16H3z',
 } as const;
 export type IconName = keyof typeof ICONS;
 export const Icon = ({name, size}: {name: IconName; size?: number}) => (
   <svg className={css.icon} viewBox="0 0 20 20" aria-hidden="true" style={size ? {width: size, height: size} : undefined}><path d={ICONS[name]} /></svg>
 );
-export const Spinner = () => <span className={css.spin} role="status" aria-label="진행 중" />;
+/** 도는 고리. 움직임을 줄이면 멈춘 고리 대신 글로 알린다. 옆에 이미 무엇을 하는지 적혀 있으면 told를 주어 고리만 뺀다 */
+export const Spinner = ({told}: {told?: boolean}) => <span className={cx(css.spin, told && css.told)} role="status" aria-label="진행 중"><i>진행 중</i></span>;
 
 /* ───────── 버튼과 고르기 ───────── */
 

@@ -12,14 +12,14 @@
 .lines{list-style:none;margin:0;padding:14px 26px 28px;overflow:auto;min-height:0}
 .lines li{border-left:3px solid transparent;padding:0 0 0 12px;display:flow-root}
 .lines .in{border-color:var(--pri)}
-.lines li>div:first-child,.lines li>button{display:grid;grid-template-columns:40px minmax(0,1fr);gap:8px;padding:6px 8px;width:100%;text-align:left;border:0;background:none;color:var(--sub);border-radius:5px;overflow-wrap:anywhere}
+.lines li>div:first-child,.lines li>button{display:grid;grid-template-columns:40px minmax(0,1fr);gap:8px;padding:6px 8px;width:100%;text-align:left;border:0;background:none;color:var(--sub);border-radius:6px;overflow-wrap:anywhere}
 .lines .in>div:first-child,.lines .in>button{color:var(--ink);font-size:16px}
 .lines time{font-size:13px;color:var(--sub);line-height:24px}
 .picking li>button:hover{background:var(--soft);color:var(--ink)}
-.lines mark{background:var(--mark);color:inherit;border-radius:2px;padding:0 2px}
+.lines mark{background:var(--mark);color:inherit;border-radius:3px;padding:0 2px}
 .lines .was{color:var(--sub);text-decoration:line-through}
 .why{margin:0 0 6px 56px;font-size:13px;color:var(--warn-ink)}
-.choice{margin:4px 0 10px 48px;background:var(--ai-note);border-radius:8px;padding:12px 10px 10px}
+.choice{margin:4px 0 10px 48px;background:var(--ai-note);border-radius:6px;padding:12px 10px 10px}
 .choice>p{margin:0 0 4px 10px}
 .ask{margin:2px 0 10px 56px}
 

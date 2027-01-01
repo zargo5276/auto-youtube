@@ -1,8 +1,10 @@
 .edit{display:grid;grid-template-columns:220px minmax(0,1fr) 340px}
-.menu{padding:8px;display:grid;gap:2px;align-content:start;overflow:auto}
+.menu{position:relative;isolation:isolate;padding:8px;display:grid;grid-auto-rows:56px;gap:2px;align-content:start;overflow:auto}
+/* 고른 메뉴의 바탕이 미끄러져 옮겨 간다 */
+.menu::before{content:"";position:absolute;z-index:-1;left:8px;right:8px;top:8px;height:56px;border-radius:6px;background:var(--work);box-shadow:inset 0 0 0 1.5px var(--pri);transform:translateY(calc(58px*var(--at)));transition:transform .2s var(--mv)}
 .menu button{display:flex;gap:11px;align-items:center;border:0;background:none;text-align:left;border-radius:6px;padding:8px 10px;min-width:0}
 .menu button:hover{background:var(--hov)}
-.menu button[aria-current]{background:var(--work);box-shadow:inset 0 0 0 1.5px var(--pri)}
+.menu button[aria-current]{background:none}
 .menu button[aria-current] svg{color:var(--pri)}
 .menu span{min-width:0}
 .menu b,.menu small{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
@@ -36,7 +38,7 @@
 .range input{width:100%;min-width:0;accent-color:var(--pri)}
 .range output{text-align:right;font-weight:600}
 .colors{display:flex;gap:6px}
-.colors button,.colors label{width:26px;height:26px;border-radius:5px;border:1px solid var(--edge);padding:0;position:relative}
+.colors button,.colors label{width:26px;height:26px;border-radius:6px;border:1px solid var(--edge);padding:0;position:relative}
 .colors button:hover,.colors label:hover{box-shadow:0 0 0 2px var(--scroll)}
 .colors button[aria-pressed=true],.colors [data-on=true]{box-shadow:0 0 0 2px var(--pane),0 0 0 4px var(--pri)}
 .colors label{background:var(--work);display:grid;place-items:center;cursor:pointer}
@@ -47,41 +49,41 @@
 .warn{margin-top:8px}
 .small{display:block;font-size:13px}
 .buttons{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin-top:10px}
-.kept{background:var(--work);border:1px solid var(--paper-line);border-radius:5px;padding:9px 10px;margin-top:10px;display:grid;gap:7px}
+.kept{background:var(--work);border:1px solid var(--paper-line);border-radius:6px;padding:9px 10px;margin-top:10px;display:grid;gap:7px}
 .kept>span:last-child{display:flex;gap:6px}
 .step{display:flex;align-items:center;justify-content:space-between;gap:6px;margin-bottom:8px}
 
 /* 자막 */
 .place{display:grid;grid-template-columns:128px minmax(0,1fr);gap:14px;align-items:start}
 .place p{margin-top:4px}
-.nine{display:grid;grid-template-columns:repeat(3,1fr);gap:2px;background:var(--stage2);border-radius:5px;padding:4px;aspect-ratio:16/9}
+.nine{display:grid;grid-template-columns:repeat(3,1fr);gap:2px;background:var(--stage2);border-radius:6px;padding:4px;aspect-ratio:16/9}
 .nine.upright{aspect-ratio:3/4;width:96px;margin:0 auto}
 .nine button{border:0;background:none;border-radius:3px;display:flex;align-items:center;justify-content:center;padding:4px;min-height:0}
-.nine i{width:24px;height:5px;border-radius:1px;background:var(--edge)}
+.nine i{width:24px;height:5px;border-radius:0;background:var(--edge)}
 .upright i{width:16px}
 .nine button:nth-child(3n+1){justify-content:flex-start}
 .nine button:nth-child(3n){justify-content:flex-end}
 .nine button:nth-child(-n+3){align-items:flex-start}
 .nine button:nth-child(n+7){align-items:flex-end}
 .nine button:hover{background:var(--dark-hov)}
-.nine button[aria-pressed=true]{background:var(--pri)}
+.nine button[aria-pressed=true]{box-shadow:inset 0 0 0 3px var(--link-dark)}
 .nine button[aria-pressed=true] i{background:var(--on-dark)}
 .backs{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin-bottom:6px}
 .backs button{border:1px solid var(--edge-soft);border-radius:6px;background:var(--work);padding:4px 4px 5px;font-size:13px}
 .backs button:hover{border-color:var(--ink)}
 .backs button[aria-pressed=true]{border-color:var(--pri);box-shadow:inset 0 0 0 1px var(--pri);font-weight:600}
-.backs span{display:grid;place-items:center;height:40px;border-radius:3px;margin-bottom:4px;background:var(--edge);color:var(--on-dark);font-weight:600;overflow:hidden}
+.backs span{display:grid;place-items:center;height:40px;border-radius:3px;margin-bottom:4px;background:var(--tile);color:var(--on-dark);font-weight:600;overflow:hidden}
 .backs u{text-decoration:none;padding:1px 6px}
 .back_none u{-webkit-text-stroke:3px var(--stage);paint-order:stroke fill}
 .back_shadow u{text-shadow:0 1px 3px var(--caption-line),0 0 8px var(--caption-line)}
 .back_band u{background:var(--band);width:100%;text-align:center}
 .back_box u{background:var(--band);border-radius:3px}
 .back_line u{border-bottom:3px solid var(--inner);padding:0;-webkit-text-stroke:2px var(--stage);paint-order:stroke fill}
-.back_image u{background:var(--bad);border-radius:12px 3px 12px 3px;padding:1px 10px}
+.back_image u{background:var(--bad);border-radius:10px 3px 10px 3px;padding:1px 10px}
 .picture{display:grid;gap:8px;justify-items:start;margin:6px 0}
-.picture img{max-width:100%;max-height:64px;background:var(--edge);border-radius:4px;padding:6px}
+.picture img{max-width:100%;max-height:64px;background:var(--edge);border-radius:3px;padding:6px}
 .words{display:flex;flex-wrap:wrap;gap:6px}
-.words button{border:1px solid var(--edge);background:var(--work);border-radius:5px;height:30px;padding:0 10px;font-size:13px}
+.words button{border:1px solid var(--edge);background:var(--work);border-radius:6px;height:30px;padding:0 10px;font-size:13px}
 .words button:hover{border-color:var(--ink)}
 .words button[aria-pressed=true]{background:var(--soft);border-color:var(--pri);color:var(--prih);font-weight:600}
 .cuts{margin:10px 0 4px}
@@ -92,7 +94,7 @@
 .gaps button{border:0;background:none;width:20px;height:26px;padding:0;display:grid;place-items:center}
 .gaps button:empty::after{content:"";width:2px;height:14px;background:var(--edge-soft)}
 .gaps button:hover:empty::after{background:var(--pri);height:22px}
-.gaps .cut,.gaps .turn{width:28px;color:var(--pri);background:var(--soft);border-radius:4px;font-weight:700}
+.gaps .cut,.gaps .turn{width:28px;color:var(--pri);background:var(--soft);border-radius:3px;font-weight:700}
 .gaps svg{width:16px;height:16px}
 
 /* 템플릿 */
@@ -138,7 +140,7 @@
 .sound b,.sound small{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .sound b+small+span{margin-top:4px;max-width:100%;overflow:hidden;text-overflow:ellipsis}
 .sound small,.hint small{font-size:13px;color:var(--sub)}
-.drop{display:grid;justify-items:center;gap:6px;text-align:center;border:1.5px dashed var(--edge);border-radius:8px;background:var(--work);padding:20px 12px;margin-bottom:10px}
+.drop{display:grid;justify-items:center;gap:6px;text-align:center;border:1.5px dashed var(--edge);border-radius:6px;background:var(--work);padding:20px 12px;margin-bottom:10px}
 .drop.over{border-color:var(--pri);background:var(--soft)}
 .drop button{margin-top:4px}
 .spare{margin-top:12px}

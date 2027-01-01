@@ -12,8 +12,9 @@ type Pictured = {credit: string; /** AI로 만들었다는 표시다. 출처를 
 export type Asset =
   | ({kind: 'photo'} & Pictured)
   | ({kind: 'clip'; seconds: number} & Pictured)
-  | {kind: 'map'; credit: string; region: {text: string; at: LonLat}; point: {text: string; at: LonLat} | null; from: LonLat; to: LonLat}
-  | {kind: 'document'; credit: string; heading: string; before: string; highlight: string; after: string; /** 우리말로 옮겨 보일 때의 원문 */ original: string | null}
+  | {kind: 'map'; credit: string; region: {text: string; at: LonLat}; point: {text: string; at: LonLat} | null; from: LonLat; to: LonLat; /** 이 말을 할 때 지점이 나타난다. 없으면 전에 만든 화면이다 */ said?: string}
+  | {kind: 'route'; credit: string; stops: {text: string; at: LonLat}[]; /** 거짓이면 실제 길을 몰라 점선이다 */ solid: boolean}
+  | {kind: 'document'; credit: string; heading: string; before: string; highlight: string; after: string; /** 우리말로 옮겨 보일 때의 원문 */ original: string | null; said?: string}
   | {kind: 'number'; credit: string; label: string; value: string; /** 견줄 대상 */ versus?: {label: string; value: string}; /** 뒤에 깐 사진 */ back?: {src: string; width: number; height: number}};
 /** 숫자 뒤의 사진을 어둡게 하는 만큼. 가장 밝은 사진에서도 흰 글자의 명암비가 4.5를 넘는다 */
 export const DIM = 0.72;
@@ -31,16 +32,17 @@ export function assetOf(m: Media['media'][number], materials: Research['material
   if (m.kind === 'photo') return m.file ? {kind: 'photo', credit, ...notice, src: srcOf(m), width, height} : null;
   if (m.kind === 'clip') return m.file && m.seconds ? {kind: 'clip', credit, ...notice, src: srcOf(m), width, height, seconds: m.seconds} : null;
   if (!drawn) return null;
-  if ('region_at' in drawn) return {kind: 'map', credit, region: {text: drawn.region_label, at: drawn.region_at}, point: drawn.point_at && {text: drawn.place_label, at: drawn.point_at}, from: drawn.from, to: drawn.to};
+  if ('region_at' in drawn) return {kind: 'map', credit, region: {text: drawn.region_label, at: drawn.region_at}, point: drawn.point_at && {text: drawn.place_label, at: drawn.point_at}, from: drawn.from, to: drawn.to, ...(drawn.said !== undefined && {said: drawn.said})};
+  if ('stops' in drawn) return {kind: 'route', credit, stops: drawn.stops.map(({label, at}) => ({text: label, at})), solid: drawn.solid};
   if ('value' in drawn) return {kind: 'number', credit, label: drawn.label, value: drawn.value, ...(drawn.versus && {versus: drawn.versus}), ...(m.file && {back: {src: srcOf(m), width, height}})};
-  const card = materials.find((x) => x.id === drawn.source_id), korean = drawn.translation || card?.quote_ko;
+  const card = materials.find((x) => x.id === drawn.source_id), korean = drawn.translation || card?.quote_ko, said = drawn.said === undefined ? {} : {said: drawn.said};
   // 외국어 원문은 우리말로 옮긴 것을 크게 보이고 원문을 작게 적는다
-  if (korean && !/[가-힣]/.test(drawn.highlight)) return {kind: 'document', credit, heading: drawn.heading, before: '', highlight: korean, after: '', original: drawn.highlight};
+  if (korean && !/[가-힣]/.test(drawn.highlight)) return {kind: 'document', credit, heading: drawn.heading, before: '', highlight: korean, after: '', original: drawn.highlight, ...said};
   const quote = card?.quote ?? drawn.highlight, at = Math.max(0, quote.indexOf(drawn.highlight));
   // 칠한 대목 뒤의 마침표는 함께 칠한다. 따로 두면 혼자 다음 줄로 내려갈 수 있다
   const before = quote.slice(0, at), rest = quote.slice(at + drawn.highlight.length), mark = /^[^\s\p{L}\p{N}]+/u.exec(rest)?.[0] ?? '', after = rest.slice(mark.length);
   return {
-    kind: 'document', credit, heading: drawn.heading, highlight: drawn.highlight + mark, original: null,
+    kind: 'document', credit, heading: drawn.heading, highlight: drawn.highlight + mark, original: null, ...said,
     before: before.length > AROUND ? `… ${before.slice(-AROUND).replace(/^\S*\s/, '')}` : before, after: after.length > AROUND ? `${after.slice(0, AROUND).replace(/\s\S*$/, '')} …` : after,
   };
 }

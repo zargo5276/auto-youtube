@@ -7,6 +7,7 @@ import type {BriefPatch, Edit, EditPatches, JobKind, JobOptions, LookPatch, Proj
 import {act, ApiError, client, read, server, setProject, sorry, useJoined, type ProjectData} from './api.ts';
 import {useAutosave, type SaveState} from './autosave.ts';
 import {withoutSound} from './steps.ts';
+import {isTour, viewOnly} from './tour.tsx';
 import {toast} from './ui.tsx';
 
 /** 영상 한 편의 화면들이 함께 쓰는 것: 자료, 저장, 되돌리기, AI에게 시키기 */
@@ -41,7 +42,7 @@ export function changeFrom({edit, scenes}: Pick<ProjectData, 'edit' | 'scenes'>,
 /** 되돌릴 수 있는 것 하나. swap은 새로 쓰기 전의 대본과 맞바꾸기다 */
 type Change = {project: ProjectPatch; /** 방향과 함께 바뀐 세부 항목 */ brief?: BriefPatch} | {lines: Patch<SentLine>} | {sections: Patch<SentSection>; order: string[] | null} | {asks: Patch<AskRow>} | {scenes: SceneChange[]} | {edit: EditChange} | {brief: BriefPatch} | {idea: {topic: string; hidden: boolean}} | {swap: true};
 
-const SCENE = ['text', 'pick', 'pick_by', 'pick_from', 'sure', 'reason', 'kept', 'reviewed', 'motion', 'transition', 'look', 'shift', 'start', 'focus', 'insert', 'caption', 'order'] as const;
+const SCENE = ['text', 'pick', 'pick_by', 'pick_from', 'sure', 'reason', 'kept', 'reviewed', 'motion', 'transition', 'look', 'shift', 'start', 'focus', 'mark', 'insert', 'caption', 'order'] as const;
 /** to의 칸 가운데 from과 다른 것만 */
 const sceneChange = (from: Scene, to: Partial<Scene>, id = from.id): SceneChange => ({id, ...Object.fromEntries(SCENE.filter((k) => k in to && JSON.stringify(to[k]) !== JSON.stringify(from[k])).map((k) => [k, to[k]]))});
 
@@ -390,7 +391,7 @@ export function useTools(id: string, data: ProjectData, page: Page, go: (page: P
   /** 제목을 비운 채 떠나면 앞의 제목으로 돌아온다 */
   const keepTitle = () => { if (save.draft.title !== undefined && !save.draft.title.trim()) save.change({title: cache().project.title}, 0); };
 
-  return {
+  const tools = {
     id, data, /** 화면이 다시 그려지기 전이라도 가장 새 자료 */ now: cache, page, go, busy, running, report, keepTitle,
     /** 저장하기 전의 값까지 더한 설정 */
     project: {...data.project, ...save.draft}, change: save.change, saving: (states.includes('failed') ? 'failed' : states.includes('saving') ? 'saving' : 'saved') as SaveState, settle, refresh,
@@ -399,6 +400,12 @@ export function useTools(id: string, data: ProjectData, page: Page, go: (page: P
     stop: () => act(server.projects[':p'].job.$delete({param})).then(refresh),
     undo: () => travel('back'), redo: () => travel('next'), canUndo: steps.current.past.length > 0, canRedo: steps.current.future.length > 0,
   };
+  if (!isTour(id)) return tools;
+  // 예시 영상. 고치는 일은 모두 보내기 전에 막고 어떻게 하면 고칠 수 있는지 알린다. 화면을 떠날 때 보내는 것은 조용히 버린다
+  const no = async () => { viewOnly(); return false; }, drop = () => {};
+  return {...tools, project: data.project, saving: 'saved' as const, change: viewOnly, hold: viewOnly, report: drop, leaveLine: drop, leaveSection: drop, leaveScenes: drop, leaveAsk: drop, leaveBrief: drop,
+    editLines: no, editSections: no, editScenes: no, editLook: no, editBrief: no, keepOld: no, hideIdea: no, dropSound: no, applyTemplate: no, pickMedia: no, setAsk: no, run: no,
+    setPlaces: async () => viewOnly(), search: async () => viewOnly(), help: async () => { viewOnly(); return undefined; }, stop: async () => viewOnly(), keepTitle: drop};
 }
 export type Tools = ReturnType<typeof useTools>;
 

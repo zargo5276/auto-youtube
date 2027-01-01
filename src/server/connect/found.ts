@@ -3,6 +3,7 @@ import type {z} from 'zod';
 import type {Source} from '../../ai/forms.ts';
 import type {Media} from '../../schema.ts';
 import {cached} from '../cache.ts';
+import {own} from '../account.ts';
 import {AppError, pixabayKey} from '../files.ts';
 import {record} from '../usage.ts';
 import {searchCommons} from './commons.ts';
@@ -26,11 +27,13 @@ export class Busy extends Error {}
 const WAITS = [2000, 5000, 15_000, 30_000];
 /** 끝까지 기다려도 바쁘면 이 시간 동안은 한 번만 더 해 보고 넘어간다 */
 const BUSY_FOR = 60_000;
-const gaveUp = new Map<Source, number>(), lines = new Map<Source, Promise<unknown>>();
+const gaveUp = new Map<string, number>(), lines = new Map<string, Promise<unknown>>();
+/** Pixabay는 키마다 세므로 사람마다 줄을 따로 둔다. 나머지는 키가 없어 이 서버가 통째로 한 사람이다 */
+const doorOf = (source: Source) => (source === 'pixabay' ? own(source) : source);
 /** 한 곳에는 한 번에 하나씩만 묻는다. 바빠서 쉬는 동안 다른 검색도 함께 기다린다 */
 function inLine<T>(source: Source, work: () => Promise<T>): Promise<T> {
-  const mine = (lines.get(source) ?? Promise.resolve()).then(work, work);
-  lines.set(source, mine.catch(() => {}));
+  const door = doorOf(source), mine = (lines.get(door) ?? Promise.resolve()).then(work, work);
+  lines.set(door, mine.catch(() => {}));
   return mine;
 }
 /** 검사에서 기다리지 않게 바꾸는 자리 */
@@ -73,8 +76,8 @@ async function searchNow(project: string, source: Source, q: string, signal: Abo
         return {state: 'failed', items: [], total: 0};
       }
       // Pixabay는 1분 단위로 세므로 한 번만 1분 쉰다
-      const rest = source === 'pixabay' ? [60_000][turn] : (Date.now() - (gaveUp.get(source) ?? 0) < BUSY_FOR ? WAITS.slice(0, 1) : WAITS)[turn];
-      if (rest === undefined) gaveUp.set(source, Date.now());
+      const rest = source === 'pixabay' ? [60_000][turn] : (Date.now() - (gaveUp.get(doorOf(source)) ?? 0) < BUSY_FOR ? WAITS.slice(0, 1) : WAITS)[turn];
+      if (rest === undefined) gaveUp.set(doorOf(source), Date.now());
       if (rest === undefined) return {state: 'busy', items: [], total: 0};
       onRest?.(true);
       try { await pause.wait(rest, signal); } finally { onRest?.(false); }

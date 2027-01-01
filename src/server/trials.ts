@@ -73,7 +73,7 @@ const stale = () => new AppError('changed', '비교한 뒤에 자료 요청이 �
 
 const moved = () => new AppError('changed', '비교한 뒤에 바뀐 장면이 있습니다', '아무것도 바꾸지 않았습니다. 바뀔 장면을 다시 확인해 주세요.');
 
-const FOUND = ['candidates', 'pick', 'first_pick', 'pick_by', 'pick_from', 'sure', 'reason', 'start', 'focus', 'reviewed', 'kept'] as const;
+const FOUND = ['candidates', 'pick', 'first_pick', 'pick_by', 'pick_from', 'sure', 'reason', 'start', 'focus', 'mark', 'reviewed', 'kept'] as const;
 /** 고른 장면만 한 번에 바꾼다. 하나라도 그 사이 바뀌었으면 아무것도 바꾸지 않는다. 고르지 않은 장면은 조건도 자료도 그대로다 */
 export function applyTrials(id: string, chosen: string[]) {
   const {from, scenes: rows} = readPart(id, 'trials'), {scenes} = readPart(id, 'scenes'), asks = readAsks(id), find = (x: string) => rows.find((r) => r.id === x), {confirmed} = readProject(id);

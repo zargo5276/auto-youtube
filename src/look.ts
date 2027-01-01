@@ -11,7 +11,7 @@ export const sideOf = ({format}: Pick<Project, 'format'>): Side => (format === '
 export const LIMITS = {
   size: [0.8, 1.3], outline: [0, 1.5], opacity: [0.4, 1], pad: [6, 40], round: [0, 40], thick: [3, 20], power: [0, 2],
   /** 화면 폭의 퍼센트와, 불투명도의 퍼센트 */ logoWidth: [4, 20], logoOpacity: [20, 100],
-  /** 글자 수 */ logoText: 16, name: 30, caption: 400, mark: 40, marks: 20, request: 500, /** 장면의 평균 길이(초) */ pace: [1.5, 10],
+  /** 글자 수 */ logoText: 16, name: 30, caption: 400, mark: 40, marks: 20, /** 사진 위 표시의 이름 */ markName: 10, request: 500, /** 장면의 평균 길이(초) */ pace: [1.5, 10],
   /** 주제 단계: 세부 항목 하나의 글자 수, 다룰 부분과 뺄 부분의 개수, 화면에 두는 추천 주제의 수, 추천할 때 참고하는 관심 분야의 수, 다른 영상에서 최근에 보여 준 주제를 피하는 수 */ brief: 120, parts: 8, ideas: 24, interests: 8, recent: 60,
   /** 음악: 말보다 몇 LU 낮게, 점점 커지고 작아지는 초, 곡의 길이(초). 효과음: 말보다 몇 LU 낮게, 길이(초), 1분에 제안하는 개수 */ below: [10, 30], fade: [0, 8], song: [5, 1200], effectBelow: [4, 20], effect: [0.05, 2], perMinute: 4,
   /** 음원 하나의 크기와 증명 파일의 크기(MB), 제목과 만든 사람의 글자 수 */ soundSize: 200, proofSize: 10, soundText: 120,

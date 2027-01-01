@@ -1,6 +1,7 @@
 import http from 'node:http';
 import type {AddressInfo} from 'node:net';
 import {answerFor} from './fake-answers.ts';
+import {listenAnywhere} from '../src/server/port.ts';
 
 /**
  * 가짜 AI 회사들. 회사마다 진짜와 같은 길과 양식으로 답한다. 모양은 2026-12-31에 공식 문서와 설치된 부품의 타입에서 옮겼다. 진짜 키로 확인한 것은 아니다.
@@ -108,7 +109,7 @@ export async function fakeAi() {
       return send(200, {id: 'c', object: 'chat.completion', created: 1, model: body.model, choices: [{index: 0, finish_reason: act === 'cut' ? 'length' : 'stop', message: {role: 'assistant', content: act === 'refuse' ? null : out, refusal: act === 'refuse' ? 'no' : null}}], usage: {prompt_tokens: 1000, completion_tokens: 400, total_tokens: 1400, prompt_tokens_details: {cached_tokens: 200}}});
     });
   });
-  await new Promise<void>((ok) => server.listen(0, '127.0.0.1', ok));
+  await listenAnywhere(server, '127.0.0.1');
   const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
   return {plan, got, state, url, hosts: {openai: `${url}/openai/v1`, anthropic: `${url}/anthropic`, gemini: `${url}/gemini`, tavily: `${url}/tavily`, youtube: `${url}/youtube`}, close: () => { server.closeAllConnections(); return new Promise<void>((ok) => server.close(() => ok())); }};
 }

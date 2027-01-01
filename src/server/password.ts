@@ -9,6 +9,12 @@ import {makeHash, SHORTEST, weak} from './login.ts';
 const LETTERS = 'abcdefghijkmnpqrstuvwxyz23456789';
 const random = () => Array.from({length: 5}, () => Array.from({length: 4}, () => LETTERS[randomInt(LETTERS.length)]).join('')).join('-');
 
+/** Google로 로그인하는 서버에는 비밀번호가 없다. 쿠키에 서명하는 값과 회원의 API 키를 잠그는 값만 만든다 */
+if (process.argv.includes('--google')) {
+  console.log(`아래 두 줄을 서버의 환경 변수나 .env에 넣어 주세요.\n\nLOGIN_SECRET=${randomBytes(32).toString('base64url')}\nKEYS_SECRET=${randomBytes(32).toString('base64url')}\n\n이 두 값은 대화, 문서, 화면 사진에 남기지 마세요. LOGIN_SECRET을 바꾸면 모두 로그아웃되고, KEYS_SECRET을 바꾸면 저장한 API 키를 모두 다시 넣어야 합니다.`);
+  process.exit(0);
+}
+
 let quiet = false;
 const out = new Writable({write(chunk, _encoding, done) { if (!quiet) process.stdout.write(chunk as Buffer); done(); }});
 const input = createInterface({input: process.stdin, output: out, terminal: process.stdin.isTTY === true}), lines = input[Symbol.asyncIterator]();

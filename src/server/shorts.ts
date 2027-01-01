@@ -13,8 +13,10 @@ import {FPS} from '../video/input.ts';
 import {fitClip, runsOf} from '../video/timeline.ts';
 import {cachedNow, cacheNow} from './cache.ts';
 import {ask} from './connect/ask.ts';
+import {isOwner, own} from './account.ts';
 import {AppError, copyImages, isFull, listProjects, moveIn, newId, print, projectDir, readFilm, readJob, readProject, TEMP, writeJson} from './files.ts';
 import {whileWriting} from './jobs.ts';
+import {holdRoom} from './limits.ts';
 import {stateOf} from './state.ts';
 import {cardsFor, twice} from './story.ts';
 import {factOf, isStaleResearch, partsOf, printAsks, printFact, printPick, printScript, printTopic, scenesOf, timelineOf, viewOf} from './view.ts';
@@ -35,7 +37,8 @@ function source(id: string) {
   if (!readFilm(id) || stateOf(project, readJob(id), parts, view).status !== 'done') throw new AppError('not_ready', '완성한 영상만 쇼츠로 바꿀 수 있습니다', '영상을 먼저 만들어 주세요. 완성한 뒤에 고쳤다면 다시 만들어야 합니다.');
   return {project, parts, view};
 }
-const keyOf = (id: string, lines: Script['lines']) => `shorts ${id} ${printScript(lines)}`;
+/** 받아 둔 제안은 cache에 함께 있다. 회원의 것은 계정을 붙여 가른다. 이 PC의 것은 전에 받아 둔 것을 그대로 찾게 둔다 */
+const keyOf = (id: string, lines: Script['lines']) => `shorts ${isOwner() ? id : own(id)} ${printScript(lines)}`;
 const keptOf = (key: string): Kept => cachedNow<Kept>(key) ?? {options: [], note: null, ends: {}};
 const rangeKey = ({from, to}: Range) => `${from}-${to}`;
 
@@ -140,7 +143,7 @@ export async function makeShorts(id: string, plan: ShortsPlan) {
     const words = shareWords(line.text, own.map((s) => s.text));
     rows.push(...own.slice(0, words.length).map((s, n) => {
       // 새 글에 나오는 실제 인물을 장면에도 적어, 그 사람을 AI로 만들지 않게 한다
-      const next = {...s, people: [...new Set([...s.people, ...peopleIn(line.text, scenes.scenes)])], text: words[n]!, from: print(line.text), shift: 0, insert: null, look: s.look && {...s.look, hidden: false, marks: []}, caption: {text: null, split: null, breaks: [null, null] as [null, null]}};
+      const next = {...s, people: [...new Set([...s.people, ...peopleIn(line.text, scenes.scenes)])], text: words[n]!, from: print(line.text), shift: 0, insert: null, mark: null, look: s.look && {...s.look, hidden: false, marks: []}, caption: {text: null, split: null, breaks: [null, null] as [null, null]}};
       return {...next, pick_from: printPick(next), sure: false, reason: REWROTE, kept: null};
     }));
   }
@@ -148,7 +151,7 @@ export async function makeShorts(id: string, plan: ShortsPlan) {
   // 앞 장면의 자료가 이어지던 곳에서 자르면, 보일 자리와 클립의 시각을 이어받는다
   if (first && whole && whole.id !== first.id) {
     const s = timeline.scenes.find((x) => x.id === first.id)!;
-    rows[0] = {...first, focus: whole.focus, motion: whole.motion, start: byId.get(whole.pick ?? '')?.kind === 'clip' ? whole.start + (s.from - whole.from) / FPS : 0};
+    rows[0] = {...first, focus: whole.focus, mark: whole.mark ?? first.mark, motion: whole.motion, start: byId.get(whole.pick ?? '')?.kind === 'clip' ? whole.start + (s.from - whole.from) / FPS : 0};
   }
   // 새 영상에서 이어질 장면 전체를 클립이 채우는지 본다. 모자라면 원본이 시작하던 곳, 그래도 모자라면 클립의 처음부터 쓴다
   for (const run of runsOf(timelineOf({script: made, scenes: {v: VERSION, scenes: rows}, edit}, {lines: timed, total: seconds}).timeline.scenes)) {
@@ -212,8 +215,10 @@ export async function makeShorts(id: string, plan: ShortsPlan) {
     ...pictures.flatMap((m) => [...(m.file ? [path.join('assets', m.file)] : []), ...(m.thumb ? [path.join('thumbs', m.thumb)] : [])]),
     ...takes.flatMap((v) => [...v.takes.map((t) => t.file), v.out.file]).map((f) => path.join('voice', f)), ...tracks.flatMap((s) => [s.file, s.original, ...(s.proof ? [s.proof] : [])]).map((f) => path.join('sounds', f)),
   ];
+  let done = () => {};
   try {
     await whileWriting(id, async () => {
+      done = await holdRoom([...new Set(files)].reduce((n, file) => n + (fs.statSync(path.join(root, file), {throwIfNoEntry: false})?.size ?? 0), 0));
       writeJson(path.join(dir, 'project.json'), Project.parse(next));
       for (const [name, table] of Object.entries(tables)) writeJson(path.join(dir, `${name}.json`), table);
       for (const file of new Set(files)) {
@@ -227,6 +232,6 @@ export async function makeShorts(id: string, plan: ShortsPlan) {
     fs.rmSync(dir, {recursive: true, force: true});
     if ((e as NodeJS.ErrnoException).code === 'ENOENT' && !isFull(e)) throw new AppError('not_ready', '원본에서 쓰던 파일을 찾을 수 없습니다', '원본의 자료나 음성 파일을 지웠다면 되돌린 뒤 다시 시도해 주세요.');
     throw e;
-  }
+  } finally { done(); }
   return {id: copy, page: stateOf(next, null).page, /** 다시 확인하고 음성을 만들 문장 수 */ changed: changed.size, /** 그 가운데 사실 확인이 남은 문장 수 */ facts: lines.filter((l) => changed.has(l.id) && l.kind === 'fact').length, /** 보일 자리를 확인할 장면 수 */ check: shown.filter((s) => !s.sure && s.kept === null).length};
 }

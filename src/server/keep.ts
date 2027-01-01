@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import {Readable} from 'node:stream';
 import {crc32} from 'node:zlib';
+import {own} from './account.ts';
 import {AppError, FULL, isFull, KEEP, KEPT, projectDir, readFilm, readProject, rename, safeName, writeJson} from './files.ts';
 import {z} from 'zod';
 import {chapterText} from '../chapters.ts';
@@ -94,7 +95,8 @@ async function gather(id: string, film: FilmFile): Promise<{folder: string; name
     const names = saved.files.map((f) => f.name).filter((name) => typeOf(at(name)) === 'file');
     if (names.length) return {folder, names};
   }
-  const ours = new Map(saved.files.map((f) => [f.name.toLowerCase(), new Set(f.sha)])), write = (files: Kept['files'], more: Partial<Kept>) => writeJson(listOf(dir), {...saved, error: null, ...more, files} satisfies Kept);
+  // 모으는 사이에 폴더를 직접 옮겼으면 되살리지 않고 멈춘다. 쓰기 바로 앞에서 projectDir을 다시 부른다
+  const ours = new Map(saved.files.map((f) => [f.name.toLowerCase(), new Set(f.sha)])), write = (files: Kept['files'], more: Partial<Kept>) => writeJson(listOf(projectDir(id)), {...saved, error: null, ...more, files} satisfies Kept);
   for (const f of saved.files) fs.rmSync(`${at(f.name)}.part`, {force: true});
   const isOurs = async (name: string) => { const known = ours.get(name.toLowerCase()); return known !== undefined && typeOf(at(name)) === 'file' && known.has(await hashOf(at(name))); };
 
@@ -114,6 +116,7 @@ async function gather(id: string, film: FilmFile): Promise<{folder: string; name
   for (const {put, name, sha} of plan) {
     const to = at(name);
     if (typeOf(to) === null || await hashOf(to) !== sha) {
+      projectDir(id);
       fs.mkdirSync(path.dirname(to), {recursive: true});
       if ('file' in put) await fs.promises.copyFile(put.file, `${to}.part`); else fs.writeFileSync(`${to}.part`, bytesOf(put.text));
       rename(`${to}.part`, to);
@@ -135,12 +138,12 @@ export function keepFilm(id: string) {
         : ['EBUSY', 'EPERM', 'EACCES'].includes((e as NodeJS.ErrnoException).code ?? '') ? new AppError('busy', '저장 폴더의 파일이 다른 프로그램에 열려 있습니다', '그 프로그램을 닫고 다시 모아 주세요.')
         : new AppError('broken', '저장 폴더에 파일을 모으지 못했습니다', `프로젝트 폴더의 “${KEEP}”을 확인하고 다시 모아 주세요.`);
       if (why !== e) console.error(e);
-      try { writeJson(listOf(dir), {...readKept(dir), error: {made: film.made, message: why.message, next: why.next}} satisfies Kept); } catch (x) { console.error(x); }
+      try { writeJson(listOf(projectDir(id)), {...readKept(dir), error: {made: film.made, message: why.message, next: why.next}} satisfies Kept); } catch (x) { console.error(x); }
       throw why;
     });
   };
-  const turn = (turns.get(id) ?? Promise.resolve()).then(run, run);
-  turns.set(id, turn);
+  const key = own(id), turn = (turns.get(key) ?? Promise.resolve()).then(run, run);
+  turns.set(key, turn);
   return turn;
 }
 

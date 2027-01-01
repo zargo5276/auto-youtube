@@ -3,6 +3,7 @@ import {useProject, type ProjectData} from '../api.ts';
 import {canPlay} from '../board.tsx';
 import {HomeFrame} from '../frame.tsx';
 import {Current, useTools, type Page} from '../project.tsx';
+import {isTour} from '../tour.tsx';
 import {Notice} from '../ui.tsx';
 import {Ask} from './Ask.tsx';
 import {Brief} from './Brief.tsx';
@@ -49,7 +50,7 @@ function isOpen(page: Page, data: ProjectData) {
   if (page === 'material') return ready && searched && running !== 'find';
   if (page === 'edit' || page === 'play') return canPlay(data) && running !== 'find';
   // 고치고 다시 만들지 않은 영상과 세로 영상은 바꿀 수 없다
-  if (page === 'shorts') return data.project.format === 'long' && data.state.status === 'done';
+  if (page === 'shorts') return data.project.format === 'long' && data.state.status === 'done' && !isTour(data.project.id);
   if (page === 'done') return running === 'render' || film !== null || (job?.kind === 'render' && ['failed', 'interrupted', 'limited'].includes(job.state));
   return true;
 }
