@@ -1,10 +1,13 @@
 import {useEffect, useRef, useState, type KeyboardEvent} from 'react';
 import {act, read, server} from '../api.ts';
+import {mediaOf} from '../board.tsx';
 import {ProjectFrame, Strip, type Clip} from '../frame.tsx';
-import {AiNote, Ask, Bones, Planned, part, plannedText, Radio, SourceDialog, Tabs, Todo, useDraft} from '../parts.tsx';
+import {MonitorSlot} from '../monitor.tsx';
+import {AiNote, Ask, Bones, Planned, part, plannedText, Radio, SourceDialog, Tabs, Thumb, Todo, useDraft} from '../parts.tsx';
 import {useCurrent, type Line, type SentLine, type Tools} from '../project.tsx';
 import {Button, clock, comma, cx, Icon, Notice, Spinner, toast, ui, type IconName} from '../ui.tsx';
 import {Dub, DubFoot, startDub} from './Dub.tsx';
+import {FactOf, FactsDialog} from './Facts.tsx';
 import css from './Script.module.css';
 
 type Tab = 'why' | 'ai' | 'template' | 'voice';
@@ -26,13 +29,13 @@ function groupsOf({script, view}: Tools['data']) {
 
 export function Script() {
   const t = useCurrent(), {script, view, scenes, reviews} = t.data, writing = t.running === 'script', dubbing = t.running === 'dub';
-  const [picked, setPicked] = useState<string | null>(null), [tabState, setTab] = useState<Tab>('why'), [suggestion, setSuggestion] = useState<Suggestion | null>(null), [plain, setPlain] = useState(false);
+  const [picked, setPicked] = useState<string | null>(null), [tabState, setTab] = useState<Tab>('why'), [suggestion, setSuggestion] = useState<Suggestion | null>(null), [plain, setPlain] = useState(false), [facts, setFacts] = useState(false);
   const tab = dubbing ? 'voice' : tabState, at = Math.max(0, script.lines.findIndex((l) => l.id === picked)), line = script.lines[at], groups = groupsOf(t.data);
   const plannedOf = (id: string) => { const s = scenes.scenes.find((x) => x.line_id === id); return plannedText(s?.draw?.kind, s?.media === 'clip'); };
-  const strip = !script.lines.length ? <Waiting /> : <Strip total={view.total || t.project.target_seconds} guess={view.guess} at={line?.id} onPick={writing ? undefined : (id) => pick(id)}
+  const plan = !script.lines.length ? <Waiting /> : <Strip total={view.total || t.project.target_seconds} at={line?.id} onPick={writing ? undefined : (id) => pick(id)}
     sections={groups.map((g, i) => ({id: `${g.id}${i}`, name: g.name, start: g.start, seconds: g.seconds}))}
-    clips={script.lines.map((l, i): Clip => ({id: l.id, start: view.lines[i]!.start, seconds: view.lines[i]!.seconds, label: l.text, text: plannedOf(l.id), state: view.lines[i]!.voice === 'ok' ? 'read' : undefined}))} />;
-  if (writing || !line) return <ProjectFrame strip={strip} action={<Button look="primary" disabled>더빙하기</Button>}><Writing groups={groups} /></ProjectFrame>;
+    clips={script.lines.map((l, i): Clip => ({id: l.id, start: view.lines[i]!.start, seconds: view.lines[i]!.seconds, label: l.text, text: plannedOf(l.id)}))} />;
+  if (writing || !line) return <ProjectFrame plan={plan} action={<Button look="primary" disabled>더빙하기</Button>}><Writing groups={groups} /></ProjectFrame>;
 
   function pick(id: string, next?: Tab) {
     setPicked(id);
@@ -48,13 +51,14 @@ export function Script() {
   const {source, fix, check} = view.left, stale = view.lines.filter((l) => l.voice === 'stale').length, none = view.lines.some((l) => l.voice === 'none');
   const action = dubbing || view.dubbed && !source && !fix && !check ? <Button look="primary" disabled={dubbing || !view.confirmed} onClick={() => t.go('ask')}>자료 요청</Button>
     : source + fix ? <Button look="warn" icon="warn" onClick={() => goNext(['source', 'fix'])}>수정할 문장 보기</Button>
-    : check ? <Button look="warn" icon="flag" onClick={() => goNext(['check'])}>확인할 문장 {check}개 보기</Button>
+    : t.running === 'facts' ? <Button icon="search" onClick={() => setFacts(true)}>사실 확인 중</Button>
+    : check ? <Button look="warn" icon="flag" onClick={() => setFacts(true)}>확인할 문장 {check}개 보기</Button>
     : stale && !none ? <Button look="warn" icon="mic" disabled={t.running !== null} onClick={() => startDub(t).then(() => setTab('voice'))}>{stale === view.lines.length ? '전체 다시 더빙' : `음성 다시 만들기 ${stale}개`}</Button>
     : tab === 'voice' ? <Button look="primary" icon="mic" disabled={t.running !== null} onClick={() => startDub(t)}>전체 더빙</Button>
     : <Button look="primary" icon="mic" onClick={() => setTab('voice')}>더빙 목소리 선택</Button>;
 
   return (
-    <ProjectFrame strip={strip} action={action}>
+    <ProjectFrame plan={plan} at={view.board.find((b) => b.line_id === line.id)?.id} onPick={(id) => pick(view.board.find((b) => b.id === id)!.line_id)} action={action}>
       <div className={css.three}>
         <nav className={cx(part.pane, part.left)} aria-label="구간">
           <div className={part.head}><h2>구간</h2></div>
@@ -66,10 +70,10 @@ export function Script() {
         </nav>
         <div className={part.work}><div className={cx(css.page, plain && css.plain)}>
           <input className={cx(part.bare, css.title)} aria-label="제목" maxLength={100} value={t.project.title} onChange={(e) => t.change({title: e.target.value})} onBlur={t.keepTitle} />
-          <div className={css.about}>{t.project.pasted ? <AiNote><Icon name="copy" size={14} />직접 붙여넣은 대본</AiNote> : <AiNote>구성과 조사한 근거를 바탕으로 AI가 작성</AiNote>}<span className={ui.s}>{view.guess ? '시각은 예상이며 더빙하면 확정됩니다' : '더빙한 음성에 맞춘 시각입니다'}</span><span className={ui.gap} /><label className={cx(part.row, ui.s)}>글만 보기<input type="checkbox" className={part.switch} checked={plain} onChange={(e) => setPlain(e.target.checked)} /></label></div>
+          <div className={css.about}>{t.project.pasted ? <AiNote><Icon name="copy" size={14} />직접 붙여넣은 대본</AiNote> : <AiNote>구성과 조사한 근거를 바탕으로 AI가 작성</AiNote>}<span className={ui.s}>{view.guess ? '시각은 예상이며 더빙하면 확정됩니다' : '더빙한 음성에 맞춘 시각입니다'}</span><span className={ui.gap} /><Button size="small" icon="list" onClick={() => setFacts(true)}>사실 확인 목록</Button><label className={cx(part.row, ui.s)}>글만 보기<input type="checkbox" className={part.switch} checked={plain} onChange={(e) => setPlain(e.target.checked)} /></label></div>
           <div className={cx(css.line, css.columns)}><span>시각</span><span>대사</span><span>화면</span></div>
           {groups.map((g, i) => <div key={`${g.id}${i}`}><h2>{g.name}</h2>{g.lines.map(({line: l, at: n}) => {
-            const {start, need, voice} = view.lines[n]!, scene = scenes.scenes.filter((s) => s.line_id === l.id)[0];
+            const {start, need, voice} = view.lines[n]!, scene = scenes.scenes.filter((s) => s.line_id === l.id)[0], row = view.board.find((b) => b.line_id === l.id), picked = row && mediaOf(t.data, row).picked;
             return (
               <div key={l.id} id={`line-${l.id}`} className={cx(css.line, l.id === line.id && css.on)} onClick={() => { if (l.id !== line.id) pick(l.id); }}>
                 <i>{clock(start)}</i>
@@ -79,19 +83,21 @@ export function Script() {
                     <Button look="ghost" size="small" className={css.hover} onClick={() => pick(l.id, 'ai')}>AI로 수정</Button>
                     {voice === 'stale' && !dubbing && <span className={cx(ui.tag, ui.tagAsk)}>음성 다시 만들기 필요</span>}
                   </div></div>
-                <span className={css.shows}><Planned method={scene?.draw?.kind} clip={scene?.media === 'clip'} /><span title={scene?.shows}>{scene?.shows ?? g.name}</span></span>
+                <span className={css.shows}>{picked ? <Thumb of={picked} bare /> : <Planned method={scene?.draw?.kind} clip={scene?.media === 'clip'} />}<span title={scene?.shows}>{scene?.shows ?? g.name}</span></span>
               </div>
             );
           })}</div>)}
         </div></div>
         <aside className={cx(part.pane, part.right)}>
           <Tabs value={tab} onChange={setTab} options={[{value: 'why', text: '근거', icon: 'link'}, {value: 'ai', text: 'AI 도움'}, {value: 'template', text: '템플릿', icon: 'list'}, {value: 'voice', text: '더빙', icon: 'mic'}]} />
+          <MonitorSlot />
           {tab === 'why' && <Why key={line.id} line={line} number={at + 1} issues={reviews.script?.issues ?? []} toAi={() => setTab('ai')} onChecked={goNext} />}
           {tab === 'ai' && <Help line={line} at={at} suggestion={suggestion} setSuggestion={setSuggestion} pick={pick} />}
           {tab === 'template' && <Template />}
           {tab === 'voice' && <><Dub key={line.id} line={line} at={at} /><DubFoot /></>}
         </aside>
       </div>
+      {facts && <FactsDialog onClose={() => setFacts(false)} onOpen={(id) => { setFacts(false); pick(id, 'why'); }} />}
     </ProjectFrame>
   );
 }
@@ -156,6 +162,7 @@ function Why({line, number, issues, toAi, onChecked}: {line: Line; number: numbe
         {own.map((i) => <div key={i.at} style={{marginBottom: 12}}><Notice tone="bad" icon="warn" title={i.reason}>{i.fix}<div style={{marginTop: 8}}><Button size="small" onClick={() => accept(i.at)}>그대로 사용</Button></div></Notice></div>)}
         {doubts.map((x) => <div key={x.reason} style={{marginBottom: 12}}><Notice tone="ask" icon="flag" title="직접 확인해 주세요">{x.reason}</Notice></div>)}
         {hints.map((i) => <div key={i.at} style={{marginBottom: 12}}><Notice title="이렇게 고치면 더 좋습니다">{i.reason}<br />{i.fix}</Notice></div>)}
+        <FactOf id={line.id} />
         {!cards.length && !need && <Notice title="확인할 내용이 없는 문장입니다">숫자나 조사한 사실이 들어 있지 않습니다.</Notice>}
         {cards.length > 0 && <><h3 style={{marginBottom: 4}}>대본의 문장</h3><p>{line.text}</p></>}
         {cards.map((m) => (
@@ -271,8 +278,8 @@ function Waiting() {
   const {data: {script}} = useCurrent();
   let at = 0;
   const sections = script.sections.map((s) => { const start = at; at += s.seconds; return {...s, start}; });
-  const clips = sections.flatMap((s) => { const n = Math.max(1, s.shows.length); return Array.from({length: n}, (_, i): Clip => ({id: `${s.id}-${i}`, start: s.start + (s.seconds * i) / n, seconds: s.seconds / n, label: s.name, state: 'empty'})); });
-  return <Strip sections={sections} clips={clips} total={at || 1} guess />;
+  const clips = sections.flatMap((s) => { const n = Math.max(1, s.shows.length); return Array.from({length: n}, (_, i): Clip => ({id: `${s.id}-${i}`, start: s.start + (s.seconds * i) / n, seconds: s.seconds / n, label: s.name})); });
+  return <Strip sections={sections} clips={clips} total={at || 1} />;
 }
 
 const STEPS = ['대본 작성', '숫자와 이름을 자료와 비교', '읽기 좋게 다듬기', '장면 나누기'];
@@ -286,7 +293,7 @@ function Writing({groups}: {groups: ReturnType<typeof groupsOf>}) {
         {fresh ? groups.map((g, i) => <div key={i}><h2>{g.name}</h2>{g.lines.map(({line, at: n}) => <div key={line.id} className={css.line}><i>{clock(view.lines[n]!.start)}</i><div>{line.text}</div></div>)}</div>)
           : <div style={{padding: '14px 60px'}}><Bones widths={['88%', '64%', '92%', '58%', '80%', '70%']} /></div>}
       </div></div>
-      <aside className={cx(part.pane, part.right)}><div className={part.head}><h2>진행 상황</h2><span className={ui.gap} /><Spinner /></div><div className={part.scroll}><Todo steps={STEPS} at={at} /><p className={ui.s} style={{marginTop: 12}}>보통 몇 분 걸립니다. 창을 닫아도 계속 진행됩니다.</p></div><div className={part.foot}><Button size="small" icon="x" onClick={t.stop}>중지</Button></div></aside>
+      <aside className={cx(part.pane, part.right)}><div className={part.head}><h2>진행 상황</h2><span className={ui.gap} /><Spinner /></div><MonitorSlot /><div className={part.scroll}><Todo steps={STEPS} at={at} /><p className={ui.s} style={{marginTop: 12}}>보통 몇 분 걸립니다. 창을 닫아도 계속 진행됩니다.</p></div><div className={part.foot}><Button size="small" icon="x" onClick={t.stop}>중지</Button></div></aside>
     </div>
   );
 }

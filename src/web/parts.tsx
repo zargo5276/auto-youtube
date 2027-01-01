@@ -1,4 +1,5 @@
 import {useEffect, useRef, useState, type KeyboardEvent, type ReactNode} from 'react';
+import {FIELDS, type Field} from '../brief.ts';
 import {act, server, upload, useJoined} from './api.ts';
 import type {SaveState} from './autosave.ts';
 import css from './parts.module.css';
@@ -8,7 +9,7 @@ import {Button, clock, cx, Dialog, Icon, IconButton, Segmented, Spinner, toast, 
 /** 제작 화면들이 함께 쓰는 부품 */
 export {css as part};
 
-export const SOURCES = {commons: '위키미디어', nasa: 'NASA', pixabay: 'Pixabay', mine: '내 파일', made: '직접 제작'} as const;
+export const SOURCES = {commons: '위키미디어', nasa: 'NASA', pixabay: 'Pixabay', mine: '내 파일', made: '직접 제작', music: '배경 음악', effect: '효과음'} as const;
 export const RELATIONS = {real: '실제 자료', related: '관련 자료', reference: '참고 화면'} as const;
 /** 고른 자료의 종류 */
 export const KINDS: Record<Media['kind'], [string, IconName]> = {photo: ['사진', 'photo'], clip: ['영상 클립', 'video'], map: ['지도', 'map'], document: ['문서', 'doc'], number: ['큰 숫자', 'num']};
@@ -17,7 +18,10 @@ const METHODS: Record<string, [string, IconName]> = {find: ['사진', 'photo'], 
 /** AI가 쓴 글에는 무엇을 바탕으로 썼는지 붙인다 */
 export const AiNote = ({children}: {children: ReactNode}) => <span className={css.ai}>{children}</span>;
 
+/** AI로 만든 자료는 어디에서나 그렇다고 적는다 */
+export const AiMark = ({of: m}: {of: Media}) => <span className={cx(ui.tag, css.made)}>{m.kind === 'clip' ? 'AI 영상' : 'AI 이미지'}</span>;
 export const Relation = ({of: m}: {of: Media}) => {
+  if (m.ai) return <AiMark of={m} />;
   if (m.source === 'mine') return <span className={cx(ui.tag, css.mine)}>내 자료</span>;
   return m.relation && m.relation !== 'off' ? <span className={cx(ui.tag, css[m.relation])}>{RELATIONS[m.relation]}</span> : null;
 };
@@ -56,6 +60,9 @@ export function Tabs<T extends string>({value, options, onChange}: {value: T; op
     ))}</div>
   );
 }
+
+/** 분야 고르기. 여러 개를 고를 수 있다 */
+export const FieldChips = ({picked, onChange}: {picked: readonly Field[]; onChange: (next: Field[]) => void}) => <div className={css.chips} role="group" aria-label="분야">{FIELDS.map((f) => <button key={f} type="button" aria-pressed={picked.includes(f)} onClick={() => onChange(picked.includes(f) ? picked.filter((x) => x !== f) : [...picked, f])}>{f}</button>)}</div>;
 
 /** AI에게 말로 시키는 칸 */
 export function Ask({placeholder, busy, onSend}: {placeholder: string; busy: boolean; onSend: (text: string) => void}) {

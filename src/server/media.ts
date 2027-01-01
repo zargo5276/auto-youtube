@@ -4,12 +4,13 @@ import path from 'node:path';
 import {Readable, Transform} from 'node:stream';
 import {pipeline} from 'node:stream/promises';
 import type {ReadableStream} from 'node:stream/web';
-import type {Media} from '../schema.ts';
+import {madeName} from '../order.ts';
+import type {AiMade, Media} from '../schema.ts';
 import {download} from './connect/download.ts';
 import type {Found} from './connect/found.ts';
 import {clipsOfNasa} from './connect/nasa.ts';
 import {ff} from './ffmpeg.ts';
-import {AppError, DATA, editPart, isFull, projectDir, readPart, saveLogo, sha256} from './files.ts';
+import {AppError, editPart, isFull, projectDir, readPart, readProject, sha256} from './files.ts';
 
 /** 자료 표(media.json)와 그림 파일 */
 
@@ -43,7 +44,7 @@ export async function addFound(project: string, found: Found[], signal: AbortSig
       editPart(project, 'media', ({media}) => {
         const id = nextId('m', media)();
         ids.push(id);
-        return {media: [...media, {...about, id, thumb, file: null, sha256: null, received: null, relation: null, relation_reason: null, keep: false, allowed: false, drawn: null}]};
+        return {media: [...media, {...about, id, thumb, file: null, sha256: null, received: null, relation: null, relation_reason: null, keep: false, allowed: false, drawn: null, ai: null}]};
       });
     }
   };
@@ -51,7 +52,13 @@ export async function addFound(project: string, found: Found[], signal: AbortSig
   return ids;
 }
 
-async function saveThumb(project: string, url: string, signal: AbortSignal) {
+/** 없어진 추천 주제의 작은 그림을 지운다. 다른 추천이나 자료가 같은 그림을 쓰면 둔다 */
+export function dropThumbs(project: string, names: (string | null)[]) {
+  const dir = path.join(projectDir(project), 'thumbs'), used = new Set([...readProject(project).ideas, ...readPart(project, 'media').media].map((x) => x.thumb));
+  for (const name of names) if (name && !used.has(name)) fs.rmSync(path.join(dir, name), {force: true});
+}
+/** 작은 그림을 받아 thumbs에 둔다. 받지 못하면 null */
+export async function saveThumb(project: string, url: string, signal?: AbortSignal) {
   try {
     const {status, bytes} = await download(url, {bytes: 3 * 1024 * 1024, seconds: 20, signal}), kind = kindOf(bytes);
     if (status !== 200 || (kind !== 'jpg' && kind !== 'png')) return null;
@@ -60,7 +67,7 @@ async function saveThumb(project: string, url: string, signal: AbortSignal) {
     fs.writeFileSync(path.join(dir, name), bytes);
     return name;
   } catch (e) {
-    signal.throwIfAborted();
+    signal?.throwIfAborted();
     if (!(e instanceof AppError)) throw e;
     return null;
   }
@@ -101,10 +108,15 @@ export async function receive(project: string, id: string, signal: AbortSignal):
   }
   return null;
 }
-/** 보려고 받았지만 쓰지 않는 영상 클립의 파일을 지운다. 다시 고르면 다시 받는다 */
+/** 자료처에서 다시 받을 수 있는 것. 이용자가 넣은 것, AI로 만든 것, 직접 그린 것은 파일을 지우면 되찾지 못한다 */
+const again = (m: Item) => m.source !== 'mine' && m.source !== 'made' && m.ai === null && (m.file_url !== null || (m.source === 'nasa' && m.kind === 'clip' && m.source_id !== null));
+/** 보려고 받았지만 쓰지 않는 자료의 파일을 지운다. 다시 고르면 다시 받는다. 다시 받을 수 없는 것은 넘겨받아도 지우지 않는다 */
 export function dropUnused(project: string, ids: string[]) {
   const used = new Set(readPart(project, 'scenes').scenes.flatMap((s) => [s.pick, s.insert?.media]));
-  const gone = readPart(project, 'media').media.filter((m) => ids.includes(m.id) && !used.has(m.id) && m.file);
+  // 바꾸기 전에 비교하는 자료와 되돌리면 다시 쓸 자료도 쓰는 것이다
+  const {scenes: drafts, undo} = readPart(project, 'trials');
+  for (const s of [...drafts.map((d) => d.draft), ...undo.map((u) => u.before)]) used.add(s.pick);
+  const gone = readPart(project, 'media').media.filter((m) => ids.includes(m.id) && !used.has(m.id) && m.file && again(m));
   const {media} = editPart(project, 'media', (old) => ({media: old.media.map((m) => (gone.some((g) => g.id === m.id) ? {...m, file: null, sha256: null, received: null} : m))}));
   for (const {file} of gone) if (!media.some((m) => m.file === file)) fs.rmSync(path.join(projectDir(project), 'assets', file!), {force: true});
 }
@@ -115,7 +127,7 @@ const BIGGEST = 500 * 1024 * 1024;
 const notOurs = () => new AppError('bad_file', '사용할 수 없는 파일입니다', 'JPG, PNG 사진이나 MP4, MOV, WebM 영상 클립을 넣어 주세요.');
 
 /** 이용자가 고른 파일. 메모리에 통째로 올리지 않고 받는 대로 쓴다 */
-export async function addFile(project: string, body: ReadableStream<Uint8Array>, about: {title: string; allowed: boolean; credit: string}) {
+export async function addFile(project: string, body: ReadableStream<Uint8Array>, about: {title: string; allowed: boolean; credit: string; ai?: Made}) {
   const dir = path.join(projectDir(project), 'assets'), part = path.join(dir, `${randomBytes(8).toString('hex')}.part`);
   fs.mkdirSync(dir, {recursive: true});
   try {
@@ -143,8 +155,11 @@ export async function addFromUrl(project: string, url: string) {
   }
 }
 
-type About = {title: string; allowed: boolean; credit: string; page_url: string | null};
-async function keepFile(project: string, part: string, about: About): Promise<Item> {
+type Made = (kind: 'image' | 'clip') => AiMade;
+type About = {title: string; allowed: boolean; credit: string; page_url: string | null; /** AI로 만든 것이면 그 기록 */ ai?: Made};
+/** AI로 만든 것은 이용 조건 대신 만든 방법을 적는다 */
+const madeBy = (kind: Item['kind'], ai: Made) => { const made = ai(kind === 'clip' ? 'clip' : 'image'), name = madeName(kind); return {ai: made, title: name, use: 'ok' as const, allowed: true, license: name, credit: `${name}, ${made.tool}`}; };
+export async function keepFile(project: string, part: string, about: About): Promise<Item> {
   const head = Buffer.alloc(16), file = fs.openSync(part, 'r');
   fs.readSync(file, head, 0, 16, 0);
   fs.closeSync(file);
@@ -202,7 +217,7 @@ async function hashOf(file: string) {
   return hash.digest('hex');
 }
 
-async function register(project: string, given: string, givenKind: Kind, {title, allowed, credit, page_url}: About): Promise<Item> {
+async function register(project: string, given: string, givenKind: Kind, {title, allowed, credit, page_url, ai}: About): Promise<Item> {
   const {file: part, kind, ...size} = await settle(given, givenKind), sha = await hashOf(part), name = `${sha.slice(0, 16)}.${kind}`, dir = projectDir(project), clip = kind === 'mp4' || kind === 'webm';
   const thumb = `${sha.slice(0, 16)}.jpg`;
   fs.mkdirSync(path.join(dir, 'thumbs'), {recursive: true});
@@ -212,11 +227,14 @@ async function register(project: string, given: string, givenKind: Kind, {title,
   editPart(project, 'media', ({media}) => {
     const old = media.find((m) => m.sha256 === sha);
     // 다시 올리며 허락이나 출처를 적었으면 기록에 더한다. 적었던 것을 빼지는 않는다
-    const more = old && {allowed: old.allowed || allowed, ...(old.source === 'mine' && {credit: credit || old.credit, ...(allowed && {use: 'ok' as const, license: '사용 허락 확인함'})})};
-    made = old ? {...old, ...more} : {
+    // AI로 만든 것은 다시 올려도 이용 조건과 출처가 그대로다
+    const more = old && {allowed: old.allowed || allowed, ...(old.source === 'mine' && !old.ai && {credit: credit || old.credit, ...(allowed && {use: 'ok' as const, license: '사용 허락 확인함'})})};
+    // 이 앱이 만든 파일을 밖에서 만든 것으로 다시 넣으면 만든 기록은 두고 장면만 옮긴다
+    const by = old && ai && old.source === 'mine' && madeBy(old.kind, ai), ours = old?.ai?.model && by && !by.ai.model;
+    made = old ? {...old, ...more, ...(ours ? {ai: {...old.ai!, scene: by.ai.scene}} : by)} : {
       id: nextId('m', media)(), kind: clip ? 'clip' : 'photo', source: 'mine', source_id: null, title: title.slice(0, 200) || '내 파일', description: '', date: null, author: null, page_url,
       license: allowed ? '사용 허락 확인함' : '이용 조건 모름', use: allowed ? 'ok' : 'ask', credit, file_url: null, thumb, width: size.width, height: size.height, seconds: clip ? size.seconds : null,
-      file: name, sha256: sha, received: new Date().toISOString().slice(0, 10), relation: null, relation_reason: null, keep: true, allowed, drawn: null,
+      file: name, sha256: sha, received: new Date().toISOString().slice(0, 10), relation: null, relation_reason: null, keep: true, allowed, drawn: null, ai: null, ...(ai && madeBy(clip ? 'clip' : 'photo', ai)),
     };
     return {media: old ? media.map((m) => (m === old ? made : m)) : [...media, made]};
   });
@@ -224,14 +242,17 @@ async function register(project: string, given: string, givenKind: Kind, {title,
 }
 
 /** 로고 이미지. PNG와 JPG만 받는다. SVG에는 실행되는 글이 들어갈 수 있어 받지 않는다 */
-export async function addLogo(bytes: Buffer) {
-  const kind = kindOf(bytes), wrong = () => new AppError('bad_file', '사용할 수 없는 로고 이미지입니다', '배경이 투명한 PNG나 JPG를 올려 주세요.');
+/** 로고나 자막 배경으로 쓸 이미지를 영상 폴더에 넣고 이름을 돌려준다 */
+export async function addImage(project: string, bytes: Buffer) {
+  const kind = kindOf(bytes), wrong = () => new AppError('bad_file', '사용할 수 없는 이미지입니다', '배경이 투명한 PNG나 JPG를 올려 주세요.');
   if (kind !== 'png' && kind !== 'jpg') throw wrong();
-  const part = path.join(DATA, `logo-${randomBytes(8).toString('hex')}.${kind}`);
+  const part = path.join(projectDir(project), `image-${randomBytes(8).toString('hex')}.${kind}`);
   try {
     fs.writeFileSync(part, bytes);
     const {width, height} = await measure(part).catch(() => { throw wrong(); });
-    return saveLogo(bytes, {width, height, kind});
+    const name = `${sha256(bytes).slice(0, 16)}-${width}x${height}.${kind}`;
+    fs.writeFileSync(path.join(projectDir(project), name), bytes);
+    return name;
   } finally {
     fs.rmSync(part, {force: true});
   }

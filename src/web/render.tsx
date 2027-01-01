@@ -12,7 +12,7 @@ const send = async (position: number, data: Uint8Array<ArrayBuffer>) => {
 
 async function makePart() {
   const {props, first, last} = await (await fetch(at)).json() as {props: FilmProps; first: number; last: number};
-  await loadFonts();
+  await loadFonts(props.channel.caption.font.id);
   await renderMediaOnWeb({
     composition: {id: 'film', component: Film, ...SIZE[props.orientation], fps: FPS, durationInFrames: props.timeline.frames, defaultProps: props}, inputProps: props, frameRange: [first, last],
     muted: true, container: 'mp4', videoCodec: 'h264', videoBitrate: 12_000_000, licenseKey: 'free-license', delayRenderTimeoutInMilliseconds: 60_000,

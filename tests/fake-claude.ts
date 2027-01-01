@@ -23,7 +23,7 @@ else if (plan.auto) {
   const task = path.basename(args[args.indexOf('--system-prompt-file') + 1]!, '.md'), text = JSON.parse(input).message.content.map((c: {text?: string}) => c.text ?? '').join('\n');
   const nth = fs.readFileSync(calls, 'utf8').split('\n').filter((l) => l.includes(`${task}.md`)).length - 1, given = plan.tasks?.[task]?.[nth];
   if (plan.delay) await new Promise((done) => setTimeout(done, plan.delay));
-  if (task === 'search' && plan.links) say({type: 'user', message: {role: 'user', content: [{type: 'tool_result', tool_use_id: 't1', content: `Web search results for query: "a"\n\nLinks: ${JSON.stringify(plan.links.map((url) => ({title: 'a', url})))}`}]}});
+  if (['search', 'fact-check'].includes(task) && plan.links) say({type: 'user', message: {role: 'user', content: [{type: 'tool_result', tool_use_id: 't1', content: `Web search results for query: "a"\n\nLinks: ${JSON.stringify(plan.links.map((url) => ({title: 'a', url})))}`}]}});
   if (given === 'limit') say({type: 'rate_limit_event', rate_limit_info: {status: 'rejected', resetsAt: Math.round(Date.now() / 1000) + 3600}}, {type: 'result', is_error: true, api_error_status: 429, result: 'limit'});
   else say({type: 'result', subtype: 'success', is_error: false, structured_output: given ?? answerFor(task, text), total_cost_usd: 0.01, modelUsage: {'claude-opus-5-6': {inputTokens: 1000, outputTokens: 300, cacheReadInputTokens: 0, cacheCreationInputTokens: 0, webSearchRequests: 0}}});
 } else {

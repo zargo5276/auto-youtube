@@ -143,20 +143,12 @@ test('고치면 좋음 1: 구성을 건너뛰고 다시 쓴 뒤 되돌리면 구
   assert.deepEqual([p.project.title, p.script], [old.project.title, old.script]);
 });
 
-test('고치면 좋음 2: 주제 제안을 되돌리면 적용하기 직전의 글로 돌아간다', async () => {
-  const {id} = await ok('POST', '/projects', {topic: '처음 주제', format: 'long'});
-  await ok('PATCH', `/projects/${id}`, {detail: '상세'});
-  await ok('POST', `/projects/${id}/help`, {task: 'topic'});
-  await ok('PATCH', `/projects/${id}/suggestions`, {at: 1, state: 'applied'});
-  await ok('PATCH', `/projects/${id}`, {topic: '내가 고친 주제'});
-  await ok('PATCH', `/projects/${id}/suggestions`, {at: 0, state: 'applied'});
-  assert.equal((await ok('PATCH', `/projects/${id}/suggestions`, {at: 0, state: 'open'})).project.topic, '내가 고친 주제');
-});
-
-test('고치면 좋음 4: 같은 문장을 동시에 두 번 읽어도 둘 다 남는다', {skip}, async () => {
+test('고치면 좋음 4: 같은 문장을 동시에 두 번 읽지 않고, 이어서 읽은 것은 둘 다 남는다', {skip}, async () => {
   const id = await pasted('같은 문장을 두 번 읽습니다.');
   const all = await Promise.all([1, 2].map(() => app.call('POST', `/projects/${id}/lines/01/take`)));
-  assert.deepEqual(all.map((r) => r.status), [200, 200]);
+  // 내 목소리로 읽을 때는 두 번 요금이 나가므로 하나만 받는다
+  assert.deepEqual(all.map((r) => r.status).sort(), [200, 409]);
+  await ok('POST', `/projects/${id}/lines/01/take`);
   assert.equal((await get(id)).voice.lines[0].takes.length, 2);
 });
 

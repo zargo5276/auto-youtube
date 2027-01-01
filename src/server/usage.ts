@@ -1,5 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import {MAKERS, SPEAKERS} from '../models.ts';
 import {UsageLine, VERSION} from '../schema.ts';
 import {DATA, listTrash} from './files.ts';
 
@@ -13,11 +14,15 @@ export function record(line: Omit<UsageLine, 'v' | 'at'>) {
   fs.appendFileSync(FILE, `${cut ? '\n' : ''}${JSON.stringify({v: VERSION, at: new Date().toISOString(), ...line})}\n`, {flush: true});
 }
 
+/** 같은 작업(ref)을 다시 적은 줄은 마지막 것만 센다. 때와 차례는 처음 시킨 때다. 요금이 나가지 않은 것으로 끝나면 0회라 뺀다 */
 function readAll(): UsageLine[] {
   if (!fs.existsSync(FILE)) return [];
-  return fs.readFileSync(FILE, 'utf8').split('\n').flatMap((text) => {
+  const lines = fs.readFileSync(FILE, 'utf8').split('\n').flatMap((text) => {
     try { return [UsageLine.parse(JSON.parse(text))]; } catch { return []; }
   });
+  const all = new Map<unknown, UsageLine>();
+  for (const l of lines) { const key = l.ref === undefined ? l : `${l.project} ${l.ref}`, first = all.get(key); all.set(key, first ? {...l, at: first.at} : l); }
+  return [...all.values()].filter((l) => l.ref === undefined || l.count > 0);
 }
 
 export const monthOf = (at: string | Date) => {
@@ -27,29 +32,45 @@ export const monthOf = (at: string | Date) => {
 
 const ROLES = ['기획', '대본', '자료', '검토'] as const;
 
-function claudeTotal(lines: UsageLine[]) {
-  const total = {calls: 0, uncounted: 0, input: 0, output: 0, cache_read: 0, cache_write: 0, tokens: 0, web_searches: 0, est_usd: 0};
+function total(lines: UsageLine[], tool: UsageLine['tool']) {
+  const sum = {calls: 0, uncounted: 0, input: 0, output: 0, cache_read: 0, cache_write: 0, tokens: 0, web_searches: 0, est_usd: 0};
   for (const line of lines) {
-    if (line.tool !== 'claude') continue;
-    total.calls += line.count;
-    if (!line.ok) total.uncounted += line.count;
-    total.web_searches += line.web_searches ?? 0;
-    total.est_usd += line.est_usd ?? 0;
+    if (line.tool !== tool) continue;
+    sum.calls += line.count;
+    if (!line.ok) sum.uncounted += line.count;
+    sum.web_searches += line.web_searches ?? 0;
+    sum.est_usd += line.est_usd ?? 0;
     for (const m of Object.values(line.models ?? {})) for (const k of ['input', 'output', 'cache_read', 'cache_write'] as const) {
-      total[k] += m[k];
-      total.tokens += m[k];
+      sum[k] += m[k];
+      sum.tokens += m[k];
     }
   }
-  return total;
+  return sum;
 }
+const claudeTotal = (lines: UsageLine[]) => total(lines, 'claude');
+/** 구독이 아닌 AI. usd는 받은 토큰으로 센 어림 금액이고, unknown은 금액을 모르는 호출의 수다. 값을 모르는 모델과, 유료 AI가 중간에 끊긴 것이다. 무료는 끊겨도 0원으로 적혀 있다 */
+const othersOf = (lines: UsageLine[]) => MAKERS.filter((m) => m !== 'claude').flatMap((maker) => {
+  const {est_usd: usd, web_searches: _, ...rest} = total(lines, maker);
+  return rest.calls ? [{maker, ...rest, usd, unknown: maker === 'gemini' ? 0 : lines.filter((l) => l.tool === maker && l.est_usd === undefined).reduce((n, l) => n + l.count, 0)}] : [];
+});
 const countOf = (lines: UsageLine[], ...tools: UsageLine['tool'][]) => lines.filter((l) => l.ok && tools.includes(l.tool)).reduce((n, l) => n + l.count, 0);
 
+/** 내 목소리로 읽은 회사. 끊겨서 금액을 모르는 것은 unknown이다 */
+const speakersOf = (lines: UsageLine[]) => SPEAKERS.flatMap((maker) => {
+  const own = lines.filter((l) => l.tool === maker);
+  return own.length ? [{maker, calls: own.reduce((n, l) => n + l.count, 0), chars: own.reduce((n, l) => n + (l.ok ? l.chars ?? 0 : 0), 0), usd: own.reduce((n, l) => n + (l.est_usd ?? 0), 0), unknown: own.filter((l) => l.est_usd === undefined).reduce((n, l) => n + l.count, 0)}] : [];
+});
+
 const sum = (lines: UsageLine[]) => ({
-  claude: claudeTotal(lines), searches: countOf(lines, 'commons', 'nasa', 'pixabay'), voices: countOf(lines, 'voice'), films: countOf(lines, 'film'),
+  claude: claudeTotal(lines), others: othersOf(lines), speakers: speakersOf(lines), /** 실제로 나가는 돈의 어림. 구독은 넣지 않는다 */ usd: [...othersOf(lines), ...speakersOf(lines)].reduce((n, x) => n + x.usd, 0), unknown: [...othersOf(lines), ...speakersOf(lines)].reduce((n, x) => n + x.unknown, 0),
+  web: countOf(lines, 'tavily'), searches: countOf(lines, 'commons', 'nasa', 'pixabay'), voices: countOf(lines, 'voice'), films: countOf(lines, 'film'),
 });
 
 /** 영상 하나가 지금까지 쓴 양 */
 export const usageOfProject = (id: string) => sum(readAll().filter((l) => l.project === id));
+
+/** 영상마다 쓴 돈. 목록에서 한 번에 센다 */
+export const spentAll = () => new Map([...Map.groupBy(readAll(), (l) => l.project)].map(([id, lines]) => { const {usd, unknown} = sum(lines); return [id, {usd, unknown}]; }));
 
 export function usageOf(month: string, titles: Map<string, string>) {
   const all = readAll(), lines = all.filter((l) => monthOf(l.at) === month);

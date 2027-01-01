@@ -1,9 +1,9 @@
 import type {ProjectData} from './api.ts';
-import {Strip, type Clip} from './frame.tsx';
-import {part, plannedText} from './parts.tsx';
+import css from './frame.module.css';
+import {part} from './parts.tsx';
 import {useCurrent, type SceneChange, type Tools} from './project.tsx';
 import {act, server} from './api.ts';
-import {Button, Icon, toast} from './ui.tsx';
+import {Button, Icon, toast, ui} from './ui.tsx';
 
 /** 자료 단계의 화면들이 함께 쓰는 장면의 차례 */
 
@@ -24,20 +24,13 @@ export function groupsOf({script, view}: ProjectData) {
 }
 /** 장면에 보일 자료: 고른 것, 없으면 조사하면서 찾은 것 */
 export function mediaOf({scenes, media}: ProjectData, row: Row) {
-  const scene = scenes.scenes.find((s) => s.id === row.id);
+  // 대사를 바꿔 다시 나눠야 하는 문장에는 앞의 그림을 보이지 않는다
+  const scene = row.old ? undefined : scenes.scenes.find((s) => s.id === row.id);
   return {scene, picked: media.media.find((m) => m.id === scene?.pick), near: media.media.find((m) => m.id === row.near)};
 }
 
-export function SceneStrip({onPick, at}: {onPick?: (id: string) => void; at?: string}) {
-  const {id, data, running, page, go} = useCurrent(), {view} = data;
-  const clips = view.board.map((row): Clip => {
-    const {scene, picked, near} = mediaOf(data, row), shown = picked ?? (row.searched || page === 'scenes' ? undefined : near), base = {id: row.id, start: row.start, seconds: row.seconds, label: row.text};
-    if (shown?.thumb) return {...base, image: `/api/media/${id}/thumb/${shown.id}`, flag: Boolean(picked && row.why)};
-    if (row.searched) return {...base, state: 'empty'};
-    return running === 'find' ? {...base, state: 'waiting'} : {...base, text: plannedText(scene?.draw?.kind, scene?.media === 'clip')};
-  });
-  return <Strip unit="장면" sections={groupsOf(data).map(({key, name, start, seconds}) => ({id: key, name, start, seconds}))} clips={clips} total={view.total} guess={view.guess} at={at} onPick={onPick} onPlay={canPlay(data) && page === 'scenes' && running !== 'find' ? () => go('play') : undefined} />;
-}
+/** 타임라인에 보일 것이 있다: 고른 자료나 더빙한 음성 */
+export const filled = (data: ProjectData) => data.view.lines.some((l) => l.voice !== 'none') || data.view.board.some((row) => mediaOf(data, row).picked);
 
 /** 전체 미리보기를 열 수 있는가 */
 export const canPlay = ({view}: ProjectData) => view.confirmed && view.board.some((b) => b.searched) && view.lines.every((l) => l.voice !== 'none');
@@ -73,8 +66,19 @@ export async function readAgain(t: Tools, lines: string[]) {
   } finally { t.setWaiting(null); await t.refresh(); }
 }
 /** 장면을 연다 */
-export const openScene = (t: Tools, id: string) => { t.setScene(id); t.go('edit'); };
-export async function makeFilm(t: Tools) { if (await t.run('render')) t.go('done'); }
+export const openScene = (t: Tools, id: string) => { t.setScene(id); t.go('material'); };
+export async function makeFilm(t: Tools) {
+  const {asks} = t.data.state;
+  if (!(await t.run('render'))) return;
+  t.go('done');
+  if (asks) toast(`검색하지 않은 요청 ${asks}개는 이번 영상에 들어가지 않습니다`);
+}
+export const unsearchedText = (n: number) => `검색하지 않은 요청 ${n}개 보기`;
+/** 완성한 뒤에 적기만 한 요청. 할 일로 이끌지 않는 대신 여기서 알린다 */
+export function Unsearched({className}: {className?: string}) {
+  const t = useCurrent(), {asks} = t.data.state;
+  return asks ? <div className={className}><button type="button" className={ui.link} onClick={() => t.go('ask')}>{unsearchedText(asks)}</button></div> : null;
+}
 
 /** 위쪽의 버튼. 남은 일 가운데 가장 먼저 할 것 하나다 */
 export function NextAction() {
@@ -82,11 +86,37 @@ export function NextAction() {
   if (unsure.length) return <Button look="warn" icon="flag" disabled={off} onClick={() => openScene(t, data.view.board.find((b) => b.line_id === unsure[0]!.id)!.id)}>확인할 문장 {unsure.length}개 보기</Button>;
   if (stale.length) return <Button look="warn" icon="mic" disabled={off} onClick={() => readAgain(t, stale.map((l) => l.id))}>음성 {stale.length}개 다시 만들기</Button>;
   if (left.length) return <Button look="warn" icon="flag" disabled={off} onClick={() => openScene(t, left[0]!.id)}>확인할 장면 {left.length}개 보기</Button>;
+  if (t.page !== 'edit' && !data.view.watched) return <Button look="primary" icon="cr" disabled={off} onClick={() => t.go('edit')}>편집으로</Button>;
   if (!data.view.watched) return <Button look="primary" icon="play" disabled={off} onClick={() => t.go('play')}>전체 미리보기</Button>;
   if (data.state.status === 'done') return <Button look="primary" icon="check" onClick={() => t.go('done')}>완성 화면으로</Button>;
   return <Button look="primary" icon="film" disabled={off} onClick={() => makeFilm(t)}>{data.film ? '다시 만들기' : '영상 만들기'}</Button>;
 }
+/** 영상을 만들기 전에 마쳐야 하는 확인. 여러 화면에 나뉜 조건을 모은다. 서버가 만들기 전에 보는 것(film.ts의 assertCanFilm)과 같다 */
+export function remainingOf(data: ProjectData): {name: string; to: 'script' | 'ask' | 'scene' | 'play'; scene?: string}[] {
+  const {view, project, script} = data, unsure = unsureLines(data).length, voices = view.lines.filter((l) => l.voice !== 'ok').length, left = toCheck(data), empty = view.board.filter((b) => !b.searched && !mediaOf(data, b).picked).length;
+  // 대본을 쓰는 동안에는 부담이 되지 않게 보이지 않는다
+  if (!script.lines.length || project.confirmed.script === null || data.state.status === 'done') return [];
+  return [
+    ...(unsure ? [{name: `문장 ${unsure}개`, to: 'script' as const}] : !view.confirmed ? [{name: '대본 확정', to: 'script' as const}] : []),
+    ...(voices ? [{name: `음성 ${voices}개`, to: 'script' as const}] : []),
+    ...(empty ? [{name: `자료를 찾지 않은 장면 ${empty}개`, to: 'ask' as const}] : []),
+    ...(left.length ? [{name: `장면 ${left.length}개`, to: 'scene' as const, scene: left[0]!.id}] : []),
+    ...(view.watched ? [] : [{name: '전체 미리보기', to: 'play' as const}]),
+  ];
+}
+/** 완성까지 남은 확인을 한곳에 보인다. 대본을 확정한 뒤부터 나온다 */
+export function Remaining() {
+  const t = useCurrent(), rows = ['topic', 'brief', 'directions', 'outline', 'shorts'].includes(t.page) || t.running !== null ? [] : remainingOf(t.data);
+  if (!rows.length) return null;
+  /** 지금 열리는 화면만 누를 수 있다. 자료와 편집은 대본을 확정하고 더빙해야 열린다(Project.tsx의 isOpen) */
+  const {view} = t.data, opens = (to: string) => to !== t.page && (to === 'script' || (to === 'play' ? rows.length === 1 : view.confirmed && (view.dubbed || canPlay(t.data))));
+  return (
+    <section className={css.remaining} aria-label="완성까지 남은 확인"><b>완성까지 남은 확인</b>
+      {rows.map(({name, to, scene}) => !opens(to) ? <span key={name}>{name}</span> : <button key={name} type="button" className={ui.link} onClick={() => (scene ? openScene(t, scene) : t.go(to as 'script'))}>{name}</button>)}
+    </section>
+  );
+}
 export function Order() {
-  const {data} = useCurrent(), steps: [string, boolean][] = [['장면 확인', !toCheck(data).length && !staleLines(data).length && !unsureLines(data).length], ['전체 미리보기', data.view.watched], ['영상 만들기', data.state.status === 'done']], now = steps.findIndex(([, done]) => !done);
+  const {data} = useCurrent(), steps: [string, boolean][] = [['장면 확인', !toCheck(data).length && !staleLines(data).length && !unsureLines(data).length], ['모양 편집', data.view.watched], ['전체 미리보기', data.view.watched], ['영상 만들기', data.state.status === 'done']], now = steps.findIndex(([, done]) => !done);
   return <ol className={part.todo}>{steps.map(([name, done], i) => <li key={name} className={done ? part.did : i === now ? part.now : undefined}><em>{done ? <Icon name="check" /> : i + 1}</em><span>{name}</span></li>)}</ol>;
 }

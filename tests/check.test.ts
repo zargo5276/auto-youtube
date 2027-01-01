@@ -5,18 +5,19 @@ import {test} from 'node:test';
 import {checkLayout, checkPlan} from '../src/server/check.ts';
 import {loadProject, ROOT} from '../src/server/files.ts';
 import {trim} from '../src/server/voice.ts';
-import {FIRST_TEMPLATE, type Template} from '../src/schema.ts';
+import {FIRST_LOOK, FIRST_OLD, resolve, turnsOf} from '../src/look.ts';
+import {OldTemplate, type Look} from '../src/schema.ts';
 import type {TextBox} from '../src/video/layout.ts';
 import {checkedFrame} from '../src/video/layout.ts';
 import {shownCredit, type Asset} from '../src/video/input.ts';
-import {channelOf, LAYOUTS, ratioOf} from '../src/video/template.ts';
+import {captionBox, channelOf, ratioOf} from '../src/video/template.ts';
 import {buildTimeline, captionsOf, fitClip, timesOf, wrap, type SceneIn} from '../src/video/timeline.ts';
 
 const load = () => loadProject(path.join(ROOT, 'samples/space-sandwich'));
 type Loaded = ReturnType<typeof load>;
 const timelineOf = ({script, scenes}: Pick<Loaded, 'script' | 'scenes'>, seconds = 2.5) => {
   const {lines, total} = timesOf(script.lines.map((l) => ({id: l.id, text: l.text, seconds, gap: 0.3})));
-  return buildTimeline(lines, total, scenes.scenes);
+  return buildTimeline(lines, total, resolve(scenes.scenes, FIRST_LOOK, turnsOf(script.lines)));
 };
 const plan = (change: (p: Loaded) => void) => {
   const p = load();
@@ -44,7 +45,7 @@ test('없는 자료, 바뀐 파일, 짧은 클립, 없는 근거를 잡는다', 
 
 /* ───────── 편집표 ───────── */
 
-const base: Omit<SceneIn, 'id' | 'line_id' | 'text'> = {pick: null, motion: 'none', transition: {kind: 'cut', seconds: 0.5}, shift: 0, start: 0, focus: null, insert: null, caption: {text: null, split: null, breaks: [null, null]}};
+const base: Omit<SceneIn, 'id' | 'line_id' | 'text'> = {pick: null, look: null, motion: 'none', transition: {kind: 'cut', seconds: 0.5}, shift: 0, start: 0, focus: null, insert: null, caption: {text: null, split: null, breaks: [null, null]}};
 const scene = (id: string, text: string, more: Partial<SceneIn> = {}): SceneIn => ({...base, id, line_id: id.slice(0, 2), text, ...more});
 const four = (more: Partial<SceneIn>[] = []) => [scene('01a', '가나다라 ', more[0]), scene('01b', '마바사아자차', more[1]), scene('02a', '가나다라마바', more[2]), scene('03a', '가나다라마바', more[3])];
 const {lines: said, total} = timesOf([{id: '01', text: '가나다라 마바사아자차', seconds: 5, gap: 0.3}, {id: '02', text: '가나다라마바', seconds: 3, gap: 0.6}, {id: '03', text: '가나다라마바', seconds: 3, gap: 0.3}]);
@@ -100,12 +101,12 @@ test('짧은 클립은 늦추고, 멈추고, 그래도 모자라면 부족하다
 const em = (text: string) => [...text].reduce((n, c) => n + (c === ' ' ? 0.23 : 0.87), 0);
 const LONG = '영은 그 뒤로도 다섯 번이나 더 우주에 갔고 마지막에는 우주왕복선의 첫 비행을 이끌었으며 그 뒤에도 오랫동안 우주국에서 일했습니다';
 test('긴 자막은 두 줄을 넘지 않게 나누고, 이은 글과 전체 시간은 대사와 같다', () => {
-  for (const layout of ['full', 'paper', 'side'] as const) for (const orientation of ['landscape', 'portrait'] as const) for (const caption_size of [0.85, 1, 1.15]) {
-    const {caption} = channelOf({...FIRST_TEMPLATE, layout, caption_size}, orientation);
+  for (const orientation of ['landscape', 'portrait'] as const) for (const size of [0.85, 1, 1.3]) {
+    const {caption} = channelOf({...FIRST_LOOK, caption: {...FIRST_LOOK.caption, size}}, orientation);
     for (const text of [LONG, '짧은 글', '가'.repeat(40), `${'나'.repeat(30)} 다`]) {
       const {lines, total: seconds} = timesOf([{id: '01', text, seconds: Math.max(1, text.length / 6), gap: 0}]), t = buildTimeline(lines, seconds, [scene('01a', text)]), parts = captionsOf(t, caption, em);
       assert.equal(parts.flatMap((p) => p.lines).join('').replace(/\s/g, ''), text.replace(/\s/g, ''));
-      assert.ok(parts.every((p) => p.lines.length <= caption.lines && p.lines.every((l) => em(l) * caption.size <= caption.width)), `${layout} ${orientation} ${caption_size} ${JSON.stringify(parts)}`);
+      assert.ok(parts.every((p) => p.lines.length <= caption.lines && p.lines.every((l) => em(l) * caption.size <= caption.width)), `${orientation} ${size} ${JSON.stringify(parts)}`);
       let at = 0;
       for (const p of parts) { assert.equal(p.from, at); at += p.frames; }
       assert.equal(at, t.frames);
@@ -129,23 +130,22 @@ test('4.5초를 넘는 자막은 둘로 나누고, 사용자가 정한 글과 �
 /* ───────── 템플릿 ───────── */
 
 test('로고 이미지는 어디에 두어도 자막, 출처와 겹치지 않고 안전한 자리에 있다', () => {
-  for (const layout of ['full', 'paper', 'side'] as const) for (const orientation of ['landscape', 'portrait'] as const) for (const corner of ['tl', 'tr', 'bl', 'br'] as const) for (const [w, h] of [[480, 150], [200, 200], [150, 400]] as const) for (const width of [4, 12]) {
-    const t: Template = {...FIRST_TEMPLATE, layout, caption_size: 1.15, logo: {...FIRST_TEMPLATE.logo, kind: 'image', corner, width, file: `a-${w}x${h}.png`}}, {logo, caption: c, credit} = channelOf(t, orientation), name = `${layout} ${orientation} ${corner} ${w}x${h} ${width}`;
+  for (const orientation of ['landscape', 'portrait'] as const) for (const corner of ['tl', 'tr', 'bl', 'br'] as const) for (const [w, h] of [[480, 150], [200, 200], [150, 400]] as const) for (const width of [4, 12]) {
+    const look: Look = {...FIRST_LOOK, caption: {...FIRST_LOOK.caption, size: 1.15}, logo: {...FIRST_LOOK.logo, kind: 'image', corner, width, file: `a-${w}x${h}.png`}}, {logo, caption: c, credit} = channelOf(look, orientation), name = `${orientation} ${corner} ${w}x${h} ${width}`;
     assert.ok(logo && 'box' in logo && Math.abs(logo.box.width / logo.box.height - w / h) < 0.01, name);
-    const {x, y, width: lw, height: lh} = logo.box, tall = c.size * 1.36 * c.lines, left = c.align === 'center' ? c.x - c.width / 2 : c.x, top = c.from === 'top' ? c.at : c.from === 'bottom' ? c.at - tall : c.at - tall / 2;
+    const {x, y, width: lw, height: lh} = logo.box, {x: left, y: top, width: wide, height: tall} = captionBox(c, c.place, c.lines, c.width);
     const hits = (l: number, t2: number, r: number, b: number) => Math.min(r, x + lw) - Math.max(l, x) > 2 && Math.min(b, y + lh) - Math.max(t2, y) > 2;
-    assert.ok(!hits(left, top, left + c.width, top + tall), `자막 ${name}`);
-    const credited = credit!.size * 1.2 * credit!.lines, cl = credit!.align === 'left' ? credit!.x : credit!.x - credit!.width, ct = credit!.up ? credit!.baseline + 8 - credited : credit!.baseline - credit!.size;
+    assert.ok(!hits(left, top, left + wide, top + tall), `자막 ${name}`);
+    const credited = credit!.size * 1.2 * credit!.lines, cl = credit!.align === 'left' ? credit!.x : credit!.x - credit!.width, ct = credit!.baseline - credit!.size;
     assert.ok(!hits(cl, ct, cl + credit!.width, ct + credited), `출처 ${name}`);
     assert.ok(c.width > c.size * 5 && credit!.width > 150, name);
   }
   assert.equal(ratioOf('0123-480x150.png'), 3.2);
 });
-test('배치 셋의 자리는 화면 안에 있다', () => {
-  for (const L of Object.values(LAYOUTS)) for (const [side, w, h] of [['landscape', 1920, 1080], ['portrait', 1080, 1920]] as const) {
-    const {picture: p} = L[side];
-    assert.ok(p.x >= 0 && p.y >= 0 && p.x + p.width <= w && p.y + p.height <= h);
-  }
+test('1.0에서 신문, 옆 자막으로 저장한 템플릿도 꽉 찬 화면으로 열린다', () => {
+  for (const layout of ['full', 'paper', 'side']) assert.deepEqual(OldTemplate.parse({...FIRST_OLD, layout}), FIRST_OLD);
+  assert.equal(OldTemplate.safeParse({...FIRST_OLD, layout: '없는 배치'}).success, false);
+  for (const [side, width, height] of [['landscape', 1920, 1080], ['portrait', 1080, 1920]] as const) assert.deepEqual(channelOf(FIRST_LOOK, side).picture, {x: 0, y: 0, width, height});
 });
 
 test('음성 앞뒤의 조용한 부분을 자르고, 소리가 없으면 멈춘다', () => {
@@ -161,7 +161,7 @@ const layoutChecks = (change: (texts: TextBox[]) => void, orientation: 'landscap
     ? [text('caption', words), text('credit', 'NASA', {left: 1700, right: 1820, top: 60, bottom: 90}), text('screen', '코코아비치', {top: 400, bottom: 480})]
     : [text('caption', words, {left: 100, right: 800, top: 1100, bottom: 1200}), text('credit', 'NASA', {left: 64, right: 200, top: 300, bottom: 340})];
   change(texts);
-  return checkLayout([{frame: checkedFrame(one.scenes[0]!), texts}], one, {breakfast: first}, channelOf(FIRST_TEMPLATE, orientation), orientation).map((x) => x.check);
+  return checkLayout([{frame: checkedFrame(one.scenes[0]!), texts}], one, {breakfast: first}, channelOf(FIRST_LOOK, orientation), orientation).map((x) => x.check);
 };
 test('바른 글자 자리는 통과한다', () => {
   assert.deepEqual(layoutChecks(() => {}), []);
@@ -170,7 +170,7 @@ test('바른 글자 자리는 통과한다', () => {
 test('자막이 세 줄이거나, 밖으로 나가거나, 대사와 다르면 잡는다', () => {
   assert.deepEqual(layoutChecks((t) => { t[0]!.lines = 3; }), ['자막']);
   assert.deepEqual(layoutChecks((t) => { t[0]!.bottom = 1060; }), ['자막']);
-  assert.deepEqual(layoutChecks((t) => { t[0]!.left = 150; }), ['자막']);
+  assert.deepEqual(layoutChecks((t) => { Object.assign(t[0]!, {left: 100, right: 1640}); }), ['자막']);
   assert.deepEqual(layoutChecks((t) => { t[0]!.bottom = 1300; }, 'portrait'), ['자막']);
   assert.deepEqual(layoutChecks((t) => { t[0]!.text = '다른 말입니다'; }), ['자막']);
 });

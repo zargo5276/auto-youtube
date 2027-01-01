@@ -1,0 +1,18 @@
+/* 사실 확인 목록 */
+.group{margin-top:20px}
+.list{width:100%;border-collapse:collapse;table-layout:fixed;margin-top:8px}
+.list th{font-size:13px;font-weight:400;color:var(--sub);text-align:left;padding:0 14px 6px 0;border-bottom:1px solid var(--line)}
+.list td{padding:12px 14px 14px 0;border-bottom:1px solid var(--line);vertical-align:top;overflow-wrap:anywhere}
+.list th:first-child,.list td:first-child{width:34px;color:var(--sub)}
+.list th:nth-child(3){width:47%}
+.list th:last-child{width:126px}
+.list td:last-child{padding-right:0}
+.list td:last-child button{width:100%;margin-bottom:6px}
+.verdict{display:flex;gap:6px;margin:6px 0 4px}
+.fix{margin-top:6px;padding-left:10px;border-left:2px solid var(--pri)}
+.source+.source{margin-top:12px}
+.source blockquote{margin:4px 0;font-size:14px;background:var(--mark);padding:3px 6px;width:fit-content;max-width:100%}
+.missing{color:var(--bad)}
+.one{margin-bottom:14px}
+.one h3{display:flex;gap:6px;align-items:center;margin-bottom:4px}
+.one .source{margin-top:10px}

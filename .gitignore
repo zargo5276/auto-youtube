@@ -26,7 +26,9 @@ client_secret*.json
 !/tests/fixtures/**/*.mp3
 !/samples/*/assets/*.mp4
 !/docs/design/media/*.mp4
+!/docs/design/1.2/*.mp4
 !/src/web/sample/*.mp4
+!/src/effects/*.wav
 
 # 설치한 부품과 자동으로 생기는 파일
 node_modules/

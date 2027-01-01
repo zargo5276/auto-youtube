@@ -18,6 +18,14 @@ export async function cached<T>(key: string, make: () => Promise<T>): Promise<T>
   return value;
 }
 
+/** 만들어 둔 것이 있으면 꺼내고, 없거나 하루가 지났으면 null */
+export function cachedNow<T>(key: string): T | null {
+  const file = fileOf(key);
+  if (!isFresh(file)) return null;
+  try { return JSON.parse(fs.readFileSync(file, 'utf8')) as T; } catch { return null; }
+}
+export const cacheNow = (key: string, value: unknown) => writeJson(fileOf(key), value);
+
 /** 서버를 켤 때 한 번. 하루가 지난 것을 지운다. 목소리 견본(.wav)은 둔다 */
 export function clearOldCache() {
   if (!fs.existsSync(DIR)) return;

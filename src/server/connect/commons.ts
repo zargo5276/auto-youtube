@@ -1,5 +1,6 @@
 import {z} from 'zod';
-import {Busy, getJson, type Found, type Want} from './found.ts';
+import {usableOf} from '../../brief.ts';
+import {Busy, getJson, type Found, type Page, type Want} from './found.ts';
 import {plainText} from './page.ts';
 
 const Meta = z.object({value: z.union([z.string(), z.number()]).transform(String)}).optional();
@@ -9,7 +10,7 @@ const Info = z.object({
 });
 const Answer = z.object({
   error: z.object({code: z.string()}).optional(),
-  query: z.object({pages: z.array(z.object({pageid: z.number(), title: z.string(), index: z.number(), imageinfo: z.array(z.unknown()).optional()}))}).optional(),
+  query: z.object({searchinfo: z.object({totalhits: z.number().optional()}).optional(), pages: z.array(z.object({pageid: z.number(), title: z.string(), index: z.number(), imageinfo: z.array(z.unknown()).optional()})).default([])}).optional(),
 });
 
 /** 위키미디어가 미리 만들어 두는 그림의 폭 */
@@ -23,16 +24,16 @@ export function useOf(license: string): 'ok' | 'credit' | 'ask' | null {
   return 'ask';
 }
 
-export async function searchCommons(q: string, {page, kind}: Want, signal?: AbortSignal): Promise<Found[]> {
+export async function searchCommons(q: string, {page, kind}: Want, signal?: AbortSignal): Promise<Page> {
   const url = new URL('https://commons.wikimedia.org/w/api.php');
   url.search = new URLSearchParams({
-    action: 'query', format: 'json', formatversion: '2', generator: 'search', gsrnamespace: '6', gsrlimit: '12', gsroffset: String((page - 1) * 12), gsrsearch: `${q} filetype:${{photo: 'bitmap|drawing', clip: 'video', any: 'bitmap|drawing|video'}[kind]}`,
+    action: 'query', format: 'json', formatversion: '2', generator: 'search', gsrnamespace: '6', gsrlimit: '12', gsrinfo: 'totalhits', gsroffset: String((page - 1) * 12), gsrsearch: `${q} filetype:${{photo: 'bitmap|drawing', clip: 'video', any: 'bitmap|drawing|video'}[kind]}`,
     prop: 'imageinfo', iiprop: 'url|size|mime|extmetadata', iiurlwidth: '500', iiextmetadatafilter: 'ObjectName|ImageDescription|DateTimeOriginal|Artist|LicenseShortName',
   }).toString();
   const answer = Answer.parse(await getJson(url, signal));
   // 바쁘면 HTTP 200에 오류를 담아 보낸다
   if (answer.error) throw new Busy();
-  return (answer.query?.pages ?? []).sort((a, b) => a.index - b.index).flatMap((page): Found[] => {
+  const pages = answer.query?.pages ?? [], items = pages.sort((a, b) => a.index - b.index).flatMap((page): Found[] => {
     const parsed = Info.safeParse(page.imageinfo?.[0]);
     if (!parsed.success || !parsed.data.thumburl) return [];
     const info = parsed.data, thumb = parsed.data.thumburl, clip = info.mime.startsWith('video/'), meta = (name: keyof NonNullable<typeof info.extmetadata>) => plainText(info.extmetadata?.[name]?.value ?? '').replace(/\s*(date|label) QS:.*/s, '');
@@ -48,4 +49,5 @@ export async function searchCommons(q: string, {page, kind}: Want, signal?: Abor
       width: info.width, height: info.height, seconds: clip && info.duration ? info.duration : null,
     }];
   });
+  return {items, total: usableOf(answer.query?.searchinfo?.totalhits, pages.length, items.length)};
 }

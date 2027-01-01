@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import type {Media} from '../schema.ts';
-import {FPS, SIZE, type Asset, type Orientation} from '../video/input.ts';
+import {FPS, isTold, SIZE, type Asset, type Orientation} from '../video/input.ts';
 import {checkedFrame, type FrameLayout, type TextBox} from '../video/layout.ts';
 import {SAFE, type Channel} from '../video/template.ts';
 import {fitClip, runsOf, type Timeline} from '../video/timeline.ts';
@@ -26,7 +26,7 @@ export function checkPlan({dir, script, research, media: {media}}: Pick<Loaded, 
     const missing = ([['credit', '화면에 적을 출처'], ['license', '이용 조건']] as const).filter(([k]) => !m[k].trim() && !(k === 'credit' && m.source === 'mine')).map(([, name]) => name);
     if (missing.length) out.push({check: '출처', where, message: `비어 있습니다: ${missing.join(', ')}`});
     let key = m.id;
-    if (!m.drawn) {
+    if (!m.drawn || m.file) {
       const file = m.file && path.join(dir, 'assets', m.file);
       if (!file || !fs.existsSync(file)) { out.push({check: '자료', where, message: `${m.file ?? '받은'} 파일이 없습니다`}); continue; }
       key = sha256(fs.readFileSync(file));
@@ -47,19 +47,20 @@ const overlaps = (a: TextBox, b: TextBox) => Math.min(a.right, b.right) - Math.m
 
 /** 합성하면서 잰 글자의 자리를 본다 */
 export function checkLayout(layout: FrameLayout[], timeline: Timeline, assets: Record<string, Asset>, channel: Channel, orientation: Orientation): Problem[] {
-  const out: Problem[] = [], safe = SAFE[orientation], {caption: spot} = channel, left = spot.align === 'center' ? spot.x - spot.width / 2 : spot.x;
+  const out: Problem[] = [], safe = SAFE[orientation], {caption: spot} = channel;
   for (const scene of timeline.scenes) if (!layout.some((l) => l.frame === checkedFrame(scene))) out.push({check: '글자 자리', where: nameOf(scene), message: '글자의 자리를 재지 못했습니다'});
   for (const {frame, texts} of layout) {
     const scene = timeline.scenes.findLast((s) => s.from <= frame)!, where = `${nameOf(scene)}, ${(frame / FPS).toFixed(1)}초`, add = (check: string, message: string) => {
       if (!out.some((p) => p.check === check && p.message === message && p.where.startsWith(nameOf(scene)))) out.push({check, where, message});
     };
     const caption = texts.find((t) => t.role === 'caption');
-    if (!caption) add('자막', '자막이 없습니다');
+    // 자막은 옮긴 경계가 아니라 말하는 때를 따른다
+    if (!caption) { if (!timeline.scenes.some((s) => s.look?.hidden && s.said.from <= frame && frame < s.said.from + s.said.frames)) add('자막', '자막이 없습니다'); }
     else {
       if (caption.lines > spot.lines) add('자막', `자막이 ${caption.lines}줄입니다`);
-      if (caption.left < left - 1 || caption.right > left + spot.width + 1) add('자막', `"${caption.text}"가 정한 폭을 넘습니다`);
+      if (caption.right - caption.left > spot.width + 2) add('자막', `"${caption.text}"가 정한 폭을 넘습니다`);
     }
-    if (channel.credit && scene.pick && assets[scene.pick]?.credit && !texts.some((t) => t.role === 'credit')) add('출처', '화면에 출처가 없습니다');
+    if (scene.pick && isTold(assets[scene.pick], channel.credit.shown) && !texts.some((t) => t.role === 'credit')) add('출처', '화면에 출처가 없습니다');
     // 겹쳐 넘어가는 동안에는 앞뒤 장면의 글자가 함께 보인다. 자막과 출처만 본다
     const still = scene.enter && frame < scene.from + scene.enter.frames ? texts.filter((t) => t.role !== 'screen') : texts;
     for (const t of still) {
@@ -71,13 +72,13 @@ export function checkLayout(layout: FrameLayout[], timeline: Timeline, assets: R
   }
   // 자막을 차례로 이은 것이 말하는 글과 같아야 한다
   const shown = layout.map((l) => plain(l.texts.find((t) => t.role === 'caption')?.text ?? '')).filter((t, i, all) => t !== all[i - 1]).join('');
-  const want = timeline.scenes.map((s) => plain(s.caption.text ?? s.text)).join('');
+  const want = timeline.scenes.filter((s) => !s.look?.hidden).map((s) => plain(s.caption.text ?? s.text)).join('');
   if (layout.length && shown !== want) out.push({check: '자막', where: '전체', message: '자막의 글이 대사와 다릅니다'});
   return out;
 }
 
 /** 완성 파일을 다시 열어 잰다 */
-export async function checkFile(file: string, orientation: Orientation, frames: number) {
+export async function checkFile(file: string, orientation: Orientation, frames: number, /** 일부러 쉬는 곳(초). 여기는 조용해도 된다 */ rests: {from: number; to: number}[] = []) {
   const out: Problem[] = [], where = path.basename(file), want = SIZE[orientation], seconds = frames / FPS;
   const {stdout} = await ff('ffprobe', ['-v', 'error', '-show_entries', 'stream=codec_type,width,height,r_frame_rate,pix_fmt,color_space:format=duration', '-of', 'json', file]);
   const info = JSON.parse(stdout) as {format: {duration: string}; streams: {codec_type: string; width?: number; height?: number; r_frame_rate?: string; pix_fmt?: string; color_space?: string}[]};
@@ -96,6 +97,6 @@ export async function checkFile(file: string, orientation: Orientation, frames: 
   const {stderr} = await ff('ffmpeg', ['-hide_banner', '-i', file, '-vn', '-af', 'silencedetect=noise=-40dB:d=0.2', '-f', 'null', '-']);
   const gaps = [...stderr.matchAll(/silence_end: ([\d.]+) \| silence_duration: ([\d.]+)/g)].map((m) => ({end: Number(m[1]), length: Number(m[2])}));
   measured.longestSilence = Math.max(0, ...gaps.map((g) => g.length));
-  for (const g of gaps) if (g.length > LONGEST_SILENCE) out.push({check: '무음', where, message: `${(g.end - g.length).toFixed(1)}초부터 ${g.length.toFixed(1)}초 동안 소리가 없습니다`});
+  for (const g of gaps) if (g.length > LONGEST_SILENCE && !rests.some((r) => g.end - g.length >= r.from - 0.5 && g.end <= r.to + 0.5)) out.push({check: '무음', where, message: `${(g.end - g.length).toFixed(1)}초부터 ${g.length.toFixed(1)}초 동안 소리가 없습니다`});
   return {problems: out, measured};
 }

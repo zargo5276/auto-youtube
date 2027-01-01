@@ -142,7 +142,7 @@ test('위키미디어: 200으로 온 오류는 0개가 아니라 다시 하고, 
   await Promise.all(['가', '나', '다'].map((q) => search(ID, 'commons', q)));
   assert.equal(most, 1);
   network.open = async () => answer({batchcomplete: true});
-  assert.deepEqual(await search(ID, 'commons', '정말 없음'), {state: 'ok', items: []});
+  assert.deepEqual(await search(ID, 'commons', '정말 없음'), {state: 'ok', items: [], total: 0});
   // 실패는 저장하지 않아 다음에 다시 찾고, 찾은 것은 하루 동안 다시 묻지 않는다
   network.open = async () => { throw new Error('부르면 안 된다'); };
   assert.equal((await search(ID, 'commons', '조금 바쁨')).items.length, 1);
@@ -157,7 +157,7 @@ test('Pixabay: 키가 없으면 부르지 않고, 키는 오류, 기록, 저장�
     assert.equal((await search(ID, 'pixabay', 'rain')).state, 'no_key');
     assert.equal(called.length, 0);
     fs.writeFileSync(process.env.ENV_FILE!, `PIXABAY_API_KEY=${KEY}\n`);
-    assert.deepEqual(await search(ID, 'pixabay', 'rain'), {state: 'ok', items: []});
+    assert.deepEqual(await search(ID, 'pixabay', 'rain'), {state: 'ok', items: [], total: 0});
     assert.ok(called[0]!.includes(KEY));
     for (const [q, open] of [
       ['a', async (url: URL) => { throw new Error(`connect failed ${url.href}`); }], ['b', async () => answer(`[ERROR 400] key ${KEY}`, 400)], ['c', async () => answer(`<html>${KEY}`)], ['d', async (url: URL) => ({...answer(''), status: 302, location: `http://127.0.0.1/?${url.searchParams}`})],

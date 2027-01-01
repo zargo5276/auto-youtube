@@ -14,5 +14,5 @@
 .up{transform:rotate(90deg)}
 .shows{display:grid;grid-template-columns:repeat(auto-fill,minmax(112px,1fr));gap:10px}
 .shows>span{min-width:0}
-.shows>span>:last-child:not(:first-child){display:block;line-height:1.35;margin-top:4px;font-size:12px;color:var(--sub)}
+.shows>span>:last-child:not(:first-child){display:block;line-height:1.35;margin-top:4px;font-size:13px;color:var(--sub)}
 @media(max-width:1340px){.two{grid-template-columns:290px minmax(0,1fr)}.row{grid-template-columns:20px 92px minmax(0,1fr) minmax(250px,1.1fr);gap:12px}}

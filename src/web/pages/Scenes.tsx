@@ -1,11 +1,13 @@
 import {useState, type CSSProperties} from 'react';
-import {Extend, groupsOf, mediaOf, NextAction, openScene, Order, SceneStrip, toCheck, type Row} from '../board.tsx';
+import {Extend, groupsOf, mediaOf, NextAction, openScene, Order, toCheck, type Row} from '../board.tsx';
 import {ProjectFrame} from '../frame.tsx';
 import {act, server} from '../api.ts';
-import {FileDialog, KINDS, part, Planned, RELATIONS, Thumb} from '../parts.tsx';
+import {MonitorSlot} from '../monitor.tsx';
+import {AiMark, FileDialog, KINDS, part, Planned, RELATIONS, Thumb} from '../parts.tsx';
 import {useCurrent, type Media} from '../project.tsx';
 import {Button, clock, cx, Icon, Notice, Segmented, Spinner, timeText, ui} from '../ui.tsx';
 import asked from './Ask.module.css';
+import {MakeMany} from './MakeTab.tsx';
 import css from './Scenes.module.css';
 
 const MANY = 40;
@@ -26,13 +28,14 @@ export function Scenes() {
     : finding || stopped || asking ? <Button look="primary" disabled>장면 확인</Button> : <NextAction />;
   // 모두 찾은 뒤에는 확인할 장면부터 하나씩 본다
   if (!finding && !stopped && !waiting.length && !asking) return (
-    <ProjectFrame strip={<SceneStrip onPick={open} />} action={action}><div className={css.review}><Queue /><Wall onPick={open} /></div></ProjectFrame>
+    <ProjectFrame onPick={open} action={action}><div className={css.review}><Queue /><Wall onPick={open} /></div></ProjectFrame>
   );
   return (
-    <ProjectFrame quiet={stopped} strip={<SceneStrip at={asking ? asking.id : undefined} onPick={asking ? show : undefined} />} action={action}>
+    <ProjectFrame quiet={stopped} at={asking ? asking.id : undefined} onPick={asking ? show : undefined} action={action}>
       <div className={css.find}>
         <Wall title={finding ? '장면마다 자료를 채우고 있습니다' : missing.length + waiting.length ? `${total}개 장면 중 ${total - missing.length - waiting.length}개를 찾았습니다` : `${total}개 장면의 자료를 모두 찾았습니다`} at={asking ? asking.id : undefined} onPick={asking ? show : undefined} />
         <aside className={cx(part.pane, part.right)}>
+          <MonitorSlot />
           {finding ? <Finding /> : stopped ? <Stopped left={waiting.length} found={total - waiting.length} /> : asking ? <Instead row={asking} count={missing.length} {...{options, choice, setChoice}} onAdded={(m) => put(asking.id, m)} /> : <Rest waiting={waiting.length} />}
         </aside>
       </div>
@@ -45,29 +48,31 @@ export function Scenes() {
 type Filter = 'all' | 'check' | 'changed';
 /** 제목이 없으면 장면을 골라 볼 수 있다 */
 function Wall({title, at, onPick}: {title?: string; at?: string; onPick?: (id: string) => void}) {
-  const t = useCurrent(), [size, setSize] = useState(232), tall = t.data.project.format === 'short', [filter, setFilter] = useState<Filter>('all'), {board} = t.data.view, moved = (row: Row) => { const {scene} = mediaOf(t.data, row); return Boolean(scene && (scene.pick !== scene.first_pick || scene.insert)); }, shown = (row: Row) => filter === 'all' || (filter === 'check' ? row.why !== null : moved(row));
+  const t = useCurrent(), [size, setSize] = useState(232), tall = t.data.project.format === 'short', [filter, setFilter] = useState<Filter>('all'), [making, setMaking] = useState(false), {board} = t.data.view, moved = (row: Row) => { const {scene} = mediaOf(t.data, row); return Boolean(scene && (scene.pick !== scene.first_pick || scene.insert)); }, shown = (row: Row) => filter === 'all' || (filter === 'check' ? row.why !== null : moved(row));
   const groups = groupsOf(t.data).map((g) => ({...g, rows: g.rows.filter(({row}) => shown(row))})).filter((g) => g.rows.length), tiny = size < 120, plain = !tiny && t.data.view.board.length <= MANY;
   const cell = (row: Row, number: number) => <Cell key={row.id} row={row} number={number} tall={tall} current={row.id === at} onPick={onPick} />;
   return (
     <div className={css.board}>
-      <div className={css.bar}>{title ? <h2>{title}</h2> : <Segmented label="보일 장면" value={filter} options={[{value: 'all', text: `전체 ${board.length}`}, {value: 'check', text: `확인 필요 ${toCheck(t.data).length}`}, {value: 'changed', text: `변경함 ${board.filter(moved).length}`}]} onChange={setFilter} />}<span className={ui.gap} />{!title && <><Button size="small" look="ghost" icon="pen" disabled={t.running !== null} onClick={() => t.go('ask')}>자료 요청 수정</Button><Button size="small" look="ghost" icon="frame" onClick={() => t.go('style')}>영상 스타일</Button></>}<label className={part.row}><Icon name="photo" size={14} /><input type="range" min={58} max={340} value={size} aria-label="미리보기 크기" onChange={(e) => setSize(Number(e.target.value))} /><Icon name="photo" /></label></div>
+      <div className={css.bar}>{title ? <h2>{title}</h2> : <Segmented label="보일 장면" value={filter} options={[{value: 'all', text: `전체 ${board.length}`}, {value: 'check', text: `확인 필요 ${toCheck(t.data).length}`}, {value: 'changed', text: `변경함 ${board.filter(moved).length}`}]} onChange={setFilter} />}<span className={ui.gap} />{!title && <><Button size="small" look="ghost" icon="photo" disabled={t.running !== null} onClick={() => setMaking(true)}>AI로 만들기</Button><Button size="small" look="ghost" icon="pen" disabled={t.running !== null} onClick={() => t.go('ask')}>자료 요청 수정</Button></>}<label className={part.row}><Icon name="photo" size={14} /><input type="range" min={58} max={340} value={size} aria-label="미리보기 크기" onChange={(e) => setSize(Number(e.target.value))} /><Icon name="photo" /></label></div>
       <div className={cx(css.wall, tiny && css.tiny)} style={{'--side': `${tall ? Math.round(size * 0.62) : size}px`} as CSSProperties}>
         {!groups.length ? <div className={css.nothing}><div><Icon name="check" size={32} /><h2>{filter === 'check' ? '확인할 장면이 없습니다' : '변경한 장면이 없습니다'}</h2><Button onClick={() => setFilter('all')}>전체 보기</Button></div></div> : plain
           ? <div className={cx(css.cells, css.flow)}>{groups.flatMap((g) => g.rows.map(({row, at: n}, i) => <div key={row.id} className={css.column}><h3 className={i ? css.on : undefined}>{!i && <><span>{g.name}</span><span className={ui.s}>{clock(g.start)}</span></>}</h3>{cell(row, n + 1)}</div>))}</div>
           : groups.map((g) => <section key={g.key}><h3 className={css.sticky}>{g.name}<span className={ui.s}>{clock(g.start)}, {g.rows.length}개 장면</span></h3><div className={css.cells}>{g.rows.map(({row, at: n}) => cell(row, n + 1))}</div></section>)}
       </div>
+      {making && <MakeMany onClose={() => setMaking(false)} />}
     </div>
   );
 }
 
 function Cell({row, number, tall, current, onPick}: {row: Row; number: number; tall: boolean; current: boolean; onPick?: (id: string) => void}) {
-  const t = useCurrent(), {scene, picked} = mediaOf(t.data, row), missing = row.searched && !picked, relation = scene?.candidates.find((c) => c.media === picked?.id)?.relation;
+  const t = useCurrent(), {scene, picked} = mediaOf(t.data, row), missing = row.searched && !picked, making = t.data.makes.some((m) => m.scene === row.id && m.state !== 'failed' && !m.waiting), relation = scene?.candidates.find((c) => c.media === picked?.id)?.relation;
   const inside = (
     <>
       <span className={cx(css.picture, tall && css.tall)}>
         {picked ? <Thumb of={picked} bare /> : missing ? <span className={css.none}><Icon name="search" /></span> : t.running === 'find' ? <span className={cx(part.thumb, part.waiting)} /> : <Planned method={scene?.draw?.kind} clip={scene?.media === 'clip'} />}
-        {(missing || row.why) && <span className={css.top}>{missing ? <span className={cx(ui.tag, ui.tagBad)}><Icon name="warn" />자료 없음</span> : <span className={cx(ui.tag, ui.tagAsk)}><Icon name="flag" />확인 필요</span>}</span>}
-        {picked && <span className={css.bottom}>{relation && relation !== 'off' && relation !== 'real' && <span className={cx(ui.tag, part[relation])}>{RELATIONS[relation]}</span>}<Kind of={picked} /></span>}
+        {(missing || row.why || making) && <span className={css.top}>{making && <span className={cx(ui.tag, ui.tagDark)}><Icon name="clock" />AI로 만드는 중</span>}{missing ? <span className={cx(ui.tag, ui.tagBad)}><Icon name="warn" />자료 없음</span> : <span className={cx(ui.tag, ui.tagAsk)}><Icon name="flag" />확인 필요</span>}</span>}
+        {(missing || row.why) && <i className={css.mark}><Icon name={missing ? 'warn' : 'flag'} /></i>}
+        {picked && <span className={css.bottom}>{picked.ai && <AiMark of={picked} />}{relation && relation !== 'off' && relation !== 'real' && <span className={cx(ui.tag, part[relation])}>{RELATIONS[relation]}</span>}<Kind of={picked} /></span>}
       </span>
       <p><span className={ui.s}>{clock(row.start)}</span> {row.text}</p>
     </>
@@ -93,7 +98,7 @@ function Finding() {
     <>
       <div className={part.head}><h2>검색 기록</h2><span className={ui.gap} /><Spinner /></div>
       <div className={part.scroll}>
-        {resting && <div style={{marginBottom: 14}}><Notice tone="bad" icon="warn" title="Pixabay 검색이 잠시 제한됐습니다">짧은 시간에 검색을 많이 해서 1분 정도 기다려야 합니다. 1분 뒤 자동으로 계속합니다. 찾은 {found}개 장면은 그대로 있고, 사용한 비용은 없습니다.</Notice><div style={{display: 'grid', marginTop: 8}}><Button icon="search" onClick={without}>Pixabay 없이 계속하기</Button></div></div>}
+        {resting && <div style={{marginBottom: 14}}><Notice tone="bad" icon="warn" title="Pixabay 검색이 잠시 제한됐습니다">짧은 시간에 검색을 많이 해서 1분 정도 기다려야 합니다. 1분 뒤 자동으로 계속합니다. 찾은 {found}개 장면은 그대로 있습니다.</Notice><div style={{display: 'grid', marginTop: 8}}><Button icon="search" onClick={without}>Pixabay 없이 계속하기</Button></div></div>}
         <p><b>{found} / {total}장면</b> <span className={ui.s}>{job?.step}{job?.step !== '자료 검색' && !resting && job?.total ? ` ${job.done}/${job.total}` : ''}</span></p>
         <div className={part.progress}><i style={{width: `${(found / total) * 100}%`}} /></div>
         <Log />
@@ -110,9 +115,9 @@ function Stopped({found, left}: {found: number; left: number}) {
       <div className={part.head}><h2>{limited ? '자료 고르기가 멈췄습니다' : '검색이 멈췄습니다'}</h2></div>
       <div className={part.scroll}>
         <Notice tone={limited ? 'ask' : 'bad'} icon={limited ? 'clock' : 'warn'} title={message}>{next}{job.resets_at && ` ${timeText(job.resets_at)}에 초기화됩니다.`}</Notice>
-        <div style={{marginTop: 12}}><Notice icon="check" title="지금까지 작업은 저장했습니다">찾은 {found}개 장면은 그대로 있습니다. {left > 0 && `이어서 하면 남은 ${left}개만 찾습니다. `}추가 비용은 없습니다.</Notice></div>
+        <div style={{marginTop: 12}}><Notice icon="check" title="지금까지 작업은 저장했습니다">찾은 {found}개 장면은 그대로 있습니다. {left > 0 && `이어서 하면 남은 ${left}개만 찾습니다.`}</Notice></div>
         <div style={{display: 'grid', gap: 8, marginTop: 14}}><Button look="primary" icon="play" disabled={t.running !== null} onClick={() => t.run(kind, options)}>이어서 하기</Button></div>
-        {limited && <p className={ui.s} style={{marginTop: 12}}>Claude 앱과 Claude Code에서 쓴 양도 포함됩니다. 사용량은 위의 Claude 5시간을 누르면 볼 수 있습니다.</p>}
+        {job.error?.code === 'claude_limit' && <p className={ui.s} style={{marginTop: 12}}>Claude 앱과 Claude Code에서 쓴 양도 포함됩니다. 사용량은 위의 Claude 5시간을 누르면 볼 수 있습니다.</p>}
       </div>
     </>
   );
@@ -149,7 +154,9 @@ function Queue() {
   return (
     <aside className={cx(part.pane, part.left)}>
       <div className={part.head}><h2>확인할 장면</h2><span className={cx(ui.tag, list.length ? ui.tagAsk : ui.tagGood)}>{list.length}</span></div>
+      <MonitorSlot />
       <div className={part.scroll} style={{padding: '10px 12px'}}>
+        {t.data.trials.undo > 0 && <div style={{marginBottom: 10}}><Notice icon="undo" title={`요청에 맞춰 ${t.data.trials.undo}개 장면을 바꿨습니다`}><Button size="small" disabled={t.running !== null} onClick={async () => { await act(server.projects[':p'].trials.undo.$post({param: {p: t.id}})); await t.refresh(); }}>한 번에 되돌리기</Button></Notice></div>}
         {!list.length && <Notice icon="check" title="모두 확인했습니다">장면을 누르면 언제든 바꿀 수 있습니다.</Notice>}
         {list.map(({row, number}) => { const {picked} = mediaOf(t.data, row); return <button key={row.id} type="button" className={css.check} onClick={() => openScene(t, row.id)}>{picked ? <Thumb of={picked} bare /> : <span className={css.none}><Icon name="search" /></span>}<span><b>{number}번. {row.why}</b><span className={ui.s}>{row.text}</span></span></button>; })}
         <details style={{marginTop: 14}}><summary><b>검색 기록</b></summary><Log /></details>

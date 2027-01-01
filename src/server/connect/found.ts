@@ -15,7 +15,9 @@ export type Source = z.infer<typeof Source>;
 export type Found = Pick<Media['media'][number], 'kind' | 'source_id' | 'title' | 'description' | 'date' | 'author' | 'page_url' | 'license' | 'use' | 'credit' | 'file_url' | 'width' | 'height' | 'seconds'> & {source: Source; thumb_url: string};
 /** 결과의 쪽과 종류. 종류를 정하면 그것만 찾는다 */
 export type Want = {page: number; kind: 'photo' | 'clip' | 'any'};
-export type Searched = {state: 'ok' | 'no_key' | 'busy' | 'failed'; items: Found[]};
+/** 받은 것과, 쓸 수 있는 자료의 어림 수 */
+export type Page = {items: Found[]; total: number};
+export type Searched = {state: 'ok' | 'no_key' | 'busy' | 'failed'} & Page;
 
 /** 자료처가 바쁘다고 거절했다. 0개와 다르다 */
 export class Busy extends Error {}
@@ -42,17 +44,18 @@ export async function getJson(url: URL, signal?: AbortSignal): Promise<unknown> 
   return JSON.parse(reply.bytes.toString('utf8'));
 }
 
-const SEARCH: Record<Source, (q: string, want: Want, signal?: AbortSignal) => Promise<Found[]>> = {commons: searchCommons, nasa: searchNasa, pixabay: searchPixabay};
+const SEARCH: Record<Source, (q: string, want: Want, signal?: AbortSignal) => Promise<Page>> = {commons: searchCommons, nasa: searchNasa, pixabay: searchPixabay};
 
 /** 한 곳에서 찾는다. 찾아보지 못한 까닭을 0개와 나눠 돌려준다 */
 export const search = (project: string, source: Source, q: string, signal?: AbortSignal, options: Asked = {}) => inLine(source, () => searchNow(project, source, q, signal, options));
 type Asked = Partial<Want> & {/** 자료처가 바빠 오래 쉬기 시작할 때와 끝났을 때 */ onRest?: (resting: boolean) => void};
 async function searchNow(project: string, source: Source, q: string, signal: AbortSignal | undefined, {page = 1, kind = 'any', onRest}: Asked): Promise<Searched> {
   signal?.throwIfAborted();
-  if (source === 'pixabay' && !pixabayKey()) return {state: 'no_key', items: []};
+  if (source === 'pixabay' && !pixabayKey()) return {state: 'no_key', items: [], total: 0};
   for (let turn = 0; ; turn++) {
     try {
-      const items = await cached(`${source} ${q}${page > 1 ? ` ${page}쪽` : ''}${kind === 'any' ? '' : ` ${kind}`}`, async () => {
+      // 보관한 것의 모양을 바꾸면 앞의 숫자를 올린다. 옛 모양을 잘못 읽지 않는다
+      const found = await cached(`2 ${source} ${q}${page > 1 ? ` ${page}쪽` : ''}${kind === 'any' ? '' : ` ${kind}`}`, async () => {
         try {
           const found = await SEARCH[source](q, {page, kind}, signal);
           record({project, tool: source, task: 'search', role: null, ok: true, count: 1});
@@ -62,17 +65,17 @@ async function searchNow(project: string, source: Source, q: string, signal: Abo
           throw e;
         }
       });
-      return {state: 'ok', items};
+      return {state: 'ok', ...found};
     } catch (e) {
       signal?.throwIfAborted();
       if (!(e instanceof Busy)) {
         console.error(`${source} 검색 실패: ${e instanceof AppError ? e.message : (e as Error).name}`);
-        return {state: 'failed', items: []};
+        return {state: 'failed', items: [], total: 0};
       }
       // Pixabay는 1분 단위로 세므로 한 번만 1분 쉰다
       const rest = source === 'pixabay' ? [60_000][turn] : (Date.now() - (gaveUp.get(source) ?? 0) < BUSY_FOR ? WAITS.slice(0, 1) : WAITS)[turn];
       if (rest === undefined) gaveUp.set(source, Date.now());
-      if (rest === undefined) return {state: 'busy', items: []};
+      if (rest === undefined) return {state: 'busy', items: [], total: 0};
       onRest?.(true);
       try { await pause.wait(rest, signal); } finally { onRest?.(false); }
     }

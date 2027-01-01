@@ -1,11 +1,13 @@
 import {letters} from '../ai/checks.ts';
-import type {Scenes} from '../schema.ts';
+import type {Move, Scenes, Transition} from '../schema.ts';
 import {FPS} from './input.ts';
 
 /** 편집표: 음성의 시각에서 장면과 자막의 자리를 계산한다. 저장하지 않는다 */
 
 type Saved = Scenes['scenes'][number];
-export type SceneIn = Pick<Saved, 'id' | 'line_id' | 'text' | 'pick' | 'motion' | 'transition' | 'shift' | 'start' | 'focus' | 'insert' | 'caption'>;
+/** 저장한 장면. SceneIn은 움직임과 전환에 영상 전체의 값까지 더한 것이다(look.ts의 resolve) */
+export type RowIn = Pick<Saved, 'id' | 'line_id' | 'text' | 'pick' | 'look' | 'motion' | 'transition' | 'shift' | 'start' | 'focus' | 'insert' | 'caption'>;
+export type SceneIn = Omit<RowIn, 'motion' | 'transition'> & {motion: Move; transition: Transition};
 /** start와 seconds는 음성의 시각이다(초) */
 export type LineIn = {id: string; text: string; start: number; seconds: number};
 
@@ -24,6 +26,8 @@ export function timesOf<T extends {seconds: number; gap: number}>(lines: T[]) {
   return {lines: timed, total: at};
 }
 
+/** 그린 자료에서 무언가 나타나는 때. 지도의 지점은 장면이 시작한 뒤 초, 문서의 형광 칠은 장면 길이의 비율이다. 효과음도 이때 난다 */
+export const POINT_AT = 1.2, MARK_AT = 0.3;
 const SHORTEST = 1;
 const count = (text: string) => Math.max(1, letters(text));
 
@@ -67,7 +71,7 @@ const follows = (last: Scene, s: Scene) => s.pick !== null && s.pick === last.pi
 
 /** 장면이 전환의 3배보다 짧으면 바로 넘어간다 */
 export const fitsTransition = (seconds: number, frames: number) => frames >= seconds * FPS * 3;
-function entering({kind, seconds}: Saved['transition'], frames: number): Scene['enter'] {
+function entering({kind, seconds}: Transition, frames: number): Scene['enter'] {
   return kind === 'cut' || !fitsTransition(seconds, frames) ? null : {kind, frames: Math.round(seconds * FPS)};
 }
 
@@ -86,7 +90,7 @@ export function fitClip(clipSeconds: number, start: number, need: number) {
 const LONGEST_CAPTION = 4.5;
 /** 글의 폭을 재는 함수. 글자 크기 1의 폭을 돌려준다 */
 export type Measure = (text: string) => number;
-export type CaptionPart = {id: string; lines: string[]; from: number; frames: number};
+export type CaptionPart = {id: string; scene: string; lines: string[]; from: number; frames: number};
 
 /** 폭에 맞춰 줄을 나눈다. 두 줄이면 길이를 비슷하게 맞춘다 */
 export function wrap(text: string, width: number, measure: Measure): string[] {
@@ -147,7 +151,7 @@ export function captionsOf({scenes}: Timeline, spot: {width: number; size: numbe
     return parts.map((p, i): CaptionPart => {
       const from = said.from + Math.round((said.frames * used) / all), cut = caption.breaks[i];
       used += count(p);
-      return {id: `${id}-${i}`, lines: cut ? [p.slice(0, cut).trim(), p.slice(cut).trim()].filter(Boolean) : wrap(p, width, measure), from, frames: said.from + Math.round((said.frames * used) / all) - from};
+      return {id: `${id}-${i}`, scene: id, lines: cut ? [p.slice(0, cut).trim(), p.slice(cut).trim()].filter(Boolean) : wrap(p, width, measure), from, frames: said.from + Math.round((said.frames * used) / all) - from};
     });
   });
 }

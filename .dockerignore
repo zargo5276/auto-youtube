@@ -1,0 +1,18 @@
+# 허락한 것만 상자에 넣는다. 새 파일을 만들어도 여기에 적지 않으면 들어가지 않는다 (비밀 열쇠, 만든 영상, 백업이 실수로 들어가지 않게)
+*
+!package.json
+!package-lock.json
+!tsconfig.json
+!vite.config.ts
+!src
+!samples
+!deploy/start.sh
+# 허락한 폴더 안에 잘못 둔 것
+**/.env*
+**/*.pem
+**/credentials*
+**/client_secret*
+**/*service-account*
+**/*.part
+**/*.log
+**/node_modules

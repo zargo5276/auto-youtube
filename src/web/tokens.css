@@ -2,8 +2,8 @@
 @font-face{font-family:Pretendard;font-weight:400;src:url(../video/fonts/Pretendard-Regular.woff2) format("woff2")}
 @font-face{font-family:Pretendard;font-weight:600;src:url(../video/fonts/Pretendard-SemiBold.woff2) format("woff2")}
 @font-face{font-family:Pretendard;font-weight:700;src:url(../video/fonts/Pretendard-Bold.woff2) format("woff2")}
-
-@font-face{font-family:"Noto Serif KR";font-weight:700;src:url(../video/fonts/NotoSerifKR-Bold.otf) format("opentype")}
+@font-face{font-family:"Gowun Batang";font-weight:700;src:url(../video/fonts/GowunBatang-Bold.woff2) format("woff2")}
+@font-face{font-family:"Gowun Dodum";font-weight:400;src:url(../video/fonts/GowunDodum-Regular.woff2) format("woff2")}
 
 :root{
   /* 바탕 네 가지가 구역의 뜻이다. 이동: nav, 읽고 쓰기: work, 고르고 정하기: pane, 그림: stage */
@@ -19,13 +19,15 @@
   --hov:rgba(26,29,33,.07); --press:#D3D7DD; --nav-on:#D5DAE0; --btn-hov:#F0F2F4; --btn-press:#E3E6EA; --off-bg:#E9EBEE; --off-line:#DADDE2;
   --seg:#E4E7EB; --seg-ink:#3F454E; --seg-hov:rgba(255,255,255,.45); --note:#E9ECF0; --meter:#EDEFF2; --play:#2A2E35; --play-off:#C3C8D0; --badge:rgba(15,17,20,.82); 
   --toast-hov:#363B44; --backdrop:rgba(15,17,21,.5); --added:#CFE9E4; --band:rgba(16,19,28,.72); --covered:rgba(200,50,58,.3); --shade:rgba(10,12,16,.4); --lift:rgba(0,0,0,.18); --scroll:#B4BAC4; --caption-line:#000;
-  --ask:#E5A71F; --ask-ink:#231700; --warn-line:#C98F12; --warn-ink:#5E3C00; --warn-hov:#FFE7AE; --mark:#FFE29A; --mark-bad:#F7C6C1;
+  /* 확인 표시의 선과 바탕. 벽에서 4.00, 타임라인에서 4.51, 흰 아이콘과 5.24 */ --ask-line:#946200; --ask:#E5A71F; --ask-ink:#231700; --warn-line:#C98F12; --warn-ink:#5E3C00; --warn-hov:#FFE7AE; --mark:#FFE29A; --mark-bad:#F7C6C1;
   /* 어두운 구역(그림) 안의 버튼과 선 */
   --dark-btn:#30343D; --dark-edge:#565D6A; --dark-hov:#3F4550; --dark-off:#646B77; --dark-line:#444B57; --dark-cell:#3A3F49; --dark-cap:#2A2E36; --head:#C8323A; --wave:#7FAFA6; --inner:#F4D35E;
   /* 자료의 종류 */
   --real:#D5E3F3; --real-ink:#143E6B; --ref:#FBE3CF; --ref-ink:#6B3200; --ai-note:#EDF0F3; --ai-ink:#46505C;
   /* 칸과 줄 */
   --planned:#F1F3F5; --planned-line:#98A0AC; --planned-ink:#454C56; --bone:#DDE1E6; --bone2:#CDD2D9; --meter-off:#CFD4DB; --paper-line:#C6CBD3; --row-hov:#E9ECF0; --clip-on:#B9DAD4; --me:#DDE3EA; --step-done:#4A505A; --sec-line:#7C8490; --round:rgba(255,255,255,.92); --paper:rgba(20,24,30,.1);
+  /* 아래 타임라인의 높이. 화면이 재서 넣고(frame.tsx), 알림이 그 위에 뜬다 */
+  --strip:0px;
   /* 움직임 */
   --in:cubic-bezier(0,0,.38,.9); --mv:cubic-bezier(.2,0,.38,.9);
 }

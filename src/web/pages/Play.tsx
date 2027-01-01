@@ -30,14 +30,14 @@ export function Play() {
     if (left) { toast(`확인할 장면이 ${left}개 있습니다`); return t.go('scenes'); }
     if (!(await act(server.projects[':p'].confirm.$post({param: {p: t.id}, json: {what: 'watched'}})))) return;
     await t.refresh();
-    t.go('scenes');
+    t.go('edit');
   };
   const seek = (n: number) => { const s = scenes[n]; if (s) control.seek(s.from / FPS); };
-  useKeys({Space: control.toggle, ArrowLeft: () => seek(at - 1), ArrowRight: () => seek(at + 1), KeyX: mark, Escape: () => t.go('scenes')});
+  useKeys({Space: control.toggle, ArrowLeft: () => seek(at - 1), ArrowRight: () => seek(at + 1), KeyX: mark, Escape: () => t.go('edit')});
   return (
     <ProjectFrame action={<Button look="primary" icon="check" disabled={t.running !== null} onClick={finish}>미리보기 완료</Button>} strip={<FilmStrip {...{props, control, fonts}} full dark at={row.id} onPick={(id) => seek(board.findIndex((b) => b.id === id))} />}>
       <section className={stage.stage} aria-label="전체 미리보기">
-        <div className={stage.bar}><Button size="small" icon="grid" onClick={() => t.go('scenes')}>전체 장면</Button><b>{at + 1}번 장면</b><Button size="small" icon="pen" onClick={() => openScene(t, row.id)}>편집</Button><span className={ui.gap} /><span className={stage.quiet}>수정할 장면은 표시만 하고 끝까지 볼 수 있습니다</span><Button size="small" onClick={() => setRate(nextRate(rate))}>{rate}배속</Button></div>
+        <div className={stage.bar}><Button size="small" icon="cl" onClick={() => t.go('edit')}>편집으로</Button><b>{at + 1}번 장면</b><Button size="small" icon="pen" onClick={() => openScene(t, row.id)}>자료 바꾸기</Button><span className={ui.gap} /><span className={stage.quiet}>수정할 장면은 표시만 하고 끝까지 볼 수 있습니다</span><Button size="small" onClick={() => setRate(nextRate(rate))}>{rate}배속</Button></div>
         {picture}
         <div className={stage.mark}><Button className={cx(marked && stage.flagged)} aria-pressed={marked} disabled={!scene || t.running !== null} onClick={mark}><Icon name={marked ? 'check' : 'flag'} />{marked ? '수정하기로 표시함' : '이 장면 수정하기로 표시'}<kbd>X</kbd></Button></div>
       </section>

@@ -1,77 +1,58 @@
-import type {Template} from '../schema.ts';
+import type {Look, Spot as Place9} from '../schema.ts';
+import {shownBack} from '../look.ts';
 import {SIZE, type Orientation} from './input.ts';
 
-/** 영상 템플릿의 값(template.json)을 틀의 자리와 크기로 바꾼다. 숫자는 시안 4의 것이다 */
+/** 영상의 모양(Look)을 틀의 자리와 크기로 바꾼다. 숫자는 시안 4와 5의 것이다 */
 
 export type Box = {x: number; y: number; width: number; height: number};
-/** baseline은 첫 줄 글자의 밑선이다. up이면 마지막 줄의 밑선이고 줄이 늘면 위로 자란다 */
-export type Spot = {x: number; baseline: number; size: number; align: 'left' | 'right'; width: number; lines: number; up?: boolean};
-export type Caption = {x: number; width: number; align: 'left' | 'center'; size: number; /** 가장 많은 줄 수 */ lines: number; at: number; /** at이 가리키는 쪽 */ from: 'top' | 'middle' | 'bottom'};
+/** baseline은 첫 줄 글자의 밑선이다 */
+export type Spot = {x: number; baseline: number; size: number; align: 'left' | 'right'; width: number; lines: number};
+type Area = {left: number; top: number; right: number; bottom: number};
+export type Caption = {
+  /** 글의 폭과 가장 많은 줄 수 */ width: number; size: number; lines: number; font: {id: Look['caption']['font']; family: string; weight: number}; color: string; outline: {color: string; width: number} | null; shadow: boolean;
+  /** 자막 상자가 놓이는 자리와, 장면이 따로 정하지 않았을 때의 비율 */ area: Area; place: Place9;
+  /** 아래에 로고 이미지가 있으면 상자의 가운데가 이보다 내려가지 않는다 */ most: number | null;
+  /** 배경이 글보다 넓은 만큼 */ pad: Area; back: ReturnType<typeof shownBack>; mark: {numbers: boolean; color: string};
+};
 /** 지도, 숫자, 문서의 색 */
 type Special = {sea: string; land: string; other: string; label: string; place: string; board: string; ink: string; hot: string; desk: string};
 export type Channel = {
-  layout: Template['layout'];
   background: string; ink: string; muted: string; outline: string | null; accent: string; special: Special;
-  /** rise는 글자 크기 1에 견준 첫 줄 맨 위와 밑선 사이. 글꼴마다 다르다 */
-  font: {family: string; weight: number; rise: number};
   picture: Box; caption: Caption;
   logo: {spot: Spot; text: string} | {box: Box; right: boolean; opacity: number} | null;
-  credit: Spot | null;
+  /** 출처의 자리. shown이 거짓이면 출처는 적지 않고 AI 표시만 적는다 */ credit: Spot & {shown: boolean};
   grade: {filter: string; tint: string} | null; grain: boolean; motion: number;
   /** 사진 위아래를 어둡게 해 글자가 읽히게 한다 */
-  shade: string | null;
+  shade: string;
 };
 
-export const LINE = 1.36;
-const SANS = {family: 'Pretendard', rise: 1.036}, SERIF = {family: 'Noto Serif KR', rise: 1.113};
+/** 줄의 높이와 윤곽선의 두께. 글자 크기의 몇 배인가 */
+export const LINE = 1.36, OUTLINE = 0.17;
 const box = (x: number, y: number, width: number, height: number): Box => ({x, y, width, height});
 
-type Place = {picture: Box; caption: Caption; logo: Spot; credit: Spot};
-type Layout = Pick<Channel, 'background' | 'ink' | 'muted' | 'outline' | 'special' | 'font'> & {name: string; about: string; grade: {filter: string; tint: string}} & Record<Orientation, Place>;
+type Place = {picture: Box; caption: Pick<Caption, 'width' | 'size' | 'lines' | 'area'>; logo: Spot; credit: Spot};
+type Layout = Pick<Channel, 'background' | 'ink' | 'muted' | 'outline' | 'special'> & Record<Orientation, Place>;
 
-export const LAYOUTS: Record<Template['layout'], Layout> = {
-  full: {
-    name: '꽉 찬 화면', about: '이미지가 화면을 가득 채웁니다. 자막은 아래 가운데',
-    background: '#161C2C', ink: '#FFFFFF', muted: '#FFFFFF', outline: '#10131C', font: {...SANS, weight: 600},
-    grade: {filter: 'saturate(.58) contrast(1.08) sepia(.14)', tint: '#D3D6C4'},
-    special: {sea: '#24344A', land: '#7F8C86', other: '#56635F', label: '#161C2C', place: '#FFFFFF', board: '#161C2C', ink: '#FFFFFF', hot: '#F4D35E', desk: '#2A3349'},
-    landscape: {
-      picture: box(0, 0, 1920, 1080), caption: {x: 960, width: 1500, align: 'center', size: 62, lines: 2, at: 1012, from: 'bottom'},
-      logo: {x: 96, baseline: 94, size: 36, align: 'left', width: 800, lines: 1}, credit: {x: 1824, baseline: 90, size: 30, align: 'right', width: 900, lines: 2},
-    },
-    portrait: {
-      picture: box(0, 0, 1080, 1920), caption: {x: 468, width: 820, align: 'center', size: 64, lines: 2, at: 1127, from: 'middle'},
-      logo: {x: 64, baseline: 338, size: 40, align: 'left', width: 820, lines: 1}, credit: {x: 64, baseline: 398, size: 34, align: 'left', width: 820, lines: 2},
-    },
+export const LAYOUT: Layout = {
+  background: '#161C2C', ink: '#FFFFFF', muted: '#FFFFFF', outline: '#10131C',
+  special: {sea: '#24344A', land: '#7F8C86', other: '#56635F', label: '#161C2C', place: '#FFFFFF', board: '#161C2C', ink: '#FFFFFF', hot: '#F4D35E', desk: '#2A3349'},
+  landscape: {
+    picture: box(0, 0, 1920, 1080), caption: {width: 1500, size: 62, lines: 2, area: {left: 72, top: 54, right: 1848, bottom: 1012}},
+    logo: {x: 96, baseline: 94, size: 36, align: 'left', width: 800, lines: 1}, credit: {x: 1824, baseline: 90, size: 30, align: 'right', width: 900, lines: 2},
   },
-  paper: {
-    name: '신문', about: '종이 질감 위에 단색 사진. 자막은 명조체',
-    background: '#E4E7EC', ink: '#1B2233', muted: '#50555F', outline: null, font: {...SERIF, weight: 700},
-    grade: {filter: 'grayscale(1) contrast(1.12) brightness(1.12)', tint: '#AEBBDD'},
-    special: {sea: '#CDD5E6', land: '#FFFFFF', other: '#EEF1F6', label: '#50555F', place: '#1B2233', board: '#1B2233', ink: '#FFFFFF', hot: '#F4D35E', desk: '#CDD2DB'},
-    landscape: {
-      picture: box(96, 72, 1400, 788), caption: {x: 96, width: 1728, align: 'left', size: 60, lines: 2, at: 940, from: 'middle'},
-      logo: {x: 1544, baseline: 112, size: 36, align: 'left', width: 304, lines: 2}, credit: {x: 1544, baseline: 820, size: 30, align: 'left', width: 300, lines: 5, up: true},
-    },
-    portrait: {
-      picture: box(48, 366, 1032, 564), caption: {x: 52, width: 830, align: 'left', size: 62, lines: 2, at: 987, from: 'top'},
-      logo: {x: 52, baseline: 336, size: 40, align: 'left', width: 830, lines: 1}, credit: {x: 52, baseline: 972, size: 34, align: 'left', width: 830, lines: 1},
-    },
+  portrait: {
+    picture: box(0, 0, 1080, 1920), caption: {width: 820, size: 64, lines: 2, area: {left: 48, top: 288, right: 888, bottom: 1248}},
+    logo: {x: 64, baseline: 338, size: 40, align: 'left', width: 820, lines: 1}, credit: {x: 64, baseline: 398, size: 34, align: 'left', width: 820, lines: 2},
   },
-  side: {
-    name: '옆 자막', about: '이미지 옆에 자막 영역이 따로 있습니다',
-    background: '#12463F', ink: '#FFFFFF', muted: '#C5DAD5', outline: null, font: {...SANS, weight: 700},
-    grade: {filter: 'saturate(.85) contrast(.98) brightness(1.06) sepia(.22)', tint: '#F3E7D3'},
-    special: {sea: '#BFD6D0', land: '#F4EEDF', other: '#E2DDCB', label: '#50555F', place: '#1B2233', board: '#F4EEDF', ink: '#1B2233', hot: '#C2541B', desk: '#D9D2C0'},
-    landscape: {
-      picture: box(0, 0, 1340, 1080), caption: {x: 1400, width: 448, align: 'left', size: 58, lines: 5, at: 370, from: 'top'},
-      logo: {x: 1404, baseline: 112, size: 36, align: 'left', width: 440, lines: 1}, credit: {x: 1404, baseline: 1010, size: 30, align: 'left', width: 300, lines: 3, up: true},
-    },
-    portrait: {
-      picture: box(0, 0, 1080, 820), caption: {x: 64, width: 810, align: 'left', size: 64, lines: 2, at: 914, from: 'top'},
-      logo: {x: 64, baseline: 886, size: 40, align: 'left', width: 810, lines: 1}, credit: {x: 64, baseline: 1232, size: 34, align: 'left', width: 810, lines: 2, up: true},
-    },
-  },
+};
+
+export const FONTS: Record<Look['caption']['font'], {name: string; family: string; weight: number}> = {
+  pretendard: {name: 'Pretendard', family: 'Pretendard', weight: 600}, dodum: {name: '고운돋움', family: 'Gowun Dodum', weight: 400}, batang: {name: '고운바탕', family: 'Gowun Batang', weight: 700},
+};
+/** 출처가 다른 자료를 한 가지 색으로 묶는다. 값은 시안 5에서 정했다 */
+const TONE: Record<Look['tone'], Channel['grade']> = {
+  film: {filter: 'saturate(.58) contrast(1.08) sepia(.14)', tint: '#D3D6C4'}, warm: {filter: 'saturate(.7) contrast(1.02) brightness(1.04) sepia(.42)', tint: '#F0DDBD'},
+  mono: {filter: 'grayscale(1) contrast(1.15) brightness(1.02)', tint: '#DDE0E6'}, none: null,
 };
 
 /** 쇼츠 앱의 버튼과 설명에 가리지 않는 자리, 가로는 가장자리를 뺀 자리 */
@@ -90,34 +71,52 @@ const APART = 24;
 /** 로고 파일의 이름에 크기가 들어 있다: <지문>-<가로>x<세로>.png */
 export const ratioOf = (file: string) => { const [, w, h] = /-(\d+)x(\d+)\./.exec(file) ?? []; return Number(w) / Number(h) || 1; };
 
-export function channelOf(t: Template, orientation: Orientation): Channel {
-  const L = LAYOUTS[t.layout], portrait = orientation === 'portrait', place = L[orientation], caption = {...place.caption, size: place.caption.size * t.caption_size}, credit = {...place.credit};
-  let logo: Channel['logo'] = t.logo.kind === 'text' && t.logo.text.trim() ? {spot: place.logo, text: t.logo.text.trim()} : null;
-  if (t.logo.kind === 'image' && t.logo.file) {
-    const right = t.logo.corner.endsWith('r'), low = t.logo.corner.startsWith('b'), ratio = ratioOf(t.logo.file), full = SIZE[orientation];
-    const width = Math.min((full.width * t.logo.width) / 100, (portrait ? 110 : 200) * ratio), height = width / ratio;
+/** 배경이 글보다 넓은 만큼. 이미지는 양 끝의 그림이 글에 닿지 않게 더 띄운다 */
+function padOf(back: Caption['back']): Area {
+  const {kind, pad = 0, thick = 0} = back, all = (x: number, y: number): Area => ({left: x, right: x, top: y, bottom: y});
+  if (kind === 'line') return back.side === 'left' ? {left: pad + thick + 6, right: 0, top: 0, bottom: 0} : {left: 0, right: 0, top: 0, bottom: pad * 0.5 + thick};
+  return kind === 'band' || kind === 'box' ? all(pad * 1.5, pad * 0.7) : kind === 'image' ? all(pad * 2.6, pad * 0.7) : all(0, 0);
+}
+
+export const alignOf = ({x}: Place9) => (x < 0.34 ? 'left' as const : x > 0.66 ? 'right' as const : 'center' as const);
+/** 위쪽에 둔 자막은 위 변을 맞추어 아래로 자라고, 나머지는 가운데를 맞춘다. 그래서 줄 수가 달라도 로고와 출처를 덮지 않는다 */
+const UPPER = 0.4;
+/** 자막 상자의 자리. 어떤 비율이어도 area를 넘지 않는다. wide는 가장 긴 줄의 폭이다 */
+export function captionBox({size, area, pad, most}: Caption, {x, y}: Place9, rows: number, wide: number): Box {
+  const width = wide + pad.left + pad.right, height = rows * LINE * size + pad.top + pad.bottom, at = area.top + y * (area.bottom - area.top), top = y < UPPER ? at : Math.min(Math.round(at), most ?? Infinity) - height / 2;
+  return {x: area.left + x * Math.max(0, area.right - area.left - width), y: Math.max(area.top, Math.min(area.bottom - height, top)), width, height};
+}
+/** 끌어다 놓은 상자의 왼쪽 위를 비율로 */
+export function spotFrom({area}: Caption, {x, y, width, height}: Box): Place9 {
+  const clip = (n: number) => Math.round(Math.min(1, Math.max(0, n)) * 1000) / 1000, full = area.bottom - area.top, top = (y - area.top) / full;
+  return {x: clip((x - area.left) / Math.max(1, area.right - area.left - width)), y: clip(top < UPPER ? top : top + height / 2 / full)};
+}
+
+export function channelOf(look: Look, orientation: Orientation): Channel {
+  const L = LAYOUT, portrait = orientation === 'portrait', place = L[orientation], c = look.caption, size = place.caption.size * c.size, back = shownBack(c.back.kind === 'image' && !c.back.file ? {...c.back, kind: 'none'} : c.back), pad = padOf(back), {area} = place.caption, credit = {...place.credit};
+  const caption: Caption = {
+    size, lines: place.caption.lines, area, place: c.place[orientation], most: null, pad, back, mark: c.mark, color: c.color, font: {id: c.font, family: FONTS[c.font].family, weight: FONTS[c.font].weight},
+    width: Math.min(place.caption.width, area.right - area.left - pad.left - pad.right), outline: c.outline.size && (back.kind === 'none' || back.kind === 'line') ? {color: c.outline.color, width: size * OUTLINE * c.outline.size} : null, shadow: back.kind === 'shadow',
+  };
+  let logo: Channel['logo'] = look.logo.kind === 'text' && look.logo.text.trim() ? {spot: place.logo, text: look.logo.text.trim()} : null;
+  if (look.logo.kind === 'image' && look.logo.file) {
+    const right = look.logo.corner.endsWith('r'), low = look.logo.corner.startsWith('b'), ratio = ratioOf(look.logo.file), full = SIZE[orientation];
+    const width = Math.min((full.width * look.logo.width) / 100, (portrait ? 110 : 200) * ratio), height = width / ratio;
     const [left, end, top, bottom] = portrait ? [52, 888, 300, 1230] : [72, 1848, 56, 1024];
-    logo = {box: box(right ? end - width : left, low ? bottom - height : top, width, height), right, opacity: t.logo.opacity / 100};
-    // 로고 이미지는 사용자가 자리와 크기를 정한다. 자막과 출처가 비켜서 겹치지 않게 한다
+    logo = {box: box(right ? end - width : left, low ? bottom - height : top, width, height), right, opacity: look.logo.opacity / 100};
+    // 로고 이미지는 사용자가 자리와 크기를 정한다. 가운데 자막과 출처가 비켜서 겹치지 않게 한다
     const room = width + APART;
-    if (t.layout === 'full') {
-      if (low && portrait) caption.at = Math.min(caption.at, 1230 - height - APART - LINE * caption.size);
-      if (low && !portrait) caption.width = Math.min(caption.width, 2 * (caption.x - left - room));
-      if (!low && !portrait && right) Object.assign(credit, {x: 96, align: 'left'});
-      if (!low && portrait && right) credit.width -= room;
-      if (!low && portrait && !right) credit.baseline = Math.max(credit.baseline, 300 + height + 44);
-    } else if (low && (t.layout === 'paper' || portrait)) {
-      const text = t.layout === 'paper' ? caption : credit, edge = right ? end - room : text.x + text.width;
-      if (!right) text.x = left + room;
-      text.width = Math.min(text.width, edge - text.x);
-      if (right && !portrait) credit.baseline = Math.min(credit.baseline, bottom - height - APART);
-    } else if (low && right) credit.width = Math.min(credit.width, end - room - credit.x);
+    if (low && portrait) caption.most = 1230 - height - APART - LINE * size;
+    if (low && !portrait && caption.place.y > 0.7 && alignOf(caption.place) === 'center') caption.width = Math.min(caption.width, 2 * ((area.left + area.right) / 2 - left - room) - pad.left - pad.right);
+    if (!low && !portrait && right) Object.assign(credit, {x: 96, align: 'left'});
+    if (!low && portrait && right) credit.width -= room;
+    if (!low && portrait && !right) credit.baseline = Math.max(credit.baseline, 300 + height + 44);
   }
   // 꽉 찬 세로 화면에서 로고가 없으면 출처를 그 자리로 올린다. 얼굴에 덜 걸린다
-  if (t.layout === 'full' && portrait && !logo) credit.baseline = place.logo.baseline;
+  if (portrait && !logo) credit.baseline = place.logo.baseline;
   return {
-    layout: t.layout, background: L.background, ink: L.ink, muted: L.muted, outline: L.outline, accent: '#F4D35E', special: L.special, font: L.font,
-    picture: place.picture, caption, logo, credit: t.credit ? credit : null,
-    grade: t.grade ? L.grade : null, grain: t.grain, motion: t.motion, shade: t.layout === 'full' ? SHADE[orientation] : null,
+    background: L.background, ink: L.ink, muted: L.muted, outline: L.outline, accent: '#F4D35E', special: L.special,
+    picture: place.picture, caption, logo, credit: {...credit, shown: look.credit},
+    grade: TONE[look.tone], grain: look.grain, motion: look.power, shade: SHADE[orientation],
   };
 }

@@ -18,7 +18,7 @@
 .cell{width:100%;border:0;background:var(--work);padding:0;text-align:left;border-radius:5px;overflow:hidden;display:block;min-width:0;position:relative}
 button.cell:hover{box-shadow:0 0 0 4px var(--ink)}
 .cell p{padding:7px 10px 0;border-bottom:9px solid transparent;line-height:1.4;min-height:55px;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
-.flag{box-shadow:0 0 0 3px var(--ask)}
+.flag{box-shadow:0 0 0 3px var(--ask-line)}
 .missing{box-shadow:0 0 0 3px var(--bad)}
 .current{box-shadow:0 0 0 4px var(--pri)}
 .picture{position:relative;display:block}
@@ -30,6 +30,10 @@ button.cell:hover{box-shadow:0 0 0 4px var(--ink)}
 .top{left:5px;top:5px}
 .bottom{right:5px;bottom:5px}
 .tiny .cells{gap:4px}
+.mark{display:none}
+.tiny .mark{position:absolute;left:2px;top:2px;width:16px;height:16px;border-radius:2px;background:var(--ask-line);color:var(--on-dark);display:grid;place-items:center}
+.mark svg{width:12px;height:12px;stroke-width:2}
+.missing .mark{background:var(--bad)}
 .tiny .cell p,.tiny .top,.tiny .bottom{display:none}
 .tiny .cell{border-radius:2px}
 .tiny h3{padding:9px 0 5px}

@@ -1,26 +1,31 @@
 import {randomBytes} from 'node:crypto';
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
 import {setTimeout as wait} from 'node:timers/promises';
 import {chromium} from 'playwright-core';
+import {voiceIn} from '../my-voice.ts';
 import {VERSION, type FilmFile, type Media} from '../schema.ts';
 import type {FilmProps} from '../video/Film.tsx';
 import {assetOf, FPS, type Asset, type MapShape} from '../video/input.ts';
 import {CAPTIONS_LOG, LAYOUT_LOG, type FrameLayout} from '../video/layout.ts';
+import {restsOf} from '../video/sound.ts';
 import {channelOf} from '../video/template.ts';
 import {runsOf, type CaptionPart, type Timeline} from '../video/timeline.ts';
 import {checkFile, checkLayout, checkPlan} from './check.ts';
 import {ff} from './ffmpeg.ts';
-import {AppError, DATA, FULL, isFull, logoFile, print, projectDir, readFilm, readProject, rename, writeJson, writeText} from './files.ts';
+import {AppError, DATA, FULL, isFull, imageFile, KEPT, print, projectDir, readFilm, readProject, rename, safeName, SERVER_MODE, writeJson, writeText} from './files.ts';
 import type {Work} from './jobs.ts';
+import {keepFilm} from './keep.ts';
 import {shapeOf} from './map.ts';
 import {canPlay} from './media.ts';
+import {freeMemory} from './memory.ts';
 import {renderFilm} from './render.ts';
 import {writePublish} from './story.ts';
 import {record} from './usage.ts';
-import {creditsOf, partsOf, timelineOf, viewOf, type View} from './view.ts';
-import {mixNarration, voiceFile} from './voice.ts';
+import {mixFilm, offOf, soundFile, voiceLoudness} from './mix.ts';
+import {lostSounds} from './sounds.ts';
+import {chaptersIn, creditsOf, partsOf, piecesWith, timelineOf, viewOf, type View} from './view.ts';
+import {voiceFile} from './voice.ts';
 
 /** 영상 만들기. 지킬 것과 까닭은 docs/13 8장에 있다. 지문이 같은 구간은 건너뛰므로, 멈춘 뒤에 이어서 하거나 장면 하나만 고쳐도 그 구간만 다시 만든다 */
 
@@ -29,13 +34,14 @@ export const limits = {
   /** 구간 하나의 길이(초)와, 끊을 곳을 찾는 한계 */
   part: 60, longest: 90,
   /** 구간을 시작할 때 있어야 하는 빈 메모리(바이트) */
-  memory: 1.1 * 1024 ** 3, free: () => os.freemem(),
+  memory: 1.1 * 1024 ** 3, free: () => freeMemory(),
   /** 이만큼 진행이 없으면 멈춘 것으로 본다(초) */
   stall: 120,
-  browser: [] as string[],
+  /** FILM_OFFLINE=1이면 숨은 화면이 바깥으로 나가지 못한다. 점검(check-server.ts)만 쓴다 */
+  browser: process.env.FILM_OFFLINE === '1' ? ['--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1'] : [] as string[],
 };
 /** 그리는 방식이 바뀌면 올린다. 전에 만든 구간을 다시 쓰지 않는다 */
-const DRAWING = 3;
+const DRAWING = 4;
 const SIGNAL = 'https://www.remotion.pro/';
 
 /* ───────── 시작 전 ───────── */
@@ -43,7 +49,7 @@ const SIGNAL = 'https://www.remotion.pro/';
 const gb = (bytes: number) => (Math.floor((bytes / 1024 ** 3) * 10) / 10).toFixed(1);
 function assertMemory() {
   const free = limits.free();
-  if (free < limits.memory) throw new AppError('not_ready', `빈 메모리가 부족합니다. 지금 ${gb(free)}GB, 필요한 양 ${gb(limits.memory)}GB`, '쓰지 않는 프로그램을 닫고 다시 눌러 주세요.');
+  if (free < limits.memory) throw new AppError('not_ready', `빈 메모리가 부족합니다. 지금 ${gb(free)}GB, 필요한 양 ${gb(limits.memory)}GB`, SERVER_MODE ? '1분쯤 뒤에 다시 눌러 주세요. 계속되면 서버의 메모리 한도를 늘려 주세요.' : '쓰지 않는 프로그램을 닫고 다시 눌러 주세요.');
 }
 /** 근거가 없거나 확인하지 않은 문장. 대사를 고친 뒤에 생긴다 */
 export function assertSure({left: {source, check, fix}}: View) {
@@ -56,6 +62,9 @@ export function assertCanFilm(id: string) {
   if (!view.confirmed || !view.dubbed) throw new AppError('not_ready', '더빙하지 않은 문장이 있습니다', '대본에서 전체 더빙을 먼저 눌러 주세요.');
   if (left + empty) throw new AppError('not_ready', `확인할 장면이 ${left + empty}개 남았습니다`, '장면을 모두 확인한 뒤 다시 눌러 주세요.');
   if (!view.watched) throw new AppError('not_ready', '전체 미리보기를 마치지 않았습니다', '전체 미리보기에서 미리보기 완료를 눌러 주세요.');
+  // 소리를 말없이 빼고 만들지 않는다
+  const lost = lostSounds(id, parts.edit, parts.sounds.sounds).length;
+  if (lost) throw new AppError('not_ready', `넣은 소리 가운데 파일을 찾을 수 없는 것이 ${lost}개 있습니다`, '편집의 소리에서 빼거나 다시 넣어 주세요.');
   assertMemory();
   return {parts, view};
 }
@@ -76,10 +85,10 @@ export function partsOfFilm({scenes, frames}: Timeline): Part[] {
 }
 
 /** 이 구간에 보이는 것 모두의 지문 */
-function printPart({channel, orientation, timeline, assets, maps, logo}: FilmProps, {first, last}: Part, files: Map<string, string | null>) {
+function printPart({channel, orientation, timeline, assets, maps, logo, back}: FilmProps, {first, last}: Part, files: Map<string, string | null>) {
   const touches = (from: number, frames: number) => from <= last && from + frames > first;
   const runs = runsOf(timeline.scenes).filter((s) => touches(s.from, s.frames + s.tail)), said = timeline.scenes.filter((s) => touches(s.said.from, s.said.frames)), used = [...new Set(runs.flatMap((s) => [s.pick, s.insert?.media ?? null]))].filter((x) => x !== null);
-  return print(DRAWING, channel, orientation, first, last, logo, runs, said.map((s) => [s.said, s.text, s.caption]), used.map((id) => [assets[id], maps[id], files.get(id)]));
+  return print(DRAWING, channel, orientation, first, last, logo, back, runs, said.map((s) => [s.said, s.text, s.caption, s.look]), used.map((id) => [assets[id], maps[id], files.get(id)]));
 }
 
 /** 숨은 화면이 받아 갈 할 일과 결과를 쓸 파일. 이름은 매번 바뀌는 암호다 */
@@ -101,9 +110,15 @@ export function receivePart(key: string, at: number, bytes: Uint8Array) {
   }
 }
 
+/** 숨은 화면이 열 주소와, 서버 모드에서 문을 지날 암호 */
+export type Door = {origin: string; pass?: string};
 type Seen = {layout: FrameLayout[]; captions: CaptionPart[]};
+/** 숨길 브라우저. 리눅스에서 Edge가 H.264로 압축하지 못하면 FILM_BROWSER=chrome으로 바꾼다 */
+export const BROWSER = process.env.FILM_BROWSER || 'msedge';
+/** 숨은 화면이 서버 모드의 문을 지나는 쿠키의 이름. 값은 켤 때마다 바뀌고 이 프로그램 안에서만 안다 */
+export const PASS = 'inside';
 /** 숨긴 Edge를 새로 켜서 한 구간을 소리 없이 뽑는다. 창마다 폴더가 따로라 앞 구간의 것이 메모리에 쌓이지 않는다 */
-async function drawPart(origin: string, props: FilmProps, part: Part, out: string, stop: AbortSignal, onFrame: (frame: number) => void): Promise<Seen> {
+export async function drawPart({origin, pass}: Door, props: FilmProps, part: Part, out: string, stop: AbortSignal, onFrame: (frame: number) => void): Promise<Seen> {
   const key = randomBytes(24).toString('hex'), home = path.join(DATA, 'temp', `edge-${key.slice(0, 12)}`), seen: Seen = {layout: [], captions: []}, late = new AbortController(), signal = AbortSignal.any([stop, late.signal]);
   fs.mkdirSync(home, {recursive: true});
   rooms.set(key, {task: {props, ...part}, file: fs.openSync(`${out}.part`, 'w'), stop: () => late.abort(FULL)});
@@ -112,8 +127,9 @@ async function drawPart(origin: string, props: FilmProps, part: Part, out: strin
   alive();
   let close = async () => {};
   try {
-    const context = await chromium.launchPersistentContext(home, {channel: 'msedge', headless: true, args: limits.browser, env: {...process.env, TEMP: home, TMP: home}});
+    const context = await chromium.launchPersistentContext(home, {channel: BROWSER, headless: true, args: limits.browser, env: {...process.env, TEMP: home, TMP: home, TMPDIR: home}});
     close = () => context.close();
+    if (pass) await context.addCookies([{name: PASS, value: pass, url: origin, httpOnly: true, sameSite: 'Strict'}]);
     signal.throwIfAborted();
     const page = context.pages()[0] ?? await context.newPage(), signals = new Set<unknown>();
     const stopped = new Promise<never>((_, fail) => { signal.addEventListener('abort', () => fail(signal.reason), {once: true}); page.once('crash', () => fail(new Error('숨은 화면이 멈췄습니다'))); page.once('close', () => fail(new Error('숨은 화면이 닫혔습니다'))); });
@@ -150,7 +166,7 @@ async function drawPart(origin: string, props: FilmProps, part: Part, out: strin
 }
 
 /** 다시 압축하지 않고 붙이면서 소리를 한 번에 얹는다. 구간마다 소리를 넣으면 이음새에서 끊긴다 */
-async function join(files: string[], sound: string, out: string) {
+export async function join(files: string[], sound: string, out: string) {
   const list = path.join(path.dirname(out), 'parts.txt'), part = out.replace(/\.mp4$/, '.part.mp4');
   writeText(list, files.map((f) => `file '${path.basename(f)}'\n`).join(''));
   await ff('ffmpeg', ['-y', '-v', 'error', '-f', 'concat', '-safe', '0', '-i', list, '-i', sound, '-map', '0:v', '-map', '1:a', '-c:v', 'copy', '-bsf:v', 'h264_metadata=colour_primaries=1:transfer_characteristics=1:matrix_coefficients=1',
@@ -179,25 +195,27 @@ function replaceFilm(folder: string, made: string, srt: string, film: FilmFile) 
 }
 
 /** 서버가 켜진 주소를 알아야 숨은 화면을 열 수 있다 */
-export const runFilm = (origin: string) => async (work: Work) => {
-  const {project: id, signal} = work, started = Date.now(), {parts, view} = assertCanFilm(id), {project, script, media, research, template} = parts, dir = projectDir(id), folder = path.join(dir, 'render'), at = (name: string) => path.join(folder, name);
+export const runFilm = (door: Door) => async (work: Work) => {
+  const {project: id, signal} = work, started = Date.now(), {parts, view} = assertCanFilm(id), {project, script, media, research, edit: {look}} = parts, dir = projectDir(id), folder = path.join(dir, 'render'), at = (name: string) => path.join(folder, name);
   fs.mkdirSync(folder, {recursive: true});
-  const {timeline} = timelineOf(parts, view), orientation = project.format === 'short' ? 'portrait' : 'landscape', channel = channelOf(template, orientation), count = view.board.length;
+  const {timeline} = timelineOf(parts, view), orientation = project.format === 'short' ? 'portrait' : 'landscape', channel = channelOf(look, orientation), count = view.board.length;
   const wrong = checkPlan({dir, script, research, media}, timeline).filter((p) => p.check !== '되풀이');
   if (wrong.length) throw new AppError('not_ready', `${wrong[0]!.where.replace(/장면 (\w+)/, (all, x: string) => { const n = timeline.scenes.findIndex((s) => s.id === x) + 1; return n ? `${n}번 장면` : all; })}: ${wrong[0]!.message}`, '표시한 곳을 고친 뒤 다시 눌러 주세요.');
   const used = new Set(timeline.scenes.flatMap((s) => [s.pick, s.insert?.media])), mine = media.media.filter((m) => used.has(m.id));
   const sceneOf = (id: string) => timeline.scenes.findIndex((s) => s.pick === id || s.insert?.media === id) + 1;
   for (const m of mine) if (m.kind === 'clip' && !(await canPlay(path.join(dir, 'assets', m.file!)))) throw new AppError('not_ready', `${sceneOf(m.id)}번 장면의 영상 클립을 재생할 수 없습니다`, '그 장면에서 다른 자료를 고르거나 파일을 다시 넣어 주세요.');
   const maps: Record<string, MapShape> = Object.fromEntries(mine.flatMap((m) => { const shape = m.drawn && 'region_at' in m.drawn && shapeOf(m.drawn); return shape ? [[m.id, shape]] : []; }));
-  const propsOf = (link: (m: Media['media'][number]) => string, narration: FilmProps['narration'], logo: FilmProps['logo']): FilmProps =>
-    ({channel, orientation, timeline, assets: Object.fromEntries(mine.flatMap((m): [string, Asset][] => { const asset = assetOf(m, research.materials, link); return asset ? [[m.id, asset]] : []; })), maps, narration, logo});
+  const logo = look.logo.kind === 'image' ? look.logo.file : null, back = look.caption.back.kind === 'image' ? look.caption.back.file : null;
+  const propsOf = (link: (m: Media['media'][number]) => string, narration: FilmProps['narration'], image: (name: string | null) => string | null): FilmProps =>
+    ({channel, orientation, timeline, assets: Object.fromEntries(mine.flatMap((m): [string, Asset][] => { const asset = assetOf(m, research.materials, link); return asset ? [[m.id, asset]] : []; })), maps, narration, logo: image(logo), back: image(back)});
   const step = (done: number) => work.step('장면 합성', done, count);
 
   step(0);
-  const sound = await mixNarration(view.lines.map((l) => ({file: voiceFile(id, l.id), start: l.start})), timeline.frames / FPS, folder);
+  const said = view.lines.map((l) => ({file: voiceFile(id, l.id), start: l.start, seconds: l.seconds, key: view.sounds[l.id]!})), hasSound = parts.edit.music.length + parts.edit.effects.length > 0;
+  const pieces = hasSound ? piecesWith(parts, {lines: view.lines, timeline}, await voiceLoudness(said, signal)) : [];
+  const {file: sound, music} = await mixFilm({lines: said, total: timeline.frames / FPS, folder, pieces, fileOf: (x) => soundFile(dir, parts.sounds.sounds, x), signal});
   signal.throwIfAborted();
-  const logo = template.logo.kind === 'image' ? template.logo.file : null;
-  const props = propsOf((m) => `/api/media/${id}/asset/${m.id}`, [], logo && `/api/template/logo/${logo}?p=${id}`), files = new Map(mine.map((m) => [m.id, m.sha256]));
+  const props = propsOf((m) => `/api/media/${id}/asset/${m.id}`, [], (name) => name && `/api/media/${id}/image/${name}`), files = new Map(mine.map((m) => [m.id, m.sha256]));
   const plan = partsOfFilm(timeline).map((part) => { const from = printPart(props, part, files); return {...part, from, file: `${from}.mp4`}; });
   const seen: Seen = {layout: [], captions: []}, add = (s: Seen) => { seen.layout.push(...s.layout); seen.captions.push(...s.captions); };
   let why: string | null = null, /** 마지막으로 그린 프레임 */ reached = 0;
@@ -210,7 +228,7 @@ export const runFilm = (origin: string) => async (work: Work) => {
       assertMemory();
       let last = -1;
       try {
-        add(await drawPart(origin, props, part, file, signal, (n) => { reached = part.first + n; const now = done(reached - 1); if (now !== last) step(last = now); }));
+        add(await drawPart(door, props, part, file, signal, (n) => { reached = part.first + n; const now = done(reached - 1); if (now !== last) step(last = now); }));
         break;
       } catch (e) {
         signal.throwIfAborted();
@@ -233,7 +251,7 @@ export const runFilm = (origin: string) => async (work: Work) => {
       let last = -1;
       step(0);
       reached = 0;
-      Object.assign(seen, await renderFilm((link) => propsOf((m) => link(path.join(dir, 'assets', m.file!)), [{src: link(sound), from: 0}], logo && link(logoFile(logo, id))), out, (ratio) => { reached = Math.floor(ratio * timeline.frames); const now = Math.floor(ratio * count); if (now !== last) step(last = now); }, signal).catch((e: unknown) => {
+      Object.assign(seen, await renderFilm((link) => propsOf((m) => link(path.join(dir, 'assets', m.file!)), [{src: link(sound), from: 0}], (name) => name && link(imageFile(name, dir))), out, (ratio) => { reached = Math.floor(ratio * timeline.frames); const now = Math.floor(ratio * count); if (now !== last) step(last = now); }, signal).catch((e: unknown) => {
         if (signal.aborted || isFull(e)) throw e;
         console.error(e);
         const n = Math.max(1, timeline.scenes.findLastIndex((s) => s.from <= reached) + 1);
@@ -246,11 +264,11 @@ export const runFilm = (origin: string) => async (work: Work) => {
     signal.throwIfAborted();
 
     work.step('영상 점검', count, count);
-    const {problems, measured} = await checkFile(out, orientation, timeline.frames), took = (Date.now() - started) / 1000, seconds = timeline.frames / FPS;
+    const {problems, measured} = await checkFile(out, orientation, timeline.frames, restsOf(view.lines)), took = (Date.now() - started) / 1000, seconds = timeline.frames / FPS;
     const film: FilmFile = {
       v: VERSION, from: view.film.from, seconds, frames: timeline.frames, size: fs.statSync(out).size, made: new Date().toISOString(), way: why ? 'backup' : 'web', why, took,
-      problems: [...checkLayout(seen.layout, timeline, props.assets, channel, orientation), ...problems], measured,
-      credits: creditsOf(parts, view.board, timeline.scenes), parts: why ? [] : plan,
+      problems: [...checkLayout(seen.layout, timeline, props.assets, channel, orientation), ...problems, ...offOf(music).map((m) => ({check: '음악 크기', where: parts.sounds.sounds.find((s) => s.id === m.sound)?.title ?? m.sound, message: `말보다 ${m.got.toFixed(1)} 낮습니다. 고른 값은 ${m.want}입니다`}))], measured: {...measured, ...(music.length && {music})},
+      credits: creditsOf(parts, view), voice: voiceIn(null, parts.project.voice), chapters: chaptersIn(parts, view, null), parts: why ? [] : plan,
     };
     replaceFilm(folder, out, srtOf(seen.captions), film);
   } finally {
@@ -258,13 +276,15 @@ export const runFilm = (origin: string) => async (work: Work) => {
   }
   record({project: id, tool: 'film', task: 'render', role: null, ok: true, count: 1, seconds: timeline.frames / FPS, took: (Date.now() - started) / 1000});
   // 지금 영상에 쓰지 않는 구간과 음성을 지운다
-  const keep = new Set(['film.mp4', 'film.srt', 'film.json', ...plan.flatMap((p) => [p.file, `${p.file}.json`])]);
+  const keep = new Set(['film.mp4', 'film.srt', 'film.json', KEPT, ...plan.flatMap((p) => [p.file, `${p.file}.json`])]);
   for (const name of fs.readdirSync(folder)) if (!keep.has(name)) fs.rmSync(at(name), {force: true});
   if (!readProject(id).publish) {
     work.step('설명 작성', count, count);
     // 설명을 받지 못해도 영상은 다 만들었다. 완성 화면에서 다시 쓸 수 있다
     await writePublish(id, signal).catch((e: unknown) => { signal.throwIfAborted(); console.error(e); work.log('설명을 쓰지 못했습니다'); });
   }
+  // 모으지 못해도 영상은 다 만들었다. 까닭은 완성 화면에 보이고 거기서 다시 모은다
+  await keepFilm(id).catch((e: unknown) => { console.error(e); work.log('영상과 자료를 저장 폴더에 모으지 못했습니다'); });
 };
 
 /* ───────── 다운로드 ───────── */
@@ -275,4 +295,5 @@ export function filmFile(id: string, what: 'mp4' | 'srt') {
   if (!readFilm(id) || !fs.existsSync(file)) throw new AppError('not_found', '만든 영상이 없습니다', '영상 만들기를 먼저 눌러 주세요.');
   return file;
 }
-export const attachment = (id: string, end: string) => `attachment; filename*=UTF-8''${encodeURIComponent(`${readProject(id).title.replace(/[\\/:*?"<>|\u0000-\u001f]/g, ' ').trim().slice(0, 80) || '영상'}${end}`).replace(/['()*]/g, (c) => `%${c.charCodeAt(0).toString(16).toUpperCase()}`)}`;
+export const fileTitle = (id: string) => safeName(readProject(id).title, 80) || '영상';
+export const attachment = (id: string, end: string) => `attachment; filename*=UTF-8''${encodeURIComponent(`${fileTitle(id)}${end}`).replace(/['()*]/g, (c) => `%${c.charCodeAt(0).toString(16).toUpperCase()}`)}`;

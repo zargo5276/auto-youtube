@@ -1,11 +1,15 @@
 import {useState} from 'react';
-import {act, server, type ProjectData} from '../api.ts';
+import {isPaid} from '../../models.ts';
+import {act, server, useSettings, type ProjectData} from '../api.ts';
 import {EmptyStrip, ProjectFrame} from '../frame.tsx';
+import {MonitorSlot} from '../monitor.tsx';
 import {AiNote, Bones, FileDialog, part, Places, RELATIONS, SourceDialog, SOURCES, Thumb, Todo} from '../parts.tsx';
 import {useCurrent, type Media, type Tools} from '../project.tsx';
+import {ReferenceButton} from '../reference.tsx';
 import {Button, cx, Dialog, Icon, IconButton, Notice, Spinner, ui, type IconName} from '../ui.tsx';
 import css from './Directions.module.css';
-import {Ideas} from './Topic.tsx';
+import {IdeaList} from './Topic.tsx';
+import {NAMES, textOf} from '../../brief.ts';
 
 type Direction = ProjectData['research']['directions'][number];
 type Search = ProjectData['research']['searches'][number];
@@ -15,8 +19,8 @@ const SUPPLY = {many: '자료 많음', some: '자료 보통', few: '자료 부�
 export function Directions() {
   const t = useCurrent(), {research, media, view, script} = t.data, [more, setMore] = useState(false), [asking, setAsking] = useState(false);
   const strip = <EmptyStrip seconds={t.project.target_seconds} count={view.scenes} started />;
-  if (t.running === 'research') return <ProjectFrame strip={strip} action={<Button look="primary" disabled>방향 선택</Button>}><Searching /></ProjectFrame>;
-  if (!research.directions.length) return <ProjectFrame strip={strip} action={<Button look="primary" disabled={t.running !== null} onClick={() => t.run('research')}>다시 조사</Button>}><Short /></ProjectFrame>;
+  if (t.running === 'research') return <ProjectFrame plan={strip} action={<Button look="primary" disabled>방향 선택</Button>}><Searching /></ProjectFrame>;
+  if (!research.directions.length) return <ProjectFrame plan={strip} action={<Button look="primary" disabled={t.running !== null} onClick={() => t.run('research')}>다시 조사</Button>}><Short /></ProjectFrame>;
 
   const direction = research.directions.find((d) => d.id === t.project.direction) ?? research.directions[0]!, waiting = t.running !== null;
   const go = async (onward: boolean) => {
@@ -25,7 +29,7 @@ export function Directions() {
   };
   const skip = () => (script.lines.length ? setAsking(true) : void go(true));
   return (
-    <ProjectFrame strip={strip} action={view.stale.research
+    <ProjectFrame plan={strip} action={view.stale.research
       ? <Button look="warn" disabled={waiting} onClick={() => t.run('research')}>다시 조사</Button>
       : script.sections.length && !view.stale.outline && t.project.direction === direction.id
         ? <Button look="primary" onClick={() => t.go('outline')}>구성 보기</Button>
@@ -33,6 +37,7 @@ export function Directions() {
       <div className={cx(css.three, more && css.more)}>
         <div className={cx(part.pane, part.left)}>
           <div className={part.head}><h2>이야기 방향</h2><span className={ui.gap} />{t.running === 'more' ? <Spinner /> : <Button look="ghost" size="small" icon="redo" disabled={waiting} onClick={() => t.run('research')}>다른 방향 추천</Button>}</div>
+          <MonitorSlot />
           <div role="radiogroup" aria-label="이야기 방향" style={{overflow: 'auto'}}>
             {research.directions.map((d) => (
               <button key={d.id} type="button" role="radio" aria-checked={d.id === direction.id} className={css.direction} onClick={() => t.change({direction: d.id}, 0)}>
@@ -40,13 +45,26 @@ export function Directions() {
               </button>
             ))}
           </div>
-          <div className={part.foot}><Button size="small" icon="next" disabled={waiting} onClick={skip}>구성 건너뛰고 대본 쓰기</Button></div>
+          <div className={part.foot}><Button size="small" icon="next" disabled={waiting} onClick={skip}>구성 건너뛰고 대본 쓰기</Button><ReferenceButton /></div>
         </div>
         <Detail key={direction.id} direction={direction} onMore={more ? undefined : () => setMore(true)} />
         {more && <More onClose={() => setMore(false)} />}
       </div>
       {asking && <Rewrite onClose={() => setAsking(false)} onYes={() => go(true)} />}
     </ProjectFrame>
+  );
+}
+
+/** 잠근 항목이 조사한 사실과 어긋난다. 고치지 않고 알리기만 한다 */
+function Conflicts() {
+  const t = useCurrent(), {view: {conflicts}, project: {brief}} = t.data;
+  if (!brief || !conflicts.length) return null;
+  return (
+    <div style={{marginTop: 14}}><Notice tone="ask" icon="warn" title="잠근 항목이 조사한 사실과 다릅니다">
+      {conflicts.map((c) => <p key={c.item}><b>{NAMES[c.item]}</b> “{textOf(brief[c.item].value)}”<br />{c.note}</p>)}
+      잠근 항목은 고치지 않았습니다. 그대로 두면 대본은 조사한 사실을 따릅니다.
+      <div style={{marginTop: 8}}><Button size="small" icon="pen" onClick={() => t.go('brief')}>세부 항목 수정</Button></div>
+    </Notice></div>
   );
 }
 
@@ -69,8 +87,8 @@ export function Lacking({what}: {what: string}) {
 /** 이미 쓴 대본을 새로 쓰기 전에 묻는 창 */
 export const Rewrite = ({onClose, onYes}: {onClose: () => void; onYes: () => void}) => (
   <Dialog title="대본을 다시 작성할까요?" width={520} onClose={onClose} foot={<><Button look="primary" icon="check" onClick={() => { onClose(); onYes(); }}>대본 다시 작성</Button><span className={ui.gap} /><Button autoFocus onClick={onClose}>취소</Button></>}>
-    <p>지금 구성으로 대본을 처음부터 씁니다. 고친 문장과 더빙은 지워지고 다시 정해야 합니다.</p>
-    <p className={ui.s} style={{marginTop: 8}}>끝난 뒤 되돌리기를 누르면 이전 대본과 더빙으로 돌아옵니다.</p>
+    <p>지금 구성으로 대본을 처음부터 씁니다. 고친 문장, 더빙, 효과음은 지워지고 다시 정해야 합니다.</p>
+    <p className={ui.s} style={{marginTop: 8}}>끝난 뒤 되돌리기를 누르면 이전 대본과 더빙, 효과음으로 돌아옵니다.</p>
   </Dialog>
 );
 
@@ -78,7 +96,7 @@ const goodOf = (d: Direction, media: Media[]) => d.media_ids.map((id) => media.f
 const Meter = ({filled}: {filled: number}) => <span className={css.meter} aria-hidden="true">{Array.from({length: 11}, (_, i) => <i key={i} className={i < Math.round(Math.min(1, filled) * 11) ? css.filled : undefined} />)}</span>;
 
 function Detail({direction: d, onMore}: {direction: Direction; onMore?: () => void}) {
-  const t = useCurrent(), {research, media: {media}, view, asks} = t.data, [filter, setFilter] = useState<'all' | keyof typeof RELATIONS>('all');
+  const t = useCurrent(), {research, media: {media}, view, asks} = t.data, ai = useSettings().data?.settings.ai, paid = ai && [ai.main, ai.light].some((c) => isPaid(c, ai.custom)), [filter, setFilter] = useState<'all' | keyof typeof RELATIONS>('all');
   const picked = d.media_ids.map((id) => media.find((m) => m.id === id)).filter((m): m is Media => Boolean(m)), own = media.filter((m) => m.source === 'mine' && !d.media_ids.includes(m.id)), all = [...own, ...picked];
   const shown = all.filter((m) => (filter === 'all' ? m.relation !== 'reference' : m.relation === filter)), extra = filter === 'all' ? all.filter((m) => m.relation === 'reference') : [];
   const kinds: [string, number][] = [['사진', all.filter((m) => m.kind === 'photo').length], ['영상 클립', all.filter((m) => m.kind === 'clip').length], ['글', d.source_ids.length]], most = Math.max(1, ...kinds.map(([, n]) => n));
@@ -89,6 +107,7 @@ function Detail({direction: d, onMore}: {direction: Direction; onMore?: () => vo
       <AiNote>찾은 자료를 바탕으로 AI가 작성</AiNote>
       <h1 style={{marginTop: 6}}>{d.title}</h1><p style={{fontSize: 15, marginTop: 4}}>{d.summary}</p><p className={ui.m}>{d.reason}</p>
       {research.premise && !research.premise.ok && <div style={{marginTop: 14}}><Notice tone="ask" icon="warn" title="적은 내용이 조사한 사실과 다릅니다">{research.premise.note}</Notice></div>}
+      <Conflicts />
       <div className={css.found}><h2>찾은 자료 {all.length}개</h2>{from && <span className={ui.s}>찾은 곳: {from}</span>}<span className={ui.gap} />{onMore && <Button icon="search" onClick={onMore}>자료 더 찾기</Button>}</div>
       <Trouble searches={research.searches} />
       {all.length > 0 && <div className={css.chips}>
@@ -100,7 +119,7 @@ function Detail({direction: d, onMore}: {direction: Direction; onMore?: () => vo
       {asked.length > 0 && <p className={ui.s} style={{marginTop: 10}}>이용 조건을 확인해야 하는 자료가 {asked.length}개 있습니다. 자료 단계에서 하나씩 확인합니다.</p>}
       <div className={css.summary}>
         <div><h3>자료 종류</h3><div className={part.bars}>{kinds.map(([name, n]) => [<span key={name}>{name}</span>, <div key={`${name}b`}><i style={{width: `${(n / most) * 100}%`}} /></div>, <span key={`${name}n`}>{n}</span>])}</div></div>
-        <div><h3 style={{marginBottom: 10}}>이 방향으로 만들면</h3><dl className={ui.facts}><dt>자료가 있는 장면</dt><dd>약 {view.scenes}개 중 {Math.min(view.scenes, goodOf(d, media).length)}개</dd><dt>예상 비용</dt><dd>0달러</dd></dl></div>
+        <div><h3 style={{marginBottom: 10}}>이 방향으로 만들면</h3><dl className={ui.facts}><dt>자료가 있는 장면</dt><dd>약 {view.scenes}개 중 {Math.min(view.scenes, goodOf(d, media).length)}개</dd><dt>예상 비용</dt><dd>{paid ? '단계마다 시작하기 전에 표시' : '0달러'}</dd></dl></div>
       </div>
       <details style={{marginTop: 18}}><summary><b>읽은 글과 사용한 검색어</b></summary><Read research={research} /></details>
       {research.notes.length > 0 && <details style={{marginTop: 10}}><summary><b>조사하면서 확인한 점</b> <span className={ui.s}>자료마다 다르게 적힌 내용 등 {research.notes.length}개</span></summary><ul className={css.notes}>{research.notes.map((n) => <li key={n}>{n}</li>)}</ul></details>}
@@ -177,20 +196,21 @@ function More({onClose}: {onClose: () => void}) {
 
 /* ───────── 조사하는 동안 ───────── */
 
-const STEPS = ['주제 이해', '자료 조사', '이야기 방향 작성'];
+const STEPS: [string, string][] = [['주제 이해', '주제 이해'], ['자료 조사', '웹과 자료 사이트에서 자료 조사'], ['세부 항목을 자료와 비교', '세부 항목을 자료와 비교'], ['이야기 방향 작성', '이야기 방향 3개 작성']];
 function Searching() {
-  const t = useCurrent(), {job, media: {media}, research} = t.data, at = Math.max(0, STEPS.indexOf(job?.step ?? ''));
+  const t = useCurrent(), {job, media: {media}, research, project: {brief}} = t.data, steps = STEPS.filter(([id]) => brief || id !== '세부 항목을 자료와 비교'), at = Math.max(0, steps.findIndex(([id]) => id === job?.step));
   return (
     <div className={css.three}>
       <div className={cx(part.pane, part.left)}>
         <div className={part.head}><h2>이야기 방향</h2><span className={ui.gap} /><Spinner /></div>
+        <MonitorSlot />
         <div>{[0, 1, 2].map((i) => <div key={i} className={css.direction}><Bones widths={['82%', '95%', '60%']} /></div>)}</div>
         <div className={part.foot}><Button size="small" icon="x" onClick={t.stop}>중지</Button><span className={ui.s}>창을 닫아도 계속 진행됩니다</span></div>
       </div>
       <div className={part.work}><div className={css.detail}>
         <h1>자료를 조사하고 있습니다</h1>
         <p className={ui.m} style={{marginTop: 4}}>자료가 있는 이야기만 방향으로 추천합니다. 보통 몇 분 걸립니다.{job?.total ? ` 검색어 ${job.done}/${job.total}` : ''}</p>
-        <div style={{margin: '14px 0 18px', maxWidth: 420}}><Todo steps={['주제 이해', '웹과 자료 사이트에서 자료 조사', '이야기 방향 3개 작성']} at={at} /></div>
+        <div style={{margin: '14px 0 18px', maxWidth: 420}}><Todo steps={steps.map(([, name]) => name)} at={at} /></div>
         {research.pages.length > 0 && <p className={ui.s} style={{marginBottom: 10}}>읽을 글 {research.pages.length}개, 찾은 사진과 영상 {media.length}개</p>}
         <div className={css.grid}>{media.slice(-16).map((m) => <Thumb key={m.id} of={m} />)}{Array.from({length: Math.max(0, 12 - media.length)}, (_, i) => <span key={i} className={cx(part.thumb, part.waiting)} />)}</div>
       </div></div>
@@ -215,9 +235,9 @@ function Short() {
         <table className={css.needs}><tbody>{rows.map(([icon, name, about, need, have]) => <tr key={name}><td><Icon name={icon} /></td><td><b>{name}</b><br /><span className={ui.s}>{about}</span></td><td>{need}개 필요, <b>{have}개 있음</b></td></tr>)}</tbody></table>
         {research.missing.length > 0 && <p style={{marginTop: 12}}><b>더 있어야 하는 것</b> {research.missing.join(', ')}</p>}
         <div className={part.row} style={{marginTop: 18}}><Button look="primary" icon="file" onClick={() => setOpen('source')}>내 글 추가</Button><Button icon="up" onClick={() => setOpen('file')}>내 사진과 영상 추가</Button><Button icon="pen" onClick={() => t.go('topic')}>주제 수정</Button></div>
-        <Ideas title="자료를 찾기 쉬운 비슷한 주제" note="입력한 주제에서 AI가 떠올린 추천입니다." />
+        <IdeaList short />
       </div></div>
-      <aside className={cx(part.pane, part.right)}><div className={part.head}><h2>조사 결과</h2></div><div className={part.scroll}><Trouble searches={research.searches} /><Read research={research} /></div></aside>
+      <aside className={cx(part.pane, part.right)}><div className={part.head}><h2>조사 결과</h2></div><MonitorSlot /><div className={part.scroll}><Trouble searches={research.searches} /><Read research={research} /></div></aside>
       {open === 'source' && <SourceDialog onClose={() => setOpen(null)} />}
       {open === 'file' && <FileDialog onClose={() => setOpen(null)} />}
     </div>

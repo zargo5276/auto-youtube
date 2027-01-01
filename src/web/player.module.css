@@ -12,8 +12,13 @@
 .stage :focus-visible{outline-color:var(--link-dark)}
 .quiet{font-size:13px;color:var(--on-dark-sub)}
 .fit{flex:1 1 0;min-height:0;container-type:size;display:grid;place-items:center;margin:18px 22px;position:relative}
-.fit>div{width:min(100cqw,177.77cqh);aspect-ratio:16/9;border-radius:3px;overflow:hidden;background:var(--caption-line)}
+.fit>div{position:relative;width:min(100cqw,177.77cqh);aspect-ratio:16/9;border-radius:3px;overflow:hidden;background:var(--caption-line)}
 .fit>.portrait{width:auto;height:min(100cqh,177.77cqw);aspect-ratio:9/16}
 .fit video{width:100%;height:100%}
 .mark{display:flex;justify-content:center;padding:0 0 16px}
 @media(max-width:1340px){.fit{margin:12px 18px}}
+/* 어두운 줄에 놓은 나란히 고르기 */
+.bar [class*=segmented]{background:var(--stage)}
+.bar [class*=segmented]::before{background:var(--dark-hov);box-shadow:none}
+.bar [class*=segmented] button{color:var(--on-dark-sub);height:26px}
+.bar [class*=segmented] button:hover,.bar [class*=segmented] button[aria-pressed=true]{color:var(--on-dark);background:none}

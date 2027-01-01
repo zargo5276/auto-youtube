@@ -5,11 +5,13 @@ import {chromium, type Browser, type Page} from 'playwright-core';
 /** 화면 검사가 함께 쓰는 것. 두 크기로 열어 콘솔 오류 0, 바깥 요청 0, 1차에 숨길 말 0, 넘치는 글 0을 본다. SHOTS에 폴더를 적으면 캡처를 남긴다 */
 const shots = process.env.SHOTS;
 const SIZES = [{width: 1440, height: 900}, {width: 1280, height: 720}];
-const HIDDEN = ['쇼츠 만들기', '유튜브 영상', '쇼츠로도', '내 목소리', 'AI 이미지', 'AI 영상', '참고 영상', 'Gemini API', 'ElevenLabs', '시안'];
+const HIDDEN = ['쇼츠 만들기', '쇼츠로도', 'Gemini API', '시안'];
 
-export async function open(url: string) {
-  const browser: Browser = await chromium.launch({channel: 'msedge'}), page: Page = await browser.newPage({viewport: SIZES[0], reducedMotion: 'reduce'}), wrong: string[] = [];
-  page.on('console', (m) => { if (['error', 'warning'].includes(m.type())) wrong.push(`콘솔: ${m.text()}`); });
+export async function open(url: string, /** 브라우저를 켤 때 더할 것. 가짜 마이크에 쓴다 */ args: string[] = []) {
+  const browser: Browser = await chromium.launch({channel: 'msedge', args}), page: Page = await browser.newPage({viewport: SIZES[0], reducedMotion: 'reduce'}), wrong: string[] = [];
+  // 재생을 켠 직후 화면을 떠나면 Remotion이 사라진 재생기의 닫힌 소리 장치를 알린다. 새 화면의 재생기는 자기 것을 따로 연다. 닫힌 것이 아닌 소리 오류는 그대로 잡는다
+  const left = /AudioContext resume rejected[\s\S]*AudioContext is closed/;
+  page.on('console', (m) => { if (['error', 'warning'].includes(m.type()) && !left.test(m.text())) wrong.push(`콘솔: ${m.text()}`); });
   page.on('pageerror', (e) => wrong.push(`오류: ${e.message}`));
   page.on('request', (r) => { if (!r.url().startsWith(url) && !/^(data|blob):/.test(r.url())) wrong.push(`바깥 요청: ${r.url()}`); });
   page.setDefaultTimeout(15_000);

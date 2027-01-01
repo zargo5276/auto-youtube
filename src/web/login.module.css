@@ -1,0 +1,15 @@
+/* 로그인 화면. 휴대전화에서도 연다 */
+.app{height:100%}
+.page{position:fixed;inset:0;z-index:60;background:var(--nav);overflow:auto;display:grid;place-items:center;padding:24px 16px}
+.card{width:min(400px,100%);background:var(--work);border:1px solid var(--line);border-radius:12px;padding:32px;display:grid;gap:18px}
+.brand{display:flex;align-items:center;gap:10px;font-weight:600;color:var(--quiet)}
+.brand img{width:28px;height:28px}
+.card h1{font-size:26px;line-height:1.3}
+.say{color:var(--sub);margin-top:-10px;text-wrap:balance}
+.label{margin-bottom:6px}
+.label label{font-weight:600}
+.password{height:44px;font-size:16px}
+.keep{display:flex;gap:10px;align-items:flex-start;cursor:pointer}
+.keep input{width:18px;height:18px;margin:2px 0 0;accent-color:var(--pri);flex:none}
+.note{font-size:13px;color:var(--sub);margin-top:-12px}
+@media(max-width:480px){.page{place-items:start center}.card{padding:24px 20px}}

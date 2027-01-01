@@ -1,9 +1,12 @@
 import {useState} from 'react';
-import {averageSeconds, STYLES} from '../../style.ts';
+import {averageSeconds} from '../../style.ts';
+import {useTemplates} from '../api.ts';
 import {ProjectFrame, EmptyStrip, Strip} from '../frame.tsx';
+import {MonitorSlot} from '../monitor.tsx';
 import {AiNote, Bare, Bones, part, Planned, plannedText, Radio, Todo} from '../parts.tsx';
 import {useCurrent, type SentSection} from '../project.tsx';
-import {Button, clock, cx, Icon, IconButton, Notice, Spinner, toast, ui} from '../ui.tsx';
+import {ReferenceBox} from '../reference.tsx';
+import {Button, clock, cx, Icon, IconButton, Notice, Segmented, Spinner, toast, ui} from '../ui.tsx';
 import {Lacking, Rewrite} from './Directions.tsx';
 import css from './Outline.module.css';
 
@@ -22,30 +25,33 @@ export function Outline() {
   const move = (id: string, to: number) => t.editSections((all) => { const rest = all.filter((s) => s.id !== id); return rest.toSpliced(to, 0, all.find((s) => s.id === id)!); });
   const remove = async (id: string) => { if (await t.editSections((all) => all.filter((s) => s.id !== id))) toast('구간을 삭제했습니다', t.undo); };
   const add = async () => {
-    const ok = await t.editSections((all) => [...all, {id: `s${Math.max(0, ...all.map((s) => Number(s.id.slice(1)) || 0)) + 1}`, name: '새 구간', content: '이 구간에서 다룰 내용을 적어 주세요.', seconds: 6, source_ids: [], shows: []}]);
+    const ok = await t.editSections((all) => [...all, {id: `s${Math.max(0, /* 지운 구간의 번호를 다시 쓰면 그 구간의 문장과 음악이 새 구간에 붙는다 */ ...[...all.map((s) => s.id), ...t.now().script.lines.map((l) => l.section_id), ...t.now().edit.music.flatMap((m) => m.sections ?? [])].map((s) => Number(s.slice(1)) || 0)) + 1}`, name: '새 구간', content: '이 구간에서 다룰 내용을 적어 주세요.', seconds: 6, source_ids: [], shows: []}]);
     if (ok) toast('구간을 추가했습니다', t.undo);
   };
   const clips = placed.flatMap((s) => { const shows = s.shows.length ? s.shows : ['']; return shows.map((label, i) => ({id: `${s.id}-${i}`, start: s.start + (s.seconds * i) / shows.length, seconds: s.seconds / shows.length, label, text: plannedText()})); });
   return (
-    <ProjectFrame strip={<Strip sections={placed} clips={clips} total={total} guess />} action={script.lines.length
+    <ProjectFrame plan={<Strip sections={placed} clips={clips} total={total} />} action={script.lines.length
       ? <Button look="warn" disabled={busy} onClick={() => setAsking(true)}>대본 다시 작성</Button>
       : <Button look="primary" disabled={busy} onClick={() => write(false)}>대본 작성</Button>}>
       <div className={css.two}>
         <div className={cx(part.pane, part.left)}>
           <div className={part.head}><h2>제목</h2><span className={ui.gap} />{t.busy === 'titles' ? <Spinner /> : <Button look="ghost" size="small" icon="redo" disabled={!direction || busy || t.busy !== null} onClick={() => t.help('titles', {task: 'titles'})}>다른 제목 추천</Button>}</div>
+          <MonitorSlot />
           <div className={part.scroll}>
             <div role="radiogroup" aria-label="제목">{script.titles.map((x) => <Radio key={x.text} checked={t.project.title === x.text} onPick={() => t.change({title: x.text}, 0)}><b>{x.text}</b></Radio>)}</div>
             <label className={part.field} style={{marginTop: 14}}><b>직접 수정</b><textarea className={ui.input} rows={2} maxLength={100} value={t.project.title} onChange={(e) => t.change({title: e.target.value.replace(/\n/g, ' ')})} onBlur={t.keepTitle} /></label>
             <p className={ui.s} style={{marginTop: 6}}>{t.project.title.length}자. 40자 이하면 잘리지 않습니다.</p>
             {direction && <div className={part.box}><h3>고른 방향</h3><p className={ui.m} style={{marginTop: 2}}>{direction.title}</p><div style={{marginTop: 8}}><Button size="small" icon="cl" onClick={() => t.go('directions')}>방향 다시 선택</Button></div></div>}
-            <div className={part.box}><h3>영상 스타일</h3><p className={ui.m} style={{marginTop: 2}}>{STYLES[t.project.style.name].name}, 장면 평균 {averageSeconds(t.project.style).toFixed(1)}초</p><div style={{marginTop: 8}}><Button size="small" icon="frame" onClick={() => t.go('style')}>스타일 변경</Button></div></div>
+            <ReferenceBox />
+            <Shape />
           </div>
         </div>
         <div className={part.work}>
           <div className={css.head}><h2>구성</h2>{sections.some((s) => s.by === 'ai') && <AiNote>고른 방향과 근거 {research.materials.length}개를 바탕으로 AI가 작성</AiNote>}<span className={ui.gap} /><Button size="small" icon="plus" disabled={busy} onClick={add}>구간 추가</Button></div>
           <p className={cx(ui.s, css.about)}>구간마다 다룰 내용과 보여 줄 화면입니다. 대사는 아직 없고, 다음 단계에서 이 구성에 맞춰 작성합니다. 왼쪽 손잡이를 끌면 순서가 바뀝니다.</p>
           {research.status === 'need_material' && <div className={css.notice}><Lacking what="구성이나 대본을" /></div>}
-          {view.stale.outline && <div className={css.notice}><Notice tone="ask" icon="warn" title="다른 방향을 골랐습니다">이 구성은 앞에서 고른 방향으로 만들었습니다. 이야기 방향 화면에서 구성을 다시 만들 수 있습니다.</Notice></div>}
+          {view.stale.outline && <div className={css.notice}><Notice tone="ask" icon="warn" title={t.project.brief ? '방향이나 세부 항목이 바뀌었습니다' : '다른 방향을 골랐습니다'}>이 구성은 {t.project.brief ? '바뀌기 전의 내용으로' : '앞에서 고른 방향으로'} 만들었습니다. 이야기 방향 화면에서 구성을 다시 만들 수 있습니다.</Notice></div>}
+          {t.project.brief && !script.lines.length && research.status === 'ok' && script.missing.length > 0 && <div className={css.notice}><Notice tone="ask" icon="warn" title="구성에 넣지 못한 내용이 있습니다">{script.missing.join(' ')}</Notice></div>}
           {script.lines.length > 0 && <div className={css.notice}><Notice tone="ask" icon="warn" title="이미 작성한 대본이 있습니다">여기서 바꾼 순서, 이름, 길이는 대본을 다시 작성해야 반영됩니다. 다시 작성하면 더빙도 처음부터 다시 정합니다.</Notice></div>}
           {Math.abs(total - t.project.target_seconds) > t.project.target_seconds * 0.15 && <p className={cx(ui.s, css.about)}>구간 길이의 합은 {clock(total)}이고 처음에 고른 길이는 {clock(t.project.target_seconds)}입니다. 대본의 길이는 처음에 고른 길이에 맞춥니다.</p>}
           <div className={cx(css.row, css.columns)}><span /><span>예상 시각</span><span>내용</span><span>화면</span></div>
@@ -74,13 +80,26 @@ export function Outline() {
   );
 }
 
+/** 영상 템플릿과 장면 길이. 자료를 찾고 나면 장면이 이미 나뉘어 길이는 바꿀 수 없다 */
+function Shape() {
+  const t = useCurrent(), all = useTemplates().data?.templates ?? [], {edit: {template}, view} = t.data, {style} = t.project, off = t.running !== null, split = view.board.some((b) => b.searched), known = all.some((x) => x.id === template?.id);
+  return (
+    <div className={part.box}>
+      <label><b className={ui.label}>영상 템플릿</b><select className={ui.input} disabled={off} value={known ? template!.id : ''} onChange={(e) => t.applyTemplate(e.target.value)}>{!known && <option value="" disabled>{template?.name ?? '직접 정한 모양'}</option>}{all.map((x) => <option key={x.id} value={x.id}>{x.name}</option>)}</select></label>
+      <p className={ui.s} style={{marginTop: 6}}>자막, 움직임, 색감의 시작 값입니다. 편집 단계에서 보면서 바꿀 수 있습니다.</p>
+      {!split && <><b className={ui.label} style={{marginTop: 14}}>장면 길이</b><Segmented wide label="장면 길이" value={style.pace} options={[{value: 'fast', text: '짧게'}, {value: 'mid', text: '보통'}, {value: 'slow', text: '길게'}]} onChange={(pace) => t.change({style: {...style, pace}}, 0)} /><p className={ui.s} style={{marginTop: 6}}>장면 하나에 평균 {averageSeconds(t.project).toFixed(1)}초</p></>}
+    </div>
+  );
+}
+
 function Writing() {
   const t = useCurrent(), {job, view} = t.data;
   return (
-    <ProjectFrame strip={<EmptyStrip seconds={t.project.target_seconds} count={view.scenes} started />} action={<Button look="primary" disabled>대본 작성</Button>}>
+    <ProjectFrame plan={<EmptyStrip seconds={t.project.target_seconds} count={view.scenes} started />} action={<Button look="primary" disabled>대본 작성</Button>}>
       <div className={css.two}>
         <div className={cx(part.pane, part.left)}>
           <div className={part.head}><h2>제목</h2><span className={ui.gap} /><Spinner /></div>
+          <MonitorSlot />
           <div className={part.scroll}>{[0, 1, 2].map((i) => <span key={i} className={part.bone} style={{height: 38, marginBottom: 12}} />)}<div style={{marginTop: 18}}><Todo steps={['자료에서 사실 정리', '제목과 구간 작성']} at={job?.step === '자료에서 사실 정리' ? 0 : 1} /></div></div>
           <div className={part.foot}><Button size="small" icon="x" onClick={t.stop}>중지</Button><span className={ui.s}>창을 닫아도 계속 진행됩니다</span></div>
         </div>

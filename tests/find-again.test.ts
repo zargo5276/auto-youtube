@@ -112,3 +112,21 @@ test('요청을 바꾸면 걸린 장면만 다시 찾는다. 새로 못 찾으�
   assert.match(p.view.board.find((b: any) => b.id === '02a').why, /이전 자료를 두었습니다/);
   assert.equal(calls('review-scenes').length, 0);
 });
+
+test('완성한 뒤에 적기만 한 요청의 수를 알린다. 검색하면 0이 되고, 직접 고른 장면에는 세지 않는다', async () => {
+  const id = await make(), p = await find(id), asks = async () => { const {state} = await get(id), card = (await ok('GET', '/home')).videos.find((v: any) => v.id === id); assert.equal(card.asks, state.asks, '카드도 같은 수다'); return [state.page, state.asks]; };
+  fs.mkdirSync(path.join(app.data, 'projects', id, 'render'), {recursive: true});
+  fs.writeFileSync(path.join(app.data, 'projects', id, 'render/film.json'), JSON.stringify({v: 1, from: '0123456789abcdef', seconds: p.view.total, frames: 30, size: 1, made: new Date().toISOString(), way: 'web', why: null, took: 1, problems: [], measured: {}, credits: [], parts: []}));
+  fs.copyFileSync(path.join(r.dir, 'clip.mp4'), path.join(app.data, 'projects', id, 'render/film.mp4'));
+  change(id, 'scenes', (d) => { for (const s of d.scenes) Object.assign(s, {sure: true, kept: null}); });
+  assert.deepEqual(await asks(), ['edit', 0]);
+  const [first, second] = p.scenes.scenes;
+  await write(id, [{scope: 'phrase', target: first.id, raw: '파란 하늘이 보이게'}, {scope: 'phrase', target: second.id, raw: '사람이 크게'}]);
+  assert.deepEqual(await asks(), ['edit', 2], '할 일은 편집 그대로이고 수만 알린다');
+  await job(id, 'refine');
+  assert.deepEqual(await asks(), ['edit', 2], '다듬기만 한 것은 검색한 것이 아니다');
+  change(id, 'scenes', (d) => { Object.assign(d.scenes[1], {by: 'user'}); });
+  assert.deepEqual(await asks(), ['edit', 1], '직접 고른 장면만 남은 요청은 세지 않는다');
+  await find(id);
+  assert.equal((await asks())[1], 0);
+});

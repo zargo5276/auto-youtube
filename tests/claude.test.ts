@@ -11,7 +11,8 @@ Object.assign(process.env, {
   // 섞이면 구독 대신 API로 청구되는 값들
   ANTHROPIC_API_KEY: 'x', ANTHROPIC_AUTH_TOKEN: 'x', CLAUDE_CODE_USE_BEDROCK: '1', ANTHROPIC_BASE_URL: 'http://127.0.0.1:1',
 });
-const {ask, refreshPlan} = await import('../src/server/connect/claude.ts');
+const {ask} = await import('../src/server/connect/ask.ts');
+const {refreshPlan} = await import('../src/server/connect/claude.ts');
 const {monthOf, record, usageOf, usageOfProject} = await import('../src/server/usage.ts');
 const USAGE = path.join(DATA, 'usage.jsonl'), CALLS = path.join(dir, 'calls.jsonl'), project = '20261231-abcd';
 
@@ -63,6 +64,11 @@ test('환경 변수는 정한 것만 넘기고, 빈 폴더에서 지침과 함�
   assert.equal('$schema' in JSON.parse(at('--json-schema')), false);
   assert.ok(call.args.includes('--safe-mode') && !call.args.includes('--bare'));
   assert.equal(fs.readdirSync(dir).filter((f) => f.startsWith('studio-')).length, 0, '쓴 폴더는 지운다');
+});
+
+test('검색 결과의 주소: 괄호가 든 주소는 살리고, 주소를 감싼 괄호와 문장 부호는 뺀다', async () => {
+  const {addressesIn} = await import('../src/server/connect/claude.ts');
+  assert.deepEqual(addressesIn(JSON.stringify('[문서](https://en.wikipedia.org/wiki/Gemini_3_(spacecraft)) (참고: https://a.example/x). https://b.example/y, <https://c.example/z>')), ['https://en.wikipedia.org/wiki/Gemini_3_(spacecraft)', 'https://a.example/x', 'https://b.example/y', 'https://c.example/z']);
 });
 
 test('그림은 이름과 함께 보내고, 웹 검색은 search에만 켠다', async () => {

@@ -24,3 +24,20 @@ export async function normalize(from: string, to: string) {
     `${stereo}${NORM}:measured_I=${m.input_i}:measured_TP=${m.input_tp}:measured_LRA=${m.input_lra}:measured_thresh=${m.input_thresh}:offset=${m.target_offset}:linear=true`,
     '-ar', '48000', to]);
 }
+
+/** 풀어낸 화면을 모아 두지 않고 흘려받는다. signal이 끊기면 ffmpeg도 끈다 */
+export async function ffStream(args: string[], signal: AbortSignal, each: (chunk: Buffer) => void) {
+  signal.throwIfAborted();
+  const task = RenderInternals.callFf({bin: 'ffmpeg', args, indent: false, logLevel: 'error', binariesDirectory: null, cancelSignal: undefined, options: {buffer: false, stdin: 'ignore'}}), kill = () => void task.kill('SIGKILL');
+  let errors = '';
+  task.stderr!.on('data', (b: Buffer) => { errors = (errors + b.toString()).slice(-4000); });
+  signal.addEventListener('abort', kill, {once: true});
+  // 끝을 먼저 기다리기 시작해야, 읽는 사이에 실패해도 놓치지 않는다
+  const ended = task.then(() => null, (e: Error) => e);
+  try {
+    for await (const chunk of task.stdout!) each(chunk as Buffer);
+  } catch (e) { kill(); await ended; signal.throwIfAborted(); throw e; } finally { signal.removeEventListener('abort', kill); }
+  const failed = await ended;
+  signal.throwIfAborted();
+  if (failed) throw new Error(`ffmpeg: ${errors || failed.message}`);
+}

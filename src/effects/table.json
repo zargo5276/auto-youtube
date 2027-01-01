@@ -1,0 +1,18 @@
+{
+  "tok": {
+    "seconds": 0.16,
+    "lufs": -21.15
+  },
+  "dung": {
+    "seconds": 1.2,
+    "lufs": -14.16
+  },
+  "pen": {
+    "seconds": 0.6,
+    "lufs": -12.4
+  },
+  "whoosh": {
+    "seconds": 0.8,
+    "lufs": -13.73
+  }
+}

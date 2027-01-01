@@ -105,7 +105,7 @@ test('NASA: 저작권자가 따로 있거나 허락이 필요하다고 적힌 �
     {title: 'Gemini 3', description: 'John Young before the flight', photographer: 'NASA/Bill Ingalls'},
   ];
   answer({collection: {items: about.map((a, i) => ({data: [{nasa_id: `n${i}`, media_type: 'image', ...a}], links: [{href: `https://images-assets.nasa.gov/n${i}~small.jpg`, rel: 'preview', render: 'image', width: 1200, height: 900}]}))}});
-  const found = await searchNasa('tower', {page: 1, kind: 'photo'});
+  const {items: found} = await searchNasa('tower', {page: 1, kind: 'photo'});
   assert.deepEqual(found.map((f) => f.use), [...Array(8).fill('ask'), 'credit']);
   // 규칙이 없던 때에 저장한 것도 적힌 글로 다시 본다. 이용자가 확인한 것은 쓴다
   const old = {...found[0]!, use: 'credit' as const};
@@ -115,7 +115,7 @@ test('NASA: 저작권자가 따로 있거나 허락이 필요하다고 적힌 �
 test('위키미디어: TIFF와 SVG도 큰 그림의 주소로 바꾼다', async () => {
   const thumbs = ['/thumb/a/ab/T.tif/lossy-page1-500px-T.tif.jpg', '/thumb/a/ab/T.tif/lossless-page1-500px-T.tif.png', '/thumb/a/ab/T.svg/500px-T.svg.png', '/thumb/a/ab/500px-T.webp/500px-500px-T.webp.png'], mimes = ['image/tiff', 'image/tiff', 'image/svg+xml', 'image/webp'];
   answer({query: {pages: thumbs.map((t, i) => ({pageid: i + 1, title: 'File:T', index: i, imageinfo: [{url: 'https://upload.wikimedia.org/T', descriptionurl: 'https://commons.wikimedia.org/wiki/File:T', thumburl: `https://upload.wikimedia.org${t}`, width: 6000, height: 4000, mime: mimes[i], extmetadata: {LicenseShortName: {value: 'Public domain'}}}]}))}});
-  assert.deepEqual((await searchCommons('t', {page: 1, kind: 'photo'})).map((f) => new URL(f.file_url!).pathname), [
+  assert.deepEqual((await searchCommons('t', {page: 1, kind: 'photo'})).items.map((f) => new URL(f.file_url!).pathname), [
     '/thumb/a/ab/T.tif/lossy-page1-1920px-T.tif.jpg', '/thumb/a/ab/T.tif/lossless-page1-1920px-T.tif.png', '/thumb/a/ab/T.svg/1920px-T.svg.png', '/thumb/a/ab/500px-T.webp/1920px-500px-T.webp.png',
   ]);
 });

@@ -2,15 +2,20 @@ import {z} from 'zod';
 import * as check from '../ai/checks.ts';
 import type * as ai from '../ai/forms.ts';
 import {message} from '../ai/message.ts';
-import type {Asks, Media, Project, Research, Scenes, Script} from '../schema.ts';
+import type {Asks, Fact, Media, Project, Research, Scenes, Script} from '../schema.ts';
 import {averageSeconds, CHARS_PER_SECOND} from '../style.ts';
-import {addressOf, ask} from './connect/claude.ts';
+import {ITEMS} from '../brief.ts';
+import {MOST} from '../models.ts';
+import {ask} from './connect/ask.ts';
+import {addressOf} from './connect/claude.ts';
 import {search, type Source} from './connect/found.ts';
 import {readPage} from './connect/page.ts';
-import {AppError, editPart, keepBefore, patchProject, pixabayKey, print, readPart, readProject, readProjectTemplate, titleFrom} from './files.ts';
+import {AppError, editPart, keepBefore, patchProject, pixabayKey, print, readPart, readProject, resetAsks, resetHeard, titleFrom} from './files.ts';
 import type {Work} from './jobs.ts';
 import {addFound, nextId} from './media.ts';
-import {needOf, printCheck, printDirection, printScript, printTopic, scenesOf, type Line} from './view.ts';
+import {fitBrief} from './topic.ts';
+import {factOf, isSolid, needOf, partsOf, isStaleResearch, printCheck, printDirection, printFact, printScript, printTopic, scenesOf, viewOf, type Line} from './view.ts';
+import {lessonsText} from './tube.ts';
 
 /** 조사, 방향, 구성, 대본. AI에게 무엇을 넘기고 답을 어떻게 확인해 저장하는지가 여기에 있다 */
 
@@ -21,65 +26,40 @@ type Material = Research['materials'][number];
 const changed = (what: string) => new AppError('changed', `작업하는 사이 ${what} 바뀌었습니다`, '바뀐 내용은 그대로 두고 AI의 답은 쓰지 않았습니다. 다시 시작해 주세요.');
 const now = () => new Date().toISOString();
 
-/** 답을 검사해 문제가 있으면 무엇이 문제인지 알려 주고 한 번만 다시 시킨다 */
-export async function twice<T>(call: (note: string) => Promise<T>, problems: (answer: T) => string[]): Promise<{answer: T; problems: string[]}> {
+/**
+ * 답을 검사해 문제가 있으면 무엇이 문제인지 알려 주고 한 번만 다시 시킨다. 다시 시킨 것이 한도, 잘림, 끊김으로 안 되면 첫 답과 그 문제를 돌려주고 까닭을 failed에 담는다.
+ * 첫 답을 쓸 수 없는 일은 부르는 쪽이 failed를 던진다. 이용자의 중지와, 설정이나 금액 때문에 멈춘 것은 그대로 던진다.
+ */
+export async function twice<T>(call: (note: string) => Promise<T>, problems: (answer: T) => string[]): Promise<{answer: T; problems: string[]; failed: AppError | null}> {
   const answer = await call(''), found = problems(answer);
-  if (!found.length) return {answer, problems: []};
+  if (!found.length) return {answer, problems: [], failed: null};
   console.log(`AI 답을 다시 받습니다. ${found.slice(0, 5).join(' / ')}`);
-  const again = await call(`\n먼저 낸 답에 이런 문제가 있었다. 고쳐서 다시 낸다.\n- ${found.slice(0, 20).join('\n- ')}`);
-  return {answer: again, problems: problems(again)};
+  let again: T;
+  try { again = await call(`\n먼저 낸 답에 이런 문제가 있었다. 고쳐서 다시 낸다.\n- ${found.slice(0, 20).join('\n- ')}`); } catch (e) {
+    if (!(e instanceof AppError) || ['changed', 'pay'].includes(e.code)) throw e;
+    console.error(`다시 받지 못해 첫 답을 씁니다. ${e.message}`);
+    return {answer, problems: found, failed: e};
+  }
+  return {answer: again, problems: problems(again), failed: null};
 }
 
 /* ───────── AI에게 넘기는 자료 ───────── */
 
 export const cardsFor = (materials: Material[]) => materials.map(({id, claim, quote, quote_ko, publisher, published, source_type}) => ({id, claim, quote, quote_ko, publisher, published, source_type}));
 export const mediaFor = (media: Media['media'], relation = false) => media.map((m) => ({id: m.id, kind: m.kind, source: m.source, title: m.title, description: m.description.slice(0, 300), date: m.date, ...(relation && {relation: m.relation})}));
-export const usable = (project: string) => readPart(project, 'media').media.filter((m) => m.relation !== 'off');
+export const usable = (project: string) => readPart(project, 'media').media.filter((m) => m.relation !== 'off' && !m.ai);
 
-/* ───────── 주제 ───────── */
+/* ───────── 주제 이해 ───────── */
 
-const topicOf = ({topic, detail}: Project) => print(topic, detail);
+/** 검색할 내용을 정할 때 본 것 */
+const topicOf = ({topic, detail, brief}: Project) => (brief ? print(topic, detail, brief.parts.value, brief.leave_out.value, brief.question.value) : print(topic, detail));
 
-/** 찾을 내용과 의견을 나눈다. 다듬기를 누르지 않았어도 조사 전에 한 번 한다 */
-async function understand(p: Project, signal?: AbortSignal, request?: string) {
-  const answer = await ask('topic', message({topic: p.topic, detail: p.detail, format: p.format === 'long' ? '가로 영상' : '세로 쇼츠', request}, {}, '주제를 이해하고 제안을 낸다.'), {project: p.id, signal});
-  if (topicOf(readProject(p.id)) !== topicOf(p)) throw changed('주제가');
-  return {understood: {...answer.understood, from: topicOf(p)}, suggestions: answer.suggestions.map((s) => ({...s, request: request ?? null, state: 'open' as const, was: null}))};
-}
-
-export async function refineTopic(id: string, request?: string) {
-  const p = readProject(id), {understood, suggestions} = await understand(p, undefined, request);
-  const old = readProject(id).suggestions;
-  // 요청해서 받은 것은 뒤에 더하고, 처음부터 다시 받으면 이미 정한 것만 남긴다
-  return patchProject(id, {understood: request ? readProject(id).understood ?? understood : understood, suggestions: [...(request ? old : old.filter((s) => s.state === 'applied')), ...suggestions]});
-}
-
-/** 제안을 적용하거나 건너뛰거나 되돌린다 */
-export function decideSuggestion(id: string, at: number, state: 'open' | 'applied' | 'skipped') {
-  const p = readProject(id), s = p.suggestions[at];
-  if (!s) throw new AppError('not_found', '없는 제안입니다', '화면을 새로 고쳐 주세요.');
-  const original = p.original ?? {topic: p.topic, detail: p.detail}, suggestions = p.suggestions.with(at, {...s, state}), change: Partial<Project> = {suggestions};
-  if (state === 'applied' && s.state !== 'applied') {
-    change.original = original;
-    if (s.field === 'topic') Object.assign(change, {topic: s.text, suggestions: p.suggestions.with(at, {...s, state, was: p.topic})});
-    else change.detail = [p.detail.trim(), s.text].filter(Boolean).join('\n');
-  }
-  if (state !== 'applied' && s.state === 'applied') {
-    // 적용한 뒤에 직접 고친 글이면 건드리지 않는다
-    if (s.field === 'topic') { if (p.topic === s.text) change.topic = s.was ?? original.topic; }
-    else change.detail = p.detail.replace(s.text, '').replace(/\n{2,}/g, '\n').trim();
-  }
-  return patchProject(id, change);
-}
-export function resetTopic(id: string) {
-  const p = readProject(id);
-  return patchProject(id, {...(p.original ?? {}), original: null, suggestions: p.suggestions.map((s) => ({...s, state: s.state === 'applied' ? 'open' : s.state}))});
-}
-
-export async function recommend(id: string, made: string[]) {
-  const p = readProject(id), {status, missing} = readPart(id, 'research');
-  const {ideas} = await ask('ideas', message({topic: p.topic, detail: p.detail, made, ...(status === 'need_material' && missing.length && {missing})}, {}, '추천 주제 3개를 낸다.'), {project: id});
-  return ideas.slice(0, 3);
+/** 찾을 내용과 의견을 나눈다. 이용자가 직접 쓰거나 말로 부탁한 글은 개인적인 말이 섞일 수 있어 그대로 검색에 넘기지 않는다. 직접 쓴 것이 없으면 AI를 부르지 않는다 */
+async function understand(p: Project, signal: AbortSignal): Promise<NonNullable<Project['understood']>> {
+  const {brief} = p, from = topicOf(p), written = p.detail.trim() !== '' || (brief !== null && (['parts', 'leave_out', 'question'] as const).some((i) => brief[i].by === 'user' || brief.asked.includes(i)));
+  if (!written) return {search: [p.topic, ...(brief?.parts.value ?? [])], opinions: [], avoid: brief?.leave_out.value ?? [], from};
+  const {understood} = await ask('topic', message({topic: p.topic, detail: p.detail, ...(brief && {parts: brief.parts.value, question: brief.question.value, leave_out: brief.leave_out.value})}, {}, '찾아볼 내용과 의견을 가른다.'), {project: p.id, signal});
+  return {...understood, from};
 }
 
 /* ───────── 조사 ───────── */
@@ -92,12 +72,14 @@ export async function runResearch(work: Work) {
   let research = readPart(id, 'research');
 
   // 같은 주제로 이미 모은 것이 있으면 그 뒤부터 한다. 주제가 바뀌었거나 자료가 모자랐으면 처음부터 한다
-  if (research.from !== from || research.status === 'need_material') {
+  if (research.from === null || isStaleResearch(p, research) || research.status === 'need_material') {
     work.step('주제 이해');
-    if (p.understood?.from !== topicOf(p)) p = patchProject(id, {understood: p.detail.trim() ? (await understand(p, signal)).understood : {search: [p.topic], opinions: [], from: topicOf(p)}});
-    same();
+    let looked = p.brief?.parts.value ?? null;
+    // 가르는 사이 다룰 부분이 바뀌었으면 바뀐 것으로 다시 가른다. looked는 언제나 가를 때 본 것이다
+    for (let turn = 0; turn < 3 && p.understood?.from !== topicOf(p); turn++) { looked = p.brief?.parts.value ?? null; const understood = await understand(p, signal); same(); p = patchProject(id, {understood}); }
+    const avoid = p.understood!.avoid;
     work.step('자료 조사');
-    const seen = new Set<string>(), plan = await ask('search', message({topic: p.topic, search: p.understood!.search}, {}, '웹을 조사하고 페이지와 사진 검색어를 고른다.'), {project: id, signal, seen});
+    const seen = new Set<string>(), plan = await ask('search', message({topic: p.topic, search: p.understood!.search, ...(avoid.length && {avoid})}, {}, '웹을 조사하고 페이지와 사진 검색어를 고른다.'), {project: id, signal, seen, queries: [p.topic, ...p.understood!.search].slice(0, MOST.searches)});
     same();
     // 앞의 조사에서 이용자가 넣은 글과 담아 둔 자료는 남긴다
     editPart(id, 'media', ({media}) => ({media: media.filter((m) => m.keep || m.source === 'mine').map((m) => ({...m, relation: null, relation_reason: null}))}));
@@ -109,7 +91,7 @@ export async function runResearch(work: Work) {
       const real = (url: string) => /^https:\/\//.test(url) && z.url().safeParse(url).success && (!seen.size || seen.has(addressOf(url)));
       const pages = plan.pages.filter((x, i, all) => real(x.url) && all.findIndex((y) => y.url === x.url) === i).slice(0, 8), texts = mine.filter((x) => x.by === 'user').length + pages.length;
       return {
-        from, status: plan.status === 'need_material' && texts < 3 ? ('need_material' as const) : ('ok' as const), premise: plan.premise, missing: plan.missing, notes: plan.notes, directions: [], materials: [...old.materials.filter((m) => m.by === 'user'), ...kept],
+        from, parts: looked, conflicts: [], status: plan.status === 'need_material' && texts < 3 ? ('need_material' as const) : ('ok' as const), premise: plan.premise, missing: plan.missing, notes: plan.notes, directions: [], materials: [...old.materials.filter((m) => m.by === 'user'), ...kept],
         pages: [...mine, ...pages.map((x) => ({id: next(), ...x, text: null, by: 'ai' as const, state: 'ok' as const}))],
         searches: plan.media.map((m) => ({...m, found: 0, state: 'failed' as const, by: 'ai' as const, at: now()})),
       };
@@ -139,11 +121,21 @@ export async function runResearch(work: Work) {
     return;
   }
 
+  // 잠그지 않은 세부 항목은 조사한 내용으로 다시 추천한다. 방향만 더 받을 때는 이미 맞춘 것을 쓴다
+  if (p.brief && !research.directions.length) {
+    work.step('세부 항목을 자료와 비교');
+    const {conflicts, parts: added} = await fitBrief(work, fresh(research));
+    same();
+    research = editPart(id, 'research', (r) => ({conflicts, parts: [...new Set([...(r.parts ?? []), ...added])]}));
+  }
+  p = readProject(id);
+
   work.step('이야기 방향 작성');
   const media = readPart(id, 'media').media, before = research.directions.map((d) => d.question);
-  const call = (note: string) => ask('directions', message({topic: p.topic, opinions: p.understood?.opinions}, {materials: cardsFor(fresh(research)), found: mediaFor(media)},
+  const call = (note: string) => ask('directions', message({topic: p.topic, opinions: p.understood?.opinions, brief: p.brief && Object.fromEntries(ITEMS.map((i) => [i, {value: p.brief![i].value, locked: p.brief![i].locked}]))}, {materials: cardsFor(fresh(research)), found: mediaFor(media)},
     `이야기 방향 3개를 내고 사진과 영상을 나눈다.${before.length ? ` 이미 낸 방향의 질문과 다른 질문으로 한다: ${before.join(' / ')}` : ''}${note}`), {project: id, signal});
-  const {answer} = await twice(call, (a) => (a.status === 'ok' && !a.directions.length ? ['방향이 하나도 없다'] : []));
+  const {answer, failed} = await twice(call, (a) => (a.status === 'ok' && !a.directions.length ? ['방향이 하나도 없다'] : []));
+  if (failed) throw failed;
   same();
   const relations = new Map(answer.media.map((m) => [m.id, m]));
   const rated = editPart(id, 'media', (old) => ({media: old.media.map((m) => ({...m, relation: relations.get(m.id)?.relation ?? m.relation, relation_reason: relations.get(m.id)?.reason ?? m.relation_reason}))})).media;
@@ -157,7 +149,7 @@ export async function runResearch(work: Work) {
 
 /** 실제 자료와 관련 자료의 수를 예상 장면 수로 나눠 많음, 보통, 부족을 정한다 */
 function withSupply(d: Omit<Direction, 'supply'>, media: Media['media'], p: Project): Direction {
-  const good = d.media_ids.filter((id) => ['real', 'related'].includes(media.find((m) => m.id === id)?.relation ?? '')).length, ratio = good / (p.target_seconds / averageSeconds(p.style));
+  const good = d.media_ids.filter((id) => ['real', 'related'].includes(media.find((m) => m.id === id)?.relation ?? '')).length, ratio = good / (p.target_seconds / averageSeconds(p));
   return {...d, supply: ratio >= 0.5 ? 'many' : ratio >= 0.2 ? 'some' : 'few'};
 }
 
@@ -247,26 +239,29 @@ export async function runMore(work: Work) {
 const COUNTS: [number, string][] = [[30, '3~4개'], [60, '4개'], [300, '5~7개'], [600, '6~9개'], [Infinity, '8~10개']];
 const lengthOf = (seconds: number) => ({seconds, sections: COUNTS.find(([max]) => seconds <= max)![1]});
 const opinionsOf = (p: Project) => p.understood?.opinions ?? [];
+/** 구성과 대본에 넘기는 세부 항목. 정하지 않은 영상이면 넘기지 않는다 */
+const briefOf = ({brief}: Project) => brief && Object.fromEntries(ITEMS.map((i) => [i, brief[i].value]));
 
 function directionOf(id: string) {
   const p = readProject(id), research = readPart(id, 'research'), direction = research.directions.find((d) => d.id === p.direction);
   if (!direction) throw new AppError('not_ready', '이야기 방향을 고르지 않았습니다', '방향을 하나 선택해 주세요.');
   const {title, question, summary, needs} = direction;
-  return {p, research, from: printDirection(research, p.direction), direction: {title, question, summary, needs}};
+  return {p, research, from: printDirection(research, p.direction, p.brief), direction: {title, question, summary, needs}};
 }
 const givenFor = (id: string) => {
   const {p, research, direction} = directionOf(id);
   const materials = research.materials.filter((m) => !m.kept);
-  return {p, given: {direction, opinions: opinionsOf(p), length: lengthOf(p.target_seconds)}, material: {materials: cardsFor(materials), found: mediaFor(usable(id), true)}, cards: materials.map((m) => m.id)};
+  return {p, given: {direction, brief: briefOf(p), opinions: opinionsOf(p), length: lengthOf(p.target_seconds)}, material: {materials: cardsFor(materials), found: mediaFor(usable(id), true), reference: lessonsText(p.reference?.lessons)}, cards: materials.map((m) => m.id)};
 };
 
 export async function runOutline(work: Work) {
   const {project: id, signal} = work, {from} = directionOf(id), {p, given, material, cards} = givenFor(id), before = readPart(id, 'script');
   work.step('자료에서 사실 정리');
-  const {answer} = await twice(
+  const {answer, failed} = await twice(
     (note) => ask('outline', message(given, material, `제목 3개와 구성을 만든다.${note}`), {project: id, signal}),
     (a) => (a.status === 'ok' ? [...(a.sections.length < 2 ? ['구간이 모자란다'] : []), ...check.checkOutline(a, p.target_seconds, cards)] : []),
   );
+  if (failed && answer.sections.length < 2) throw failed;
   if (directionOf(id).from !== from) throw changed('방향이');
   if (print(readPart(id, 'script').sections) !== print(before.sections)) throw changed('구성이');
   if (answer.status === 'need_material' || !answer.sections.length) return void editPart(id, 'research', () => ({status: 'need_material' as const, missing: answer.missing}));
@@ -279,6 +274,8 @@ export async function runOutline(work: Work) {
     titles, promise: answer.promise, outline_from: from, missing: answer.missing, notes: answer.notes,
     sections: answer.sections.map((s) => ({...s, id: next(), seconds: Math.round(s.seconds * fit * 10) / 10, source_ids: s.source_ids.filter(known), by: 'ai' as const})),
   }));
+  resetHeard(id, ['sections']);
+  resetAsks(id, ['sections']);
   const fresh = readProject(id);
   if (titles[0] && (fresh.title === titleFrom(fresh.topic) || before.titles.some((t) => t.text === fresh.title))) patchProject(id, {title: titles[0].text});
   // 구성을 건너뛰면 멈추지 않고 대본까지 이어서 한다
@@ -337,12 +334,12 @@ export async function runScript(work: Work) {
     work.step('대본 작성');
     const mine = template ? before.lines.filter((l) => l.by !== 'ai') : [], structure = template && templateFor(template);
     const given = {
-      title: p.title, promise: before.promise, outline: before.sections.map(({by: _, shows: __, ...s}) => s), opinions: opinionsOf(p), length: rangeOf(p),
+      title: p.title, promise: before.promise, outline: before.sections.map(({by: _, shows: __, ...s}) => s), brief: briefOf(p), opinions: opinionsOf(p), length: rangeOf(p),
       ...(template && {current: linesFor(before.lines), template: structure}),
     };
     const sectionIds = before.sections.map((s) => s.id);
-    const {answer, problems} = await twice(
-      (note) => ask('script', message(given, {materials: cardsFor(materials)}, `${template ? '템플릿의 순서에 맞춰 대본을 다시 짠다. 구간의 id는 바꾸지 않는다.' : '대본을 쓴다.'}${note}`), {project: id, signal}),
+    const {answer, problems, failed} = await twice(
+      (note) => ask('script', message(given, {materials: cardsFor(materials), reference: lessonsText(p.reference?.lessons)}, `${template ? '템플릿의 순서에 맞춰 대본을 다시 짠다. 구간의 id는 바꾸지 않는다.' : '대본을 쓴다.'}${note}`), {project: id, signal}),
       (a) => (a.status === 'ok' ? [
         ...check.checkScript(a, rangeOf(p), cards),
         ...a.lines.filter((l) => !sectionIds.includes(l.section_id)).map((l) => `${l.id}: 없는 구간 ${l.section_id}`),
@@ -350,6 +347,8 @@ export async function runScript(work: Work) {
         ...mine.filter((l) => !a.lines.some((x) => x.text === l.text)).map((l) => `${l.id}: 이용자가 고친 문장의 글이 없어졌다`),
       ] : []),
     );
+    // 구간이 통째로 비었거나 직접 고친 문장이 빠진 대본은 쓰지 않는다
+    if (failed && (sectionIds.some((s) => !answer.lines.some((l) => l.section_id === s)) || mine.some((l) => !answer.lines.some((x) => x.text === l.text)))) throw failed;
     if (answer.status === 'need_material' || !answer.lines.length) return void editPart(id, 'research', () => ({status: 'need_material' as const, missing: answer.missing}));
     if (mine.some((l) => !answer.lines.some((x) => x.text === l.text))) throw new AppError('broken', '직접 고친 문장을 지키지 못한 답이라 쓰지 않았습니다', '대본은 그대로입니다. 다시 시도해 주세요.');
     const s = readPart(id, 'script');
@@ -363,8 +362,10 @@ export async function runScript(work: Work) {
     }));
     // 문장의 번호가 새로 매겨져 앞의 장면, 음성, 검토는 맞지 않는다
     editPart(id, 'scenes', () => ({scenes: []}));
+    resetHeard(id, ['effects']);
+    resetAsks(id, ['scenes']);
     editPart(id, 'voice', () => ({lines: []}));
-    editPart(id, 'reviews', () => ({script: null}));
+    editPart(id, 'reviews', () => ({script: null, facts: []}));
     patchProject(id, {confirmed: {...readProject(id).confirmed, script: null}});
     // 여기까지 왔으면 이어서 할 때 다시 쓰지 않는다
     work.resume('script', {});
@@ -400,15 +401,17 @@ export async function reviewScript(work: Work): Promise<boolean> {
   const open = (r: typeof old) => r?.issues.some((i) => i.severity === 'must_fix' && i.closed === null) ?? false;
   if (old?.from === from) return open(old);
   work.step('숫자와 이름을 자료와 비교');
-  const {answer} = await twice(
-    (note) => ask('review-script', message({title: p.title, promise, opinions: opinionsOf(p), script: linesFor(lines).map(({by: _, ...l}) => l)}, {materials: cardsFor(materials)}, `대본을 검토한다.${note}`), {project: id, signal}),
+  const {answer, failed} = await twice(
+    (note) => ask('review-script', message({title: p.title, promise, brief: briefOf(p), opinions: opinionsOf(p), script: linesFor(lines).map(({by: _, ...l}) => l)}, {materials: cardsFor(materials)}, `대본을 검토한다.${note}`), {project: id, signal}),
     (a) => check.checkReview(a, lines, materials),
   );
   // 도는 사이에 고친 문장이 있으면 옛 글을 본 검토다. 고친 문장의 지적은 버리고, 지문이 달라 다음 확정 때 다시 검토한다
   const same = new Set(readPart(id, 'script').lines.filter((l) => lines.some((x) => x.id === l.id && x.text === l.text)).map((l) => l.id)), known = new Set(lines.map((l) => l.id));
+  // 검토를 끝까지 받지 못했으면 빠진 문장을 검토했다고 하지 않는다
+  const facts = answer.results.find((x) => x.check_id === 'C2')?.evidence ?? [], missed = failed ? lines.filter((l) => l.kind === 'fact' && !facts.some((e) => e.target_id === l.id)).map((l) => ({target_id: l.id, reason: `AI가 이 문장을 검토하지 못했습니다(${failed.message}). 직접 확인해 주세요.`})) : [];
   const accepted = old?.issues.filter((i) => i.closed === ACCEPTED) ?? [];
   const made = editPart(id, 'reviews', () => ({script: {
-    at: now(), from, results: answer.results, for_human: answer.for_human,
+    at: now(), from, results: answer.results, for_human: [...answer.for_human, ...missed],
     issues: answer.issues.filter((i) => same.has(i.target_id) || !known.has(i.target_id)).map((i) => ({...i, closed: accepted.some((x) => x.target_id === i.target_id && x.check_id === i.check_id) ? ACCEPTED : null, seen: printText(lines.find((l) => l.id === i.target_id)?.text)})),
   }})).script;
   return open(made);
@@ -429,7 +432,7 @@ async function fixLines({project: id, signal}: Work) {
   const fix = review!.issues.filter((i) => i.severity === 'must_fix' && i.closed === null && lines.some((l) => l.id === i.target_id && l.by === 'ai'));
   if (!fix.length) return;
   const answer = await ask('script', message(
-    {title: p.title, promise, outline: sections.map(({id: s, name, content, seconds}) => ({id: s, name, content, seconds})), opinions: opinionsOf(p), length: rangeOf(p), current: linesFor(lines), fix: fix.map(({target_id, reason, fix: how}) => ({id: target_id, reason, fix: how}))},
+    {title: p.title, promise, outline: sections.map(({id: s, name, content, seconds}) => ({id: s, name, content, seconds})), brief: briefOf(p), opinions: opinionsOf(p), length: rangeOf(p), current: linesFor(lines), fix: fix.map(({target_id, reason, fix: how}) => ({id: target_id, reason, fix: how}))},
     {materials: cardsFor(materials)}, '지적한 문장만 고친다.',
   ), {project: id, signal});
   const cards = new Set(materials.map((m) => m.id));
@@ -441,9 +444,78 @@ async function fixLines({project: id, signal}: Work) {
   })}));
 }
 
+/* ───────── 사실 확인 ───────── */
+
+/** 한 번에 물을 문장 수. 많으면 검색이 얕아지고 적으면 부르는 횟수가 는다 */
+const FACTS_AT_ONCE = MOST.lines;
+/** 문장마다 믿을 만한 근거 주소를 찾아 판정한다. 끝난 묶음은 저장해 두고, 이어서 하면 남은 문장만 한다 */
+export async function runFacts(work: Work) {
+  const {project: id, signal} = work, {lines} = readPart(id, 'script'), {materials, pages} = readPart(id, 'research'), only = work.options.lines && new Set(work.options.lines);
+  const {issues} = readPart(id, 'reviews').script ?? {issues: []}, done = readPart(id, 'reviews').facts;
+  const todo = lines.filter((l) => (only ? only.has(l.id) : needOf(l, materials, issues) !== null && !factOf(l, lines, materials, done)));
+  const urlOf = (m: Material) => pages.find((p) => p.id === m.page_id)?.url ?? null, script = lines.filter((l) => l.kind !== 'opinion').map(({id: line, text}) => ({id: line, text}));
+  // 자료 카드의 주소는 조사할 때 프로그램이 열어 본 것이다
+  const known = new Set(pages.flatMap((p) => (p.url && p.state === 'ok' ? [addressOf(p.url)] : [])));
+  for (let at = 0; at < todo.length; at += FACTS_AT_ONCE) {
+    work.step('문장마다 근거 찾기', at, todo.length);
+    if (only) work.resume('facts', {lines: todo.slice(at).map((l) => l.id)});
+    const group = todo.slice(at, at + FACTS_AT_ONCE), cited = new Set(group.flatMap((l) => l.source_ids)), seen = new Set<string>(), texts = new Map<string, Awaited<ReturnType<typeof readPage>> | null>();
+    const cards = materials.filter((m) => cited.has(m.id) && urlOf(m)).map((m) => ({url: urlOf(m), publisher: m.publisher, published: m.published, source_type: m.source_type, claim: m.claim, quote: m.quote}));
+    const first = await ask('fact-check', message({script, check: group.map(({id: line, text}) => ({id: line, text}))}, {materials: cards}, '문장마다 사실을 확인한다.'), {project: id, signal, seen, queries: group.map((l) => l.text)});
+    /** 검색 결과나 자료 카드에 없던 주소는 버리고, 페이지를 열어 대목이 있는지 본다 */
+    const verify = async (answers: typeof first.lines) => new Map(await Promise.all(group.flatMap((line) => {
+      const [a, ...more] = answers.filter((x) => x.id === line.id);
+      // 한 문장에 답이 둘이면 어느 쪽도 믿지 않는다
+      return !a ? [] : [{line, a: more.length ? {...a, verdict: 'unsure' as const, fix: null, reason: 'AI가 이 문장을 두 번 판정했습니다. 근거를 보고 직접 확인해 주세요.', sources: [a, ...more].flatMap((x) => x.sources)} : a}];
+    }).map(async ({line, a}) => {
+      // http는 조사할 때 열어 본 주소만 받는다
+      const real = a.sources.filter((s) => z.url().safeParse(s.url).success && (known.has(addressOf(s.url)) ? /^https?:\/\//.test(s.url) : /^https:\/\//.test(s.url) && seen.has(addressOf(s.url))));
+      const sources = await Promise.all(real.slice(0, 3).map(async (s) => {
+        // 낱말 하나만 옮긴 것은 근거로 보지 않는다
+        if (check.letters(s.quote) < 8) return {...s, verified: false};
+        // 조사할 때 원문과 비교한 카드. 이 문장에 연결된 것만 인정한다
+        if (materials.some((m) => line.source_ids.includes(m.id) && addressOf(urlOf(m) ?? '') === addressOf(s.url) && check.within(s.quote, m.quote))) return {...s, verified: true};
+        if (!texts.has(s.url)) texts.set(s.url, await readPage(s.url, signal).catch((e: unknown) => { signal.throwIfAborted(); if (!(e instanceof AppError)) throw e; return null; }));
+        return {...s, verified: check.within(s.quote, texts.get(s.url)?.text ?? '')};
+      }));
+      return [a.id, {...a, sources}] as const;
+    })));
+    const found = await verify(first.lines), checked = (line: Line) => found.get(line.id)?.sources.some((s) => s.verified) ?? false, solid = (line: Line) => found.get(line.id)?.sources.some(isSolid) ?? false;
+    // 검색 결과에는 페이지의 글이 그대로 나오지 않는다. 믿을 만한 곳의 대목을 찾지 못한 문장만 받아 온 글을 주고 한 번 더 묻는다
+    const again = group.filter((l) => !solid(l)), urls = new Set(again.flatMap((l) => found.get(l.id)?.sources.filter((s) => !s.verified && !check.isWeak(s)).map((s) => s.url) ?? [])), read = [...texts].flatMap(([url, page]) => (page && urls.has(url) ? [{url, title: page.title, text: page.text}] : [])).slice(0, MOST.pages);
+    if (read.length) {
+      work.step('근거의 원문과 비교', at, todo.length);
+      const second = await ask('fact-check', message({script, check: again.map(({id: line, text}) => ({id: line, text}))}, {materials: cards, pages: read}, '받아 온 페이지의 글로 다시 판정한다. 대목을 글자 그대로 옮긴다.'), {project: id, signal, closed: true});
+      for (const [line, answer] of await verify(second.lines)) {
+        // 두 번째에도 확인하지 못했으면 처음에 찾은 근거를 버리지 않는다
+        if (again.some((l) => l.id === line) && (answer.sources.some((s) => s.verified) || !found.get(line)?.sources.some((s) => s.verified))) found.set(line, answer);
+      }
+      first.notes.push(...second.notes);
+    }
+    const made = group.map((l): Fact => {
+      const a = found.get(l.id), base = {line_id: l.id, from: printFact(l, lines, materials), at: now()};
+      if (!a) return {...base, verdict: 'unsure', reason: 'AI가 이 문장의 답을 주지 않았습니다.', fix: null, sources: []};
+      const {id: _, ...rest} = a, sources = a.sources.toSorted((x, y) => Number(isSolid(y)) - Number(isSolid(x)) || Number(y.verified) - Number(x.verified)).slice(0, 2);
+      if (a.verdict === 'right' && !checked(l)) return {...base, ...rest, sources, verdict: 'unsure', fix: null, reason: sources.length ? '찾은 주소를 열어 보았지만 같은 내용의 글을 확인하지 못했습니다.' : '근거로 쓸 수 있는 주소를 찾지 못했습니다.'};
+      return {...base, ...rest, sources};
+    });
+    editPart(id, 'reviews', ({facts}) => ({facts: [...facts.filter((f) => !group.some((l) => l.id === f.line_id)), ...made]}));
+    for (const note of first.notes) work.log(note);
+  }
+  work.step('사실 확인', todo.length, todo.length);
+}
+
+/** 화면에 보인 문장 가운데 한꺼번에 확인해도 되는 것만 확인한다. 화면이 본 뒤에 바뀐 문장은 빠진다 */
+export function checkLines(id: string, sent: string[]): number {
+  const ready = new Set(viewOf(partsOf(readProject(id))).lines.filter((l) => l.ready && sent.includes(l.id)).map((l) => l.id));
+  if (!ready.size) throw new AppError('not_ready', '한꺼번에 확인할 수 있는 문장이 없습니다', '문장마다 근거를 보고 확인해 주세요.');
+  editPart(id, 'script', (s) => ({lines: s.lines.map((l) => (ready.has(l.id) ? {...l, checked: checkedPrint(id, l)} : l))}));
+  return ready.size;
+}
+
 /* ───────── 문장 고치기 ───────── */
 
-type Sent = Pick<Line, 'id' | 'section_id' | 'text' | 'source_ids' | 'checked' | 'read_as' | 'gap'>;
+type Sent = Pick<Line, 'id' | 'section_id' | 'text' | 'source_ids' | 'checked' | 'read_as' | 'gap' | 'gap_was'>;
 
 export function saveLines(id: string, from: string, sent: Sent[]) {
   const {materials} = readPart(id, 'research'), cards = new Set(materials.map((m) => m.id)), edited: string[] = [];
@@ -458,7 +530,7 @@ export function saveLines(id: string, from: string, sent: Sent[]) {
       if (old && old.text === text) return {...old, ...l, text, source_ids};
       edited.push(l.id);
       // 숫자가 있으면 확인할 문장이다. 숫자도 근거도 없으면 이용자의 말이다
-      return {...l, text, source_ids, by: 'user', kind: /\d/.test(text) || source_ids.length ? 'fact' : old?.kind === 'opinion' ? 'opinion' : 'link', read_as: old && old.read_as === l.read_as ? null : l.read_as};
+      return {...l, ...(old?.gap_was !== undefined && old.gap === l.gap && {gap_was: old.gap_was}), text, source_ids, by: 'user', kind: /\d/.test(text) || source_ids.length ? 'fact' : old?.kind === 'opinion' ? 'opinion' : 'link', read_as: old && old.read_as === l.read_as ? null : l.read_as};
     })};
   });
   if (edited.length) editPart(id, 'reviews', ({script}) => ({script: script && {...script, issues: script.issues.map((i) => {
@@ -471,14 +543,15 @@ export function saveLines(id: string, from: string, sent: Sent[]) {
 export const checkedPrint = (id: string, line: Pick<Line, 'text' | 'source_ids'>) => printCheck(line, readPart(id, 'research').materials);
 
 export async function lineHelp(id: string, lineId: string, job: 'rewrite' | 'shorter' | 'longer' | 'easier' | 'tone' | 'free' | 'hooks' | 'continue', request?: string) {
-  const {lines, promise} = readPart(id, 'script'), {materials} = readPart(id, 'research'), at = lines.findIndex((l) => l.id === lineId), line = lines[at];
+  const p = readProject(id), {lines, promise} = readPart(id, 'script'), {materials} = readPart(id, 'research'), at = lines.findIndex((l) => l.id === lineId), line = lines[at];
   if (!line) throw new AppError('not_found', '없는 문장입니다', '화면을 새로 고쳐 주세요.');
   const cards = new Set(materials.map((m) => m.id));
-  const given = {job, line: linesFor([line])[0], before: lines.slice(Math.max(0, at - 2), at).map((l) => l.text), after: lines.slice(at + 1, at + 3).map((l) => l.text), promise, opinions: opinionsOf(readProject(id)), request, ...(job === 'tone' && {tone: '친구에게 들려주듯 친근한 말투'})};
-  const {answer} = await twice(
+  const given = {job, line: linesFor([line])[0], before: lines.slice(Math.max(0, at - 2), at).map((l) => l.text), after: lines.slice(at + 1, at + 3).map((l) => l.text), promise, opinions: [...opinionsOf(p), ...(p.brief ? [`말투와 분위기: ${p.brief.tone.value}`] : [])], request, ...(job === 'tone' && {tone: '친구에게 들려주듯 친근한 말투'})};
+  const {answer, failed} = await twice(
     (note) => ask('line', message(given, {materials: cardsFor(materials)}, `${job} 일을 한다.${note}`), {project: id}),
     (a) => [...(a.options.length ? [] : ['제안이 없다']), ...a.options.filter((o) => (o.kind === 'fact' || /\d/.test(o.text)) && !o.source_ids.some((x) => cards.has(x))).map((o) => `사실인데 출처가 없다: ${o.text}`)],
   );
+  if (failed && !answer.options.length) throw failed;
   if (!answer.options.length) throw new AppError('broken', answer.note ?? 'AI가 제안을 만들지 못했습니다', '다르게 요청해 보세요.');
   return {...answer, options: answer.options.map((o) => ({...o, source_ids: o.source_ids.filter((x) => cards.has(x))}))};
 }
@@ -522,6 +595,8 @@ export function pasteScript(id: string, text: string) {
     lines: parts.flatMap((x, i) => x.map((t) => newLine({id: twoDigits(++n), section_id: `s${i + 1}`, kind: /\d/.test(t) ? 'fact' : 'link', text: t, source_ids: []}, 'pasted'))),
   }));
   editPart(id, 'scenes', () => ({scenes: []}));
+  resetHeard(id, ['effects', 'sections']);
+  resetAsks(id, ['scenes', 'sections']);
   editPart(id, 'voice', () => ({lines: []}));
   editPart(id, 'reviews', () => ({script: null}));
   return patchProject(id, {pasted: true, confirmed: {...p.confirmed, script: null}, ...(!p.topic.trim() && {topic: parts[0]![0]!.slice(0, 100)})});
@@ -542,8 +617,8 @@ export function confirmScript(id: string) {
 
 /** 유튜브 설명 글. 처음 쓴 것은 저장하고, 있으면 제안으로만 돌려준다 */
 export async function writePublish(id: string, signal?: AbortSignal) {
-  const {title, target_seconds} = readProject(id), {promise, lines} = readPart(id, 'script'), from = printScript(lines);
-  const {description, title_fix, title_reason} = await ask('publish', message({title, promise, seconds: target_seconds}, {script: lines.map((l) => l.text).join('\n')}, '이 대본의 유튜브 설명 글을 쓴다.'), {project: id, signal});
+  const {title, target_seconds, origin} = readProject(id), {promise, lines} = readPart(id, 'script'), from = printScript(lines);
+  const {description, title_fix, title_reason} = await ask('publish', message({title, promise, seconds: target_seconds, ...(origin && {shorts: {from: origin.title}})}, {script: lines.map((l) => l.text).join('\n')}, '이 대본의 유튜브 설명 글을 쓴다.'), {project: id, signal});
   const made = {description: description.trim(), first: description.trim(), title_fix: title_fix?.trim().slice(0, 100) || null, title_reason, by: 'ai' as const, from};
   if (!readProject(id).publish) patchProject(id, {publish: made});
   return made;
@@ -555,11 +630,17 @@ type Scene = Scenes['scenes'][number];
 /** 찾을 곳. 자동이면 API 키가 있는 곳을 모두 쓴다 */
 export const sourcesOf = ({sources}: Asks): Source[] => (sources === 'auto' ? ['commons', 'nasa', ...(pixabayKey() ? ['pixabay' as const] : [])] : sources);
 export const AT_ONCE = 30;
-const MOTION = {story: 'in', hist: 'in', case: 'none', know: 'none', brand: 'pan'} as const;
+/** 두 번 시켜도 분위기를 찾을 조건이나 검색어에 넣었으면 뺀다. about은 주제와 그 장면의 대사다. 거기에 나오는 낱말은 남긴다 */
+export function withoutMood<T extends {must_match: string[]; prefer: string[]; queries: {source: Source; q: string}[]}>(x: T, mood: string | undefined, about: string): T {
+  const off = x.must_match.filter((t) => check.isMood(t, mood, about)), must_match = x.must_match.filter((t) => !off.includes(t));
+  const queries = x.queries.map((q) => ({...q, q: check.plainQuery(q.q, mood, about)})).filter((q) => q.q), first = x.queries[0];
+  // 검색어가 모두 분위기였으면 찾을 조건의 첫 낱말로 찾는다
+  return {...x, must_match, prefer: [...x.prefer, ...off], queries: !queries.length && first && must_match[0] ? [{...first, q: must_match[0]}] : queries};
+}
 
 /** 글이 바뀐 문장만 다시 나눈다. 이어 붙인 글이 그대로면 두고, 지워진 문장의 장면은 되돌릴 때를 위해 남긴다 */
 export async function splitScenes(work: Work) {
-  const {project: id, signal} = work, p = readProject(id), {lines} = readPart(id, 'script'), {materials} = readPart(id, 'research'), asks = readPart(id, 'asks'), pace = averageSeconds(p.style);
+  const {project: id, signal} = work, p = readProject(id), {lines} = readPart(id, 'script'), {materials} = readPart(id, 'research'), asks = readPart(id, 'asks'), pace = averageSeconds(p);
   const todo = lines.filter((l) => !scenesOf(l, readPart(id, 'scenes').scenes)), groups: Line[][] = [];
   let size = Infinity;
   for (const l of todo) {
@@ -572,13 +653,12 @@ export async function splitScenes(work: Work) {
   for (const [i, group] of groups.entries()) {
     work.step('장면 나누기', i, groups.length);
     const first = lines.findIndex((l) => l.id === group[0]!.id), near = readPart(id, 'scenes').scenes.filter((s) => lines.slice(Math.max(0, first - 2), first).some((l) => l.id === s.line_id)).map((s) => s.shows);
-    const {answer} = await twice(
+    const {answer, failed} = await twice(
       (note) => ask('shots', message(
-        {pace: {seconds: pace, letters: Math.round(pace * CHARS_PER_SECOND)}, sources, reference_ok: asks.reference_ok || pixabayKey() !== null, lines: group.map(({id: l, kind, text, source_ids}) => ({id: l, kind, text, source_ids}))},
-        {materials: cardsFor(materials), found: mediaFor(usable(id), true)}, `문장을 장면으로 나누고 장면마다 보여 줄 것을 정한다.${near.length ? ` 바로 앞 장면의 화면: ${near.join(' / ')}` : ''}${note}`), {project: id, signal}),
-      (a) => check.checkShots(a, group, materials),
+        {pace: {seconds: pace, letters: Math.round(pace * CHARS_PER_SECOND)}, sources, reference_ok: asks.reference_ok || pixabayKey() !== null, mood: p.brief?.tone.value, lines: group.map(({id: l, kind, text, source_ids}) => ({id: l, kind, text, source_ids}))},
+        {materials: cardsFor(materials), found: mediaFor(usable(id), true), /** 배울 점 가운데 장면을 나누는 데 쓸 것만 */ reference: lessonsText(p.reference?.lessons.filter((l) => l.part === 'pace'))}, `문장을 장면으로 나누고 장면마다 보여 줄 것을 정한다.${near.length ? ` 바로 앞 장면의 화면: ${near.join(' / ')}` : ''}${note}`), {project: id, signal}),
+      (a) => check.checkShots(a, group, materials, p.brief?.tone.value, p.topic),
     );
-    const dissolve = readProjectTemplate(id).transition;
     editPart(id, 'scenes', ({scenes}) => {
       const now = new Map(readPart(id, 'script').lines.map((l) => [l.id, l.text])), done = new Map<string, Scene[]>();
       for (const line of group) {
@@ -588,15 +668,17 @@ export async function splitScenes(work: Work) {
         if (!parts.length) continue;
         // 두 번 해도 글이 어긋나면 나누지 않고 한 장면으로 둔다
         if (parts.map((x) => x.text).join('').replace(/\s/g, '') !== line.text.replace(/\s/g, '')) parts = [{...parts[0]!, text: line.text}];
-        done.set(line.id, parts.map((x, n) => ({
+        done.set(line.id, parts.map((x) => withoutMood(x, p.brief?.tone.value, `${p.topic}\n${line.text}`)).map((x, n) => ({
           ...x, id: `${line.id}${String.fromCharCode(97 + n)}`, queries: x.queries.filter((q) => sources.includes(q.source)), from: print(line.text), by: 'ai',
           asked: null, candidates: [], pick: null, first_pick: null, pick_by: null, pick_from: null, sure: false, reason: '', kept: null, reviewed: null,
-          motion: MOTION[p.style.name], transition: dissolve, shift: 0, start: 0, focus: null, insert: null, caption: {text: null, split: null, breaks: [null, null]},
+          motion: null, transition: null, look: null, shift: 0, start: 0, focus: null, insert: null, order: null, caption: {text: null, split: null, breaks: [null, null]},
         })));
       }
       const order = [...now.keys()], rest = scenes.filter((s) => !done.has(s.line_id));
       return {scenes: [...rest, ...[...done.values()].flat()].map((s, at) => ({s, at, line: order.indexOf(s.line_id)})).sort((a, b) => (a.line < 0 ? 1e9 : a.line) - (b.line < 0 ? 1e9 : b.line) || a.at - b.at).map((x) => x.s)};
     });
+    // 받은 장면은 남기고 멈춘다. 이어서 하면 빠진 문장만 나눈다
+    if (failed && group.some((l) => !answer.phrases.some((x) => x.line_id === l.id))) throw failed;
   }
 }
 

@@ -1,0 +1,6 @@
+고운바탕(Gowun Batang Bold), 고운돋움(Gowun Dodum Regular)
+받은 곳: https://github.com/google/fonts/tree/main/ofl/gowunbatang, https://github.com/google/fonts/tree/main/ofl/gowundodum
+받은 날: 2026-12-31. 글자는 고치지 않고 웹 글꼴(woff2)로만 다시 묶었다. 두 글꼴 모두 예약된 이름(Reserved Font Name)이 없다.
+조건: SIL Open Font License 1.1 (OFL-GowunBatang.txt, OFL-GowunDodum.txt)
+
+Pretendard: OFL-Pretendard.txt

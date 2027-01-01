@@ -1,8 +1,0 @@
-영상 스타일을 고를 때 보이는 예시 사진. 모두 NASA 자료를 자르고 줄인 것이다.
-번호는 docs/design/media의 사진과 겹쳐 보아 확인했다(2026-12-31).
-이용 지침: https://www.nasa.gov/nasa-brand-center/images-and-media/
-story.jpg   https://images.nasa.gov/details/s65-23485
-hist.jpg    https://images.nasa.gov/details/s65-20428
-case.jpg    https://images.nasa.gov/details/s65-19228
-know.jpg    https://images.nasa.gov/details/s65-18713
-brand.jpg   https://images.nasa.gov/details/s65-10971

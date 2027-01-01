@@ -1,0 +1,6 @@
+.table{width:100%;border-collapse:collapse}
+.table th{font-size:13px;color:var(--sub);text-align:left;padding:6px 12px 6px 0;border-bottom:1px solid var(--line);font-weight:600}
+.table td{padding:9px 12px 9px 0;border-bottom:1px solid var(--line)}
+.table :is(th,td):last-child{text-align:right;padding-right:0;font-weight:600}
+.note{font-size:13px;color:var(--sub);margin-top:12px}
+.read:focus{outline:none}

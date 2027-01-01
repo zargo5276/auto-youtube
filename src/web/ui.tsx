@@ -10,6 +10,8 @@ export const cx = (...names: (string | false | undefined)[]) => names.filter(Boo
 const ICONS = {
   film: 'M3 4h14v12H3zM3 8h14M3 12h14M7 4v4M7 12v4M13 4v4M13 12v4',
   plus: 'M10 4v12M4 10h12',
+  note: 'M7 14.5a2 2 0 1 1-1.2-1.8V5l9-2v9.5a2 2 0 1 1-1.2-1.8V6.6L7 8z',
+  sound: 'M3.5 8v4H6l4 3V5L6 8zM13 7.5a3.5 3.5 0 0 1 0 5M15.5 5.5a6.5 6.5 0 0 1 0 9',
   mic: 'M10 3a2.5 2.5 0 0 1 2.5 2.5v4a2.5 2.5 0 0 1-5 0v-4A2.5 2.5 0 0 1 10 3zM5 9.5a5 5 0 0 0 10 0M10 14.5V17M7 17h6',
   frame: 'M3 4h14v12H3zM6 13h8M12.5 7h1.5',
   gear: 'M4 6h7M15 6h1M4 14h1M9 14h7M13 4v4M7 12v4',
@@ -49,7 +51,7 @@ const ICONS = {
   chat: 'M3 4.5h14v9H9l-4 3v-3H3zM6.5 8h7M6.5 10.5h4',
   flag: 'M5 17V3.5h9.5L12.5 7l2 3.5H5',
   swap: 'M4 7h11l-3-3M16 13H5l3 3',
-  lock: 'M5 9h10v8H5zM7 9V6.5a3 3 0 0 1 6 0V9',
+  lock: 'M5 9h10v8H5zM7 9V6.5a3 3 0 0 1 6 0V9', unlock: 'M5 9h10v8H5zM7 9V6.5a3 3 0 0 1 5.8-1', again: 'M15.5 7A6 6 0 1 0 16 11M15.5 3.5V7H12',
   prev: 'M15 5l-7 5 7 5zM5 5v10',
   down: 'M10 4v9M6 9.5l4 4 4-4M4 16.5h12',
   keys: 'M2.5 5.5h15v9h-15zM5.5 8.5v.1M8.5 8.5v.1M11.5 8.5v.1M14.5 8.5v.1M6.5 11.5h7',
@@ -73,9 +75,10 @@ export const IconButton = ({icon, label, className, ...rest}: Omit<ButtonProps, 
 );
 
 export function Segmented<T extends string | number>({label, value, options, wide, square, onChange}: {wide?: boolean; /** 두 줄에 둘씩 */ square?: boolean; label: string; value: T; options: readonly {value: T; text: string; icon?: IconName}[]; onChange: (value: T) => void}) {
-  const at = Math.max(0, options.findIndex((o) => o.value === value));
+  // 숫자로 따로 정한 값처럼 고를 것 가운데 없으면 아무것도 고르지 않은 모습이다
+  const at = options.findIndex((o) => o.value === value);
   return (
-    <div className={cx(css.segmented, wide && css.wide, square && css.square)} role="group" aria-label={label} style={{'--count': options.length, '--at': at} as CSSProperties}>
+    <div className={cx(css.segmented, wide && css.wide, square && css.square, at < 0 && css.unset)} role="group" aria-label={label} style={{'--count': options.length, '--at': Math.max(0, at)} as CSSProperties}>
       {options.map((o) => (
         <button key={o.value} type="button" aria-pressed={o.value === value} onClick={() => onChange(o.value)}>{o.icon && <Icon name={o.icon} />}{o.text}</button>
       ))}

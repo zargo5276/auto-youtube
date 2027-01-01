@@ -4,18 +4,18 @@ import os from 'node:os';
 import path from 'node:path';
 import {z} from 'zod';
 import {TASKS, type Task} from '../../ai/forms.ts';
-import {AppError, ROOT} from '../files.ts';
+import {AppError, ROOT, SERVER_MODE} from '../files.ts';
 import {record} from '../usage.ts';
 
 /** Claude 구독으로 `claude`를 부른다. 부르는 법의 근거는 docs/08 2장 */
 
-const MODEL = 'claude-opus-5-6', EFFORT = 'medium', AT_ONCE = 2;
+const EFFORT = 'medium';
 
 /**
  * 물려줄 환경 변수는 이것뿐이다. ANTHROPIC_API_KEY나 클라우드 설정이 섞이면 구독 대신 API로 청구된다.
  * 이름을 더할 때는 docs/08을 먼저 고친다.
  */
-const PASSED = ['PATH', 'USERPROFILE', 'APPDATA', 'LOCALAPPDATA', 'SystemRoot', 'TEMP'];
+const PASSED = ['PATH', 'USERPROFILE', 'APPDATA', 'LOCALAPPDATA', 'SystemRoot', 'TEMP', ...(process.platform === 'win32' ? [] : ['HOME', 'TMPDIR'])];
 const cleanEnv = () => Object.fromEntries(PASSED.flatMap((name) => (process.env[name] ? [[name, process.env[name]]] : [])));
 
 const Tokens = z.object({inputTokens: z.number(), outputTokens: z.number(), cacheReadInputTokens: z.number(), cacheCreationInputTokens: z.number(), webSearchRequests: z.number()});
@@ -96,6 +96,15 @@ async function readPlan(): Promise<Plan> {
 /** 같은 페이지인지 견줄 주소. 뒤의 표시(#)와 빗금은 뺀다 */
 export const addressOf = (url: string) => { try { const u = new URL(url); return `${u.host.replace(/^www\./, '')}${decodeURI(u.pathname).replace(/\/$/, '')}${u.search}`; } catch { return url; } };
 
+/** 글 속의 주소. 위키백과처럼 괄호가 든 주소는 살리고, 주소를 감싼 괄호와 문장 부호는 뺀다 */
+export function addressesIn(text: string) {
+  return [...text.matchAll(/https?:\/\/[^\s"'\\<>\]]+/g)].map(([url]) => {
+    let open = 0, end = 0;
+    for (; end < url.length; end++) { if (url[end] === '(') open++; else if (url[end] === ')' && --open < 0) break; }
+    return url.slice(0, end).replace(/[.,;:!?]+$/, '');
+  });
+}
+
 /* ───────── 일 시키기 ───────── */
 
 const LOGIN_ERROR: Record<Exclude<Login, 'ok'>, [string, string]> = {
@@ -103,58 +112,27 @@ const LOGIN_ERROR: Record<Exclude<Login, 'ok'>, [string, string]> = {
   signed_out: ['Claude에 로그인되어 있지 않습니다', '명령 창에서 claude를 실행해 로그인한 뒤 다시 시도해 주세요.'],
   not_plan: ['Claude가 구독이 아닌 방식으로 연결되어 있습니다', '요금이 따로 나갈 수 있어 멈췄습니다. 명령 창에서 claude를 실행해 구독 계정으로 로그인해 주세요.'],
 };
+const NO_PLAN = ['서버에는 Claude 구독이 연결되어 있지 않습니다', '설정의 글 AI에서 Gemini 같은 다른 AI를 골라 주세요.'] as const;
 /** 켜 둔 사이에 로그인이 바뀔 수 있어 부르기 전마다 본다. 0.4초 걸리고 모델은 부르지 않는다 */
-async function assertPlan() {
+export async function assertPlan() {
   const state = await login();
-  if (state !== 'ok') throw new AppError('not_ready', ...LOGIN_ERROR[state]);
-}
-
-let running = 0;
-const queue: (() => void)[] = [];
-/** 한 번에 둘까지만 부른다 */
-async function inTurn<T>(work: () => Promise<T>, signal?: AbortSignal) {
-  signal?.throwIfAborted();
-  if (running >= AT_ONCE) await new Promise<void>((go, stop) => {
-    const start = () => { signal?.removeEventListener('abort', leave); go(); }, leave = () => { queue.splice(queue.indexOf(start), 1); stop(signal!.reason as Error); };
-    queue.push(start);
-    signal?.addEventListener('abort', leave, {once: true});
-  });
-  else running++;
-  try {
-    return await work();
-  } finally {
-    const next = queue.shift();
-    if (next) next();
-    else running--;
-  }
+  if (state !== 'ok') { const [message, next] = SERVER_MODE ? NO_PLAN : LOGIN_ERROR[state]; throw new AppError('not_ready', message, next); }
 }
 
 /** 보낼 글과 그림. 그림마다 앞에 이름을 적은 글을 둔다 */
 export type Content = ({type: 'text'; text: string} | {type: 'image'; source: {type: 'base64'; media_type: 'image/jpeg' | 'image/png' | 'image/webp'; data: string}})[];
 
-type Answer<T extends Task> = z.infer<(typeof TASKS)[T]['form']>;
+export type Answer<T extends Task> = z.infer<(typeof TASKS)[T]['form']>;
 
-/** 담당 AI에게 일을 하나 시키고 양식에 맞는 답을 받는다. 실패하면 한 번만 다시 부른다 */
-export async function ask<T extends Task>(task: T, input: string | Content, {project, signal, seen}: {project: string | null; signal?: AbortSignal; /** 웹 검색 결과에 나온 주소를 여기에 담는다 */ seen?: Set<string>}): Promise<Answer<T>> {
-  return inTurn(async () => {
-    signal?.throwIfAborted();
-    for (let left = 1; ; left--) {
-      await assertPlan();
-      const answer = await once(task, input, project, signal, seen);
-      if (answer !== undefined) return answer;
-      if (left === 0) throw new AppError('broken', 'Claude에게서 올바른 답을 받지 못했습니다', '잠시 뒤 다시 시도해 주세요.');
-    }
-  }, signal);
-}
-
-async function once<T extends Task>(task: T, input: string | Content, project: string | null, signal?: AbortSignal, seen?: Set<string>): Promise<Answer<T> | undefined> {
-  const {form, role, tools, seconds} = TASKS[task], started = Date.now();
+/** 구독으로 한 번 부른다. 다시 부르는 일은 ask.ts가 한다. 보내는 내용의 근거는 docs/08 2장이다 */
+export async function once<T extends Task>(task: T, input: string | Content, model: string, {project, signal, seen, closed = false}: {project: string | null; signal?: AbortSignal; seen?: Set<string>; closed?: boolean}): Promise<Answer<T> | undefined> {
+  const {form, role, seconds} = TASKS[task], tools = closed ? '' : TASKS[task].tools, started = Date.now();
   const guide = (name: string) => path.join(ROOT, 'src/ai', `${name}.md`);
   const {$schema: _, ...schema} = z.toJSONSchema(form, {target: 'draft-07'});
   const args = [
     '-p', '--safe-mode', '--strict-mcp-config', '--disable-slash-commands', '--no-session-persistence',
     '--system-prompt-file', guide(task), '--append-system-prompt-file', guide('common'),
-    '--model', MODEL, '--effort', EFFORT, '--json-schema', JSON.stringify(schema), '--tools', tools, ...(tools ? ['--allowedTools', tools] : []),
+    '--model', model, '--effort', EFFORT, '--json-schema', JSON.stringify(schema), '--tools', tools, ...(tools ? ['--allowedTools', tools] : []),
     '--input-format', 'stream-json', '--output-format', 'stream-json', '--verbose',
   ];
   const content = typeof input === 'string' ? [{type: 'text', text: input}] : input;
@@ -163,7 +141,7 @@ async function once<T extends Task>(task: T, input: string | Content, project: s
     return [];
   });
   // 도구가 돌려준 글(user)에 검색 결과의 주소가 있다
-  if (seen) for (const m of messages) if ((m as {type?: string}).type === 'user') for (const [url] of JSON.stringify(m).matchAll(/https?:\/\/[^\s"'\\<>)\]]+/g)) seen.add(addressOf(url));
+  if (seen) for (const m of messages) if ((m as {type?: string}).type === 'user') for (const url of addressesIn(JSON.stringify(m))) seen.add(addressOf(url));
   const result = find(messages, Result), limit = find(messages, RateLimit)?.rate_limit_info;
   record({
     project, tool: 'claude', task, role, ok: result !== undefined, count: 1, took: (Date.now() - started) / 1000,

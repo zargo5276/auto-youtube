@@ -1,10 +1,11 @@
+import {MOST} from '../../models.ts';
 import {cached} from '../cache.ts';
 import {AppError} from '../files.ts';
 import {download} from './download.ts';
 
 /** 웹 페이지의 글만 남긴다. 받은 글은 자료일 뿐이고 AI에게도 자료로만 넘긴다 */
 
-const LIMIT = {bytes: 2 * 1024 * 1024, seconds: 15}, LETTERS = 30_000;
+const LIMIT = {bytes: 2 * 1024 * 1024, seconds: 15}, LETTERS = MOST.page;
 export type Page = {url: string; title: string; text: string};
 
 export const readPage = (url: string, signal?: AbortSignal) => cached(`page ${url}`, async (): Promise<Page> => {

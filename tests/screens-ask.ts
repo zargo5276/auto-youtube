@@ -37,7 +37,11 @@ after(async () => { await screen?.browser.close(); await app?.kill(); removeFold
 test('요청 적기: 빠른 선택, 구간과 장면의 요청, 되돌리기, 창을 닫아도 남는다', async () => {
   await page.goto(`${app.url}/p/${id}/ask`);
   await ready('장면별 요청');
-  await button('요청 없이 AI에게 맡기기').waitFor();
+  // 적은 요청이 없으면 확인 화면을 거치지 않고 바로 찾는다. 찾을 곳과 자료가 적을 장면은 여기에 보인다
+  await button('자료 검색').waitFor();
+  await page.getByRole('heading', {name: '찾을 곳'}).waitFor();
+  await page.getByText(/^자료가 적을 장면 \d+개$/).waitFor();
+  assert.match(await page.title(), /^자료 요청, .+, 영상 작업실$/);
   await look('ask-empty');
   await button('사진 위주로').click();
   await until('빠른 선택', (p) => p.asks.asks[0]?.raw === '사진 위주로');
@@ -56,7 +60,8 @@ test('요청 적기: 빠른 선택, 구간과 장면의 요청, 되돌리기, �
   await until('모두 저장', (p) => p.asks.asks.length === 3 && p.asks.asks.some((a: any) => a.must && a.exclude === '요즘 찍은 사진'));
   await ready('자동 저장됨');
   assert.equal(await page.getByText('작성한 요청 2개').count(), 1);
-  assert.equal(await button('요청 없이 AI에게 맡기기').count(), 0);
+  await button('검색 내용 확인').waitFor();
+  assert.equal(await button('자료 검색').count(), 0);
   await look('ask-normal');
   // 쓰던 채로 창을 닫는다
   await page.getByLabel('2번 장면 요청').fill('존 영의 주머니');
@@ -70,7 +75,7 @@ test('요청 적기: 빠른 선택, 구간과 장면의 요청, 되돌리기, �
   await until('찾을 곳', (p) => JSON.stringify(p.asks.sources) === '["commons","nasa"]');
   await look('ask-places');
   await button('확인').click();
-  await ready('찾을 곳: 위키미디어, NASA');
+  await ready('위키미디어, NASA');
 });
 
 test('검색 내용 확인: 다듬는 동안, 고치기, 원래 문장, 질문', async () => {
@@ -157,4 +162,23 @@ test('멈춘 까닭: 사용량 소진과 Pixabay 제한', async () => {
   await page.reload();
   await button('Pixabay 없이 계속하기').waitFor();
   await look('ask-error');
+});
+
+test('요청이 비었으면 누르자마자 검색한다. 저장되기 전에 적은 글이 있으면 확인부터 한다', async () => {
+  const copy = (await ok('POST', `/projects/${id}/copy`)).id as string, file = (name: string) => path.join(app.data, 'projects', copy, `${name}.json`), edit = (name: string, change: (x: any) => void) => { const x = JSON.parse(fs.readFileSync(file(name), 'utf8')); change(x); fs.writeFileSync(file(name), JSON.stringify(x)); };
+  claude();
+  fs.rmSync(file('job'), {force: true});
+  edit('asks', (x) => { x.asks = []; x.questions = []; });
+  edit('project', (x) => { x.confirmed.asks = null; });
+  edit('scenes', (x) => { for (const s of x.scenes) Object.assign(s, {pick: null, pick_from: null, pick_by: null, kept: null, candidates: []}); });
+  const again = (await ok('POST', `/projects/${copy}/copy`)).id as string;
+  await page.goto(`${app.url}/p/${copy}/ask`);
+  await page.getByLabel('영상 전체 요청').pressSequentially('바로 적은 글');
+  await button(/^(자료 검색|검색 내용 확인)$/).click();
+  await page.waitForURL(/\/check$/);
+  await page.goto(`${app.url}/p/${again}/ask`);
+  await button('자료 검색').click();
+  await page.waitForURL(/\/scenes$/);
+  for (let i = 0; i < 800; i++) { const p = await ok('GET', `/projects/${again}`); if (p.job.state !== 'running') { assert.equal(p.job.state, 'done', JSON.stringify(p.job.error)); assert.ok(p.view.board.every((b: any) => b.searched)); return; } await page.waitForTimeout(50); }
+  assert.fail('검색이 끝나지 않았다');
 });

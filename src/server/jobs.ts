@@ -47,6 +47,16 @@ export function listen(listener: (news: News) => void) {
 
 /* ───────── 켜기와 멈추기 ───────── */
 
+/** 서버가 꺼지는 중이다. 새 일을 받지 않고, 멈춘 일은 "중단됨"으로 적어 이어서 할 수 있게 한다 */
+let closing = false;
+export const isClosing = () => closing;
+export const CLOSING = new AppError('busy', '서버를 다시 시작하는 중입니다', '1분쯤 뒤에 다시 시도해 주세요.');
+export async function closeJobs() {
+  closing = true;
+  current?.stop.abort();
+  await current?.end;
+}
+
 /** 일 밖에서 폴더에 파일을 쓰는 중인 영상과 그 수 */
 const writing = new Map<string, number>();
 export async function whileWriting<T>(project: string, work: () => Promise<T>): Promise<T> {
@@ -57,6 +67,7 @@ export async function whileWriting<T>(project: string, work: () => Promise<T>): 
     writing.set(project, writing.get(project)! - 1);
   }
 }
+export const isWriting = () => [...writing.values()].some((n) => n > 0);
 export function assertNoJob(project: string) {
   if (current?.project === project) throw busy();
 }
@@ -65,9 +76,10 @@ export function assertIdle(project: string) {
   assertNoJob(project);
   if (writing.get(project)) throw busy();
 }
-const busy = () => new AppError('busy', '이 영상의 작업이 진행 중입니다', '작업이 끝나거나 중지한 뒤 다시 시도해 주세요.');
+export const busy = () => new AppError('busy', '이 영상의 작업이 진행 중입니다', '작업이 끝나거나 중지한 뒤 다시 시도해 주세요.');
 
 export function startJob(project: string, kind: JobKind, run: Runner, options: JobOptions = {}) {
+  if (closing) throw CLOSING;
   if (current) throw new AppError('busy', '다른 작업이 진행 중입니다', '지금 작업이 끝나면 할 수 있습니다.');
   const at = () => new Date().toISOString(), stop = new AbortController();
   const job: Job = {v: VERSION, kind, state: 'running', step: '', done: 0, total: 0, log: [], started: at(), updated: at(), resets_at: null, resume: {kind, options}, error: null};
@@ -89,11 +101,11 @@ export function startJob(project: string, kind: JobKind, run: Runner, options: J
     save();
   };
   const end = Promise.resolve().then(() => run(work)).then(
-    () => finish({state: stop.signal.aborted ? 'canceled' : 'done'}),
+    () => finish({state: stop.signal.aborted ? (closing ? 'interrupted' : 'canceled') : 'done'}),
     (e: unknown) => {
-      if (stop.signal.aborted) return finish({state: 'canceled'});
+      if (stop.signal.aborted) return finish({state: closing ? 'interrupted' : 'canceled'});
       if (isFull(e)) return finish({state: 'failed', error: FULL.body});
-      if (e instanceof AppError) return finish({state: e.code === 'claude_limit' ? 'limited' : 'failed', error: e.body, resets_at: e.resetsAt});
+      if (e instanceof AppError) return finish({state: e.code === 'claude_limit' || e.code === 'ai_limit' ? 'limited' : 'failed', error: e.body, resets_at: e.resetsAt});
       console.error(e);
       finish({state: 'failed', error: {code: 'broken', message: '작업 중에 오류가 났습니다', next: '끝난 부분은 저장되어 있습니다. 다시 시작해 주세요.'}});
     },

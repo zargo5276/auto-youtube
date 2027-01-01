@@ -27,3 +27,14 @@
 .save dd{margin:0}
 .save dd p{display:flex;gap:10px;align-items:center}
 .save dd p+p{margin-top:6px}
+.sub{margin:22px 0 4px}
+.keys{table-layout:fixed}
+.keys td:nth-child(2){width:28%}
+.keys td:last-child{width:260px}
+.get{font-weight:400;font-size:13px;margin-left:6px}
+.gap{margin-top:16px}
+.model{display:flex;justify-content:space-between;gap:16px}
+:has(>.model){flex:1}
+.form{display:grid;grid-template-columns:auto minmax(0,1fr);gap:12px 16px}
+.form>:is(label,span){font-weight:600;padding-top:7px}
+.each{display:block}

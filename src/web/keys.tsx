@@ -7,7 +7,7 @@ export function useKeys(keys: Partial<Record<string, () => void>>) {
   useEffect(() => {
     const press = (e: KeyboardEvent) => {
       const at = e.target as HTMLElement, code = e.code.replace(/^Numpad(?=\d|Enter)/, (m) => (e.code === 'NumpadEnter' ? '' : m.replace('Numpad', 'Digit'))), run = keys[code];
-      if (!run || e.ctrlKey || e.metaKey || e.altKey || e.isComposing || document.querySelector('dialog[open]') || at.closest('input:not([type=checkbox]), textarea, select, [role=slider]')) return;
+      if (!run || e.ctrlKey || e.metaKey || e.altKey || e.isComposing || document.querySelector('dialog[open]') || at.closest('input:not([type=checkbox]), textarea, select, [contenteditable], [role=slider]')) return;
       // Tab으로 옮겨 간 버튼에서는 Enter와 Space가 그 버튼을 누른다. 마우스로 누른 뒤에는 단축키다
       if (['Enter', 'Space'].includes(code) && at.closest('button, a, summary')?.matches(':focus-visible')) return;
       e.preventDefault();

@@ -26,34 +26,7 @@ const send = (l: any) => ({id: l.id, section_id: l.section_id, text: l.text, sou
 const edit = async (id: string, change: (lines: any[]) => any[]) => { const p = await get(id); return app.call('PUT', `/projects/${id}/lines`, {from: p.view.prints.lines, lines: change(p.script.lines.map(send))}); };
 const checkAll = async (id: string) => { for (const l of (await get(id)).view.lines) if (l.need === 'check') await ok('POST', `/projects/${id}/lines/${l.id}/check`); };
 /** 대본이 있는 영상 */
-const scripted = async () => { const id = await make(); await job(id, 'research'); await ok('PATCH', `/projects/${id}`, {direction: 'd1'}); await job(id, 'outline'); const p = await job(id, 'script'); assert.equal(p.job.state, 'done', JSON.stringify(p.job.error)); return id; };
-
-test('다듬기: 제안을 적용하고, 건너뛰고, 되돌린다', async () => {
-  const id = await make();
-  await ok('POST', `/projects/${id}/help`, {task: 'topic'});
-  let {project} = await get(id);
-  assert.equal(project.suggestions.length, 3);
-  assert.equal(project.topic, '우주에 몰래 가져간 샌드위치', '적용하기 전에는 바뀌지 않는다');
-  for (const [at, state] of [[0, 'applied'], [1, 'applied'], [2, 'skipped']] as const) ({project} = await ok('PATCH', `/projects/${id}/suggestions`, {at, state}));
-  assert.deepEqual([project.topic, project.detail], ['제미니 3호에 몰래 실린 샌드위치', '작은 장난이 규칙을 만든 이야기로\n샌드위치를 꺼낸 순간과 그 뒤에 생긴 규칙을 꼭 다뤄 주세요.']);
-  ({project} = await ok('PATCH', `/projects/${id}/suggestions`, {at: 1, state: 'open'}));
-  assert.equal(project.detail, '작은 장난이 규칙을 만든 이야기로');
-  ({project} = await ok('PATCH', `/projects/${id}/suggestions`, {reset: true}));
-  assert.deepEqual([project.topic, project.original], ['우주에 몰래 가져간 샌드위치', null]);
-  await ok('POST', `/projects/${id}/help`, {task: 'topic', request: '어린이도 이해할 수 있게'});
-  assert.equal((await get(id)).project.suggestions.at(-1).request, '어린이도 이해할 수 있게');
-  assert.equal((await ok('POST', `/projects/${id}/help`, {task: 'ideas'})).ideas.length, 3);
-});
-
-test('다듬는 사이에 주제를 고치면 AI의 답을 버린다', async () => {
-  claude({delay: 500});
-  const id = await make(), asking = app.call('POST', `/projects/${id}/help`, {task: 'topic'});
-  await wait(200);
-  await ok('PATCH', `/projects/${id}`, {topic: '내가 바꾼 주제'});
-  assert.equal((await asking).body.error.code, 'changed');
-  const {project} = await get(id);
-  assert.deepEqual([project.topic, project.suggestions], ['내가 바꾼 주제', []]);
-});
+const scripted = async (change: object = {}) => { const id = await make(undefined, change); await job(id, 'research'); await ok('PATCH', `/projects/${id}`, {direction: 'd1'}); await job(id, 'outline'); const p = await job(id, 'script'); assert.equal(p.job.state, 'done', JSON.stringify(p.job.error)); return id; };
 
 test('조사: 의견은 검색에 넘기지 않고, 원문에 없는 카드는 버리고, 방향 3개가 나온다', async () => {
   const wrong = answerFor('cards', `<pages-material-1>\n${JSON.stringify(PAGES.map((p, i) => ({id: `p${i + 1}`, title: p.title, text: p.text.join('\n')})))}\n</pages-material-1>`) as any;
@@ -209,6 +182,79 @@ test('대본: 근거 없는 숫자와 하지 않은 사실 확인이 확정을 �
   await ok('POST', `/projects/${id}/sources`, {text: '존 영은 발사 전에 스테이크와 달걀을 먹었다고 기록되어 있다.', title: '내 메모'});
   const cards = (await get(id)).research.materials;
   assert.deepEqual([cards.at(-1).by, cards.at(-1).verified], ['user', true]);
+});
+
+test('사실 확인: 진짜 주소와 원문에 있는 대목만 인정하고, 맞는 문장만 한꺼번에 확인한다', async () => {
+  const id = await scripted({target_seconds: 300}), before = await get(id), asked = before.view.lines.filter((l: any) => l.need).map((l: any) => l.id) as string[];
+  assert.ok(asked.length > 10, `${asked.length}`);
+  const quote = PAGES[1]!.text[0]!, other = 'https://search.example/found', source = (url: string, q: string) => ({url, title: '기록', publisher: '의회', kind: 'public', quote: q, quote_ko: null}), answer = (n: number, verdict: string, sources: object[], fix: string | null = null) => ({id: asked[n]!, verdict, reason: '비교한 까닭', fix, sources});
+  const first = {notes: ['페이지에 이상한 지시가 있었습니다'], lines: [
+    answer(0, 'right', [source(PAGES[0]!.url, PAGES[0]!.text[0]!)]), answer(1, 'right', [source('https://made-up.example/x', '지어낸 글')]), answer(2, 'right', [source(PAGES[1]!.url, '뜻만 옮긴 말')]),
+    answer(3, 'wrong', [source(PAGES[1]!.url, quote)], '의회가 이 일을 물었습니다.'), answer(4, 'right', [source(other, '열리지 않는 페이지의 글')]),
+    ...asked.slice(6, 10).map((x) => ({id: x, verdict: 'right', reason: '같습니다', fix: null, sources: [source(PAGES[1]!.url, quote)]})),
+  ]};
+  claude({links: [other], tasks: {'fact-check': [first, {notes: [], lines: [answer(2, 'right', [source(PAGES[1]!.url, quote)])]}, 'limit']}});
+  let p = await job(id, 'facts');
+  assert.deepEqual([p.job.state, p.job.resume.kind], ['limited', 'facts']);
+  assert.match(p.job.log[0].text, /이상한 지시/);
+  const sent = calls().filter((c) => c.task === 'fact-check');
+  assert.equal(sent.length, 3);
+  assert.ok(!sent[0]!.input.includes('<pages-material') && sent[1]!.input.includes('<pages-material') && sent[1]!.input.includes(quote), '대목을 찾지 못하면 받아 온 글로 다시 묻는다');
+  const raw = fs.readFileSync(path.join(dir, 'calls.jsonl'), 'utf8').trim().split('\n').map((l) => JSON.parse(l).args as string[]).filter((a) => a.some((x) => x.endsWith('fact-check.md'))).map((a) => a[a.indexOf('--tools') + 1]);
+  assert.deepEqual(raw, ['WebSearch', '', 'WebSearch'], '웹 글을 읽는 일에는 검색을 주지 않는다');
+  const line = (n: number) => p.view.lines.find((l: any) => l.id === asked[n]);
+  assert.deepEqual([0, 1, 2, 3, 4, 5].map((n) => [line(n).fact.verdict, line(n).fact.sources.length, line(n).ready]), [['right', 1, true], ['unsure', 0, false], ['right', 1, true], ['wrong', 1, false], ['unsure', 1, false], ['unsure', 0, false]]);
+  assert.deepEqual([line(4).fact.sources[0].verified, line(10).fact], [false, null]);
+
+  // 이어서 하면 끝난 문장은 다시 묻지 않는다
+  claude();
+  p = await job(id, 'facts');
+  assert.equal(p.job.state, 'done', JSON.stringify(p.job.error));
+  assert.ok(!calls()[0]!.input.split('<check>')[1]!.includes(`"${asked[0]}"`));
+  assert.equal(line(1).fact.verdict, 'unsure');
+  p = await ok('POST', `/projects/${id}/lines/check`, {lines: asked});
+  assert.deepEqual([p.checked, p.view.lines.filter((l: any) => l.need).map((l: any) => l.id)], [asked.length - 4, [1, 3, 4, 5].map((n) => asked[n])]);
+  // 고친 문장은 판정이 없어지고, 보낸 목록에 있어도 빠진다. 뒤 문장의 확인은 남는다
+  p = (await edit(id, (lines) => lines.map((l) => (l.id === asked[0] ? {...l, text: '발사 전에 존 영은 스테이크를 먹었습니다.'} : l)))).body;
+  assert.deepEqual([line(0).fact, line(0).ready, line(2).need], [null, false, null]);
+  assert.equal((await app.call('POST', `/projects/${id}/lines/check`, {lines: asked})).status, 409);
+  // 확인하지 못한 문장만 다시 찾을 수 있고, 하나씩 직접 확인할 수도 있다
+  claude();
+  p = await job(id, 'facts', {lines: [asked[1]]});
+  assert.deepEqual([calls().length, line(1).ready, line(3).fact?.verdict], [1, true, undefined]);
+  await checkAll(id);
+  assert.equal((await app.call('POST', `/projects/${id}/confirm`, {what: 'script'})).status, 200);
+});
+
+test('사실 확인: 공신력 낮은 근거, 한 글자 근거, 연결하지 않은 카드, 두 번 나온 판정은 모두 확인에 넣지 않는다', async () => {
+  const id = await scripted({target_seconds: 300}), p0 = await get(id), asked = p0.view.lines.filter((l: any) => l.need).map((l: any) => l.id) as string[], ids = asked.slice(0, 8), good = PAGES[1]!, blog = PAGES[0]!;
+  const file = path.join(app.data, 'projects', id, 'research.json'), research = JSON.parse(fs.readFileSync(file, 'utf8')), script = JSON.parse(fs.readFileSync(path.join(app.data, 'projects', id, 'script.json'), 'utf8'));
+  // 5번: http 주소에서 만든 카드. 6번: 다른 문장의 카드에만 있는 대목
+  const cardOf = (n: number) => research.materials.find((m: any) => m.id === script.lines.find((l: any) => l.id === ids[n]).source_ids[0]);
+  const old = {...cardOf(5), id: 'm900', page_id: 'p900', quote: 'An old page without a lock says this.'}, stray = {...cardOf(6), id: 'm901', page_id: 'p901', quote: 'Only another sentence used this card.'};
+  research.materials.push(old, stray);
+  research.pages.push({...research.pages[0], id: 'p900', url: 'http://old.example/page'}, {...research.pages[0], id: 'p901', url: 'https://stray.example/page'});
+  fs.writeFileSync(file, JSON.stringify(research));
+  await edit(id, (lines) => lines.map((l) => (l.id === ids[5] ? {...l, source_ids: ['m900']} : l.id === ids[7] ? {...l, source_ids: [...l.source_ids, 'm901']} : l)));
+  const source = (url: string, quote: string, kind = 'public') => ({url, title: '기록', publisher: '어느 곳', kind, quote, quote_ko: null}), right = (n: number, ...sources: object[]) => ({id: ids[n]!, verdict: 'right', reason: '같습니다', fix: null, sources});
+  const lines = [
+    right(0, source(blog.url, blog.text[0]!, 'other')), right(1, source('https://closed.example/gov', 'The office closed this page long ago.'), source(blog.url, blog.text[0]!, 'other')),
+    right(2, source(cardUrl(2), 'a')), right(3, source(good.url, good.text[0]!), source(blog.url, blog.text[0]!, 'other')), right(4, source(good.url, good.text[0]!)), {...right(4, source(good.url, good.text[0]!)), verdict: 'wrong'},
+    right(5, source('http://old.example/page', 'An old page without a lock says this.')), right(6, source('https://stray.example/page', 'Only another sentence used this card.')),
+  ];
+  function cardUrl(n: number) { return research.pages.find((x: any) => x.id === cardOf(n).page_id).url; }
+  claude({links: ['https://closed.example/gov', good.url, blog.url], tasks: {'fact-check': [{notes: [], lines}, {notes: [], lines: []}]}});
+  const p = await job(id, 'facts', {lines: ids.slice(0, 7)}), line = (n: number) => p.view.lines.find((l: any) => l.id === ids[n]);
+  assert.equal(p.job.state, 'done', JSON.stringify(p.job.error));
+  assert.deepEqual([0, 1, 2, 3, 4, 5, 6].map((n) => [n, line(n).fact.verdict, line(n).ready]), [[0, 'right', false], [1, 'right', false], [2, 'unsure', false], [3, 'right', true], [4, 'unsure', false], [5, 'right', true], [6, 'unsure', false]]);
+  assert.equal((await app.call('POST', `/projects/${id}/lines/check`, {lines: ids.slice(0, 3)})).status, 409);
+
+  // 같은 구간의 앞 문장을 고치면 "이듬해"처럼 앞에 기댄 뒤 문장의 판정도 다시 본다. 직접 확인한 것은 풀리지 않는다
+  await ok('POST', `/projects/${id}/lines/${ids[3]}/check`);
+  const section = p.script.lines.find((l: any) => l.id === ids[3]).section_id, before = p.script.lines.find((l: any) => l.section_id === section && l.id < ids[3]!);
+  assert.ok(before, '앞에 문장이 있어야 한다');
+  const now = (await edit(id, (all) => all.map((l) => (l.id === before.id ? {...l, text: '앞의 이야기를 바꿨습니다.'} : l)))).body, view = now.view.lines.find((l: any) => l.id === ids[3]);
+  assert.deepEqual([view.fact, view.need], [null, null]);
 });
 
 test('대본: 직접 고친 문장은 AI의 답이 덮지 않는다', async () => {

@@ -3,8 +3,10 @@ import fs from 'node:fs';
 import path from 'node:path';
 import {after, before, test} from 'node:test';
 import type {Page} from 'playwright-core';
+import {ITEMS} from '../src/brief.ts';
 import {hasVoiceModel} from '../src/server/voice.ts';
 import {open} from './browser.ts';
+import {answerFor} from './fake-answers.ts';
 import {removeFolder, startApp, tempFolder} from './start-app.ts';
 
 /** 제작 화면을 주제부터 더빙까지 눌러 본다. claude와 웹은 가짜이고 음성은 진짜 모델이다 */
@@ -29,41 +31,137 @@ const tab = (name: string) => page.getByRole('tab', {name}).click();
 const line = (n: number) => page.getByRole('textbox', {name: `${n}번 문장`, exact: true});
 const header = (p: Page) => p.locator('header');
 
-test('주제: 추천, 다듬기, 적용과 되돌리기', async () => {
-  await page.goto(app.url);
-  await page.getByLabel('새 영상의 주제').fill('우주에 몰래 가져간 샌드위치');
-  await page.keyboard.press('Enter');
+const item = (name: string) => page.getByRole('region', {name, exact: true});
+/** 저장된 세부 항목이 바랄 때까지 */
+const saved = async (what: string, is: (brief: any) => boolean) => { for (const end = Date.now() + 10_000; ;) { const {project: {brief}} = await data(); if (brief && is(brief)) return brief; assert.ok(Date.now() < end, `${what}: ${JSON.stringify(brief)}`); await page.waitForTimeout(100); } };
+const part = (text: string) => page.getByText(text).first().waitFor();
+const TOPIC = '우주에 몰래 가져간 샌드위치';
+
+test('주제 추천: 빈칸으로 추천받고, 더 보고, 빼고, 다시 와도 남는다', async () => {
+  id = (await app.call('POST', '/projects', {topic: '', format: 'long'})).body.id;
+  await page.goto(`${app.url}/p/${id}/topic`);
   await ready('어떤 영상을 만들까요?');
-  id = /\/p\/([^/]+)/.exec(page.url())![1]!;
-  await page.getByLabel(/^상세 내용/).fill('작은 장난 하나가 규칙을 만든 이야기로 풀어 주세요.');
-  await button('추천 받기').click();
-  await ready('우주 음식은 왜 맛이 없었을까');
+  await look('topic-empty');
+  assert.equal(await button('이 주제로 정하기').isDisabled(), true);
+  await button('바다').click();
+  await button('음식').click();
+  claude({delay: 900});
+  await button('주제 추천받기').click();
+  await part('주제를 고르고 있습니다');
+  await look('topic-asking');
+  await ready('추천 주제 6개');
+  await page.getByText(/^자료 (많음|보통|적음), 약 [\d,]+개$/).nth(5).waitFor();
+  claude();
+  await part('바다, 음식 분야에서 골랐습니다');
   await look('topic-ideas');
-  await button(/^우주 음식은 왜/).click();
-  await page.waitForFunction(() => (document.querySelector('#topic') as HTMLTextAreaElement).value.startsWith('우주 음식'));
-  await button('되돌리기 Ctrl+Z').click();
-  await page.waitForFunction(() => (document.querySelector('#topic') as HTMLTextAreaElement).value === '우주에 몰래 가져간 샌드위치');
-  await button('AI와 다듬기').click();
-  await ready('AI와 주제 다듬기');
-  await button('적용').first().click();
-  await ready('적용함');
-  assert.equal(await page.getByLabel('주제', {exact: true}).inputValue(), '제미니 3호에 몰래 실린 샌드위치');
-  await button('건너뛰기').first().click();
-  await ready('건너뜀');
-  await look('topic-refine');
-  await button('처음 내용으로 되돌리기').click();
-  await page.waitForFunction(() => (document.querySelector('#topic') as HTMLTextAreaElement).value === '우주에 몰래 가져간 샌드위치');
-  await button('닫기').click();
+  const cards = page.getByRole('article'), names = () => cards.evaluateAll((all) => all.map((a) => a.getAttribute('aria-label')));
+  const first = await names();
+  await button(`${first[0]}, 이런 주제 더 보기`).click();
+  await ready('추천 주제 9개');
+  // 뺀 자리는 남은 여분이 채운다
+  await button(`${first[1]}, 관심 없음`).click();
+  await button(`${first[1]}, 관심 없음`).waitFor({state: 'detached'});
+  await ready('추천 주제 9개');
+  await page.keyboard.press('Control+z');
+  await ready('추천 주제 10개');
+  await button(`${first[1]}, 관심 없음`).click();
+  await button(`${first[1]}, 관심 없음`).waitFor({state: 'detached'});
+  await ready('추천 주제 10개');
+  const kept = await names();
+  await page.reload();
+  await ready('추천 주제 10개');
+  assert.deepEqual(await names(), kept);
+});
+
+test('주제 추천: 받지 못하면 까닭과 다시 요청이 나오고, 바빠서 못 센 것은 다시 확인한다', async () => {
+  claude({tasks: {ideas: ['BROKEN', 'BROKEN']}});
+  await button('다시 추천받기').click();
+  await button('다시 요청').waitFor({timeout: 30_000});
+  assert.ok(screen.wrong.splice(0).every((x) => x.includes('500')), '받지 못한 답의 500 말고는 오류가 없다');
+  await look('topic-failed');
+  claude();
+  fs.rmSync(path.join(app.data, 'cache'), {recursive: true, force: true});
+  fs.writeFileSync(path.join(dir, 'web.json'), JSON.stringify({busy: ['commons']}));
+  await button('다시 요청').click();
+  await ready('자료 확인 안 됨');
+  await look('topic-unknown');
+  fs.rmSync(path.join(dir, 'web.json'));
+  const again = page.getByRole('button', {name: /자료 다시 확인$/}), count = await again.count();
+  assert.ok(count > 0);
+  await again.first().click();
+  await page.waitForFunction((n) => document.querySelectorAll('button[aria-label$="자료 다시 확인"]').length < n, count);
+});
+
+test('세부 정하기: 채워진 추천을 고르고, 적고, 잠그고, 나머지만 다시 추천받는다', async () => {
+  await page.locator('#topic').fill(TOPIC);
+  await page.getByLabel(/^상세 내용/).fill('작은 장난 하나가 규칙을 만든 이야기로 풀어 주세요.');
+  claude({delay: 900});
+  await button('이 주제로 정하기').click();
+  await part('추천하고 있습니다');
+  await look('brief-asking');
+  await item('말투와 분위기').getByRole('radio').nth(2).waitFor();
+  claude();
+  await look('brief');
+  await item('관점').getByRole('radio').nth(1).click();
+  await saved('고른 관점', (b) => b.angle.value === b.angle.options[1] && !b.angle.locked);
+  await button('시작 질문 직접 적기').click();
+  await page.getByRole('textbox', {name: '시작 질문 직접 적기'}).fill('주머니에서 나온 샌드위치 두 개는 누구의 것이었을까?');
+  await page.keyboard.press('Enter');
+  await saved('직접 적은 것은 잠긴다', (b) => b.question.locked && b.question.by === 'user');
+  await button('다룰 부분 직접 추가').click();
+  await page.getByRole('textbox', {name: '다룰 부분 직접 추가'}).fill('버릴 글');
+  await page.keyboard.press('Escape');
+  await button('꺼내 먹은 순간 위로').click();
+  await button('발사 날 아침 빼기').click();
+  await saved('순서와 빼기', (b) => b.parts.value.join() === '꺼내 먹은 순간,샌드위치가 우주로 간 길,그 뒤에 생긴 규칙');
+  await page.keyboard.press('Control+z');
+  await saved('되돌리기', (b) => b.parts.value.length === 4);
+  await button('시청자 잠그기').click();
+  const before = await saved('시청자 잠금', (b) => b.viewer.locked);
+  assert.equal(await button('시청자 다시 추천').isDisabled(), true);
+  await button('잠그지 않은 항목 모두 다시 추천').click();
+  await part('잠그지 않은 항목을 모두 다시 추천했습니다');
+  const after = (await data()).project.brief;
+  assert.deepEqual([after.viewer, after.question], [before.viewer, before.question]);
+  assert.notDeepEqual(after.angle.options, before.angle.options);
+  await look('brief-locked');
+  await page.keyboard.press('Control+z');
+  await saved('추천도 되돌린다', (b) => b.angle.value === before.angle.value);
+  await page.getByLabel('말로 고치기').fill('시작 질문을 바꿔 줘');
+  await button('AI에게 요청').click();
+  await part('항목은 잠겨 있어 바꾸지 않았습니다');
+  await look('brief-told');
+  // 쓰던 글이 있는 채로 떠나도 남는다
+  await button('결말 직접 적기').click();
+  await page.getByRole('textbox', {name: '결말 직접 적기'}).fill('빈 주머니를 비추며 끝내기');
+  await button('다른 주제').click();
+  await saved('쓰던 결말', (b) => b.ending.value === '빈 주머니를 비추며 끝내기' && b.ending.locked);
+});
+
+test('주제를 바꾸면 옛 추천이라고 알리고, 되돌리면 알림이 없어진다', async () => {
+  await page.locator('#topic').fill('등대지기의 저녁 식탁');
+  await page.locator('#topic').blur();
+  for (const end = Date.now() + 10_000; !(await data()).view.stale.brief;) { assert.ok(Date.now() < end); await page.waitForTimeout(100); }
+  await page.goto(`${app.url}/p/${id}/brief`);
+  await ready('주제나 상세 내용이 바뀌었습니다');
+  await look('brief-stale');
+  await button('다른 주제').click();
+  await page.locator('#topic').fill(TOPIC);
   await button('참고할 글 추가').click();
   await look('topic-source');
   await page.getByLabel('직접 붙여넣기').fill('존 영은 발사 전에 스테이크와 달걀을 먹었다고 기록되어 있다.');
   await button('추가').click();
   await page.getByText(/^참고할 글 1개/).waitFor();
+  await button('세부 정하기 보기').click();
+  await item('시청자').waitFor();
+  assert.equal(await page.getByText('주제나 상세 내용이 바뀌었습니다').count(), 0);
 });
 
 test('조사: 도는 것을 보고, 새로 고쳐도 이어지고, 방향을 고르고, 더 찾는다', async () => {
-  claude({delay: 900});
-  await button('자료 조사 시작').click();
+  // 잠근 시작 질문이 자료와 어긋난다고 답하는 AI
+  const {project: {brief}} = await data(), answer = answerFor('brief', `<items>\n${JSON.stringify(ITEMS.filter((i) => !brief[i].locked))}\n</items>\n\n<materials>\n[]\n</materials>\n\n<locked>\n${JSON.stringify({question: brief.question.value})}\n</locked>`);
+  claude({delay: 900, tasks: {brief: [answer]}});
+  await button('이대로 자료 조사 시작').click();
   await ready('자료를 조사하고 있습니다');
   await page.reload();
   await ready('자료를 조사하고 있습니다');
@@ -71,6 +169,13 @@ test('조사: 도는 것을 보고, 새로 고쳐도 이어지고, 방향을 고
   await look('topic-wait');
   await button('이 방향으로 구성 만들기').waitFor();
   claude();
+  await ready('잠근 항목이 조사한 사실과 다릅니다');
+  assert.deepEqual((await data()).project.brief.question, brief.question);
+  await look('directions-conflict');
+  await button('세부 항목 수정').click();
+  await ready('조사한 사실과 다릅니다.');
+  await look('brief-conflict');
+  await button('이야기 방향 보기').click();
   await page.getByRole('radio', {name: /우주 비행사는 왜/}).click();
   await page.getByRole('heading', {level: 1, name: /우주 비행사는 왜/}).waitFor();
   await page.getByRole('radio', {name: /샌드위치 하나가/}).click();
@@ -94,7 +199,7 @@ test('조사: 도는 것을 보고, 새로 고쳐도 이어지고, 방향을 고
   await page.getByRole('link', {name: 'House hearing on Gemini 3'}).waitFor();
 });
 
-test('구성: 만들고, 고치고, 순서를 바꾸고, 되돌린다. 스타일', async () => {
+test('구성: 만들고, 고치고, 순서를 바꾸고, 되돌린다. 템플릿과 장면 길이', async () => {
   claude({delay: 900});
   await button('이 방향으로 구성 만들기').click();
   await page.getByText('자료에서 사실 정리').waitFor();
@@ -117,12 +222,16 @@ test('구성: 만들고, 고치고, 순서를 바꾸고, 되돌린다. 스타일
   await ready('이 구간만 AI가 다시 썼습니다');
   await page.getByRole('radio', {name: '우주로 몰래 간 샌드위치'}).click();
   await page.waitForFunction(() => document.querySelector('header b')!.textContent === '우주로 몰래 간 샌드위치');
-  await button('스타일 변경').click();
-  await page.getByRole('radio', {name: /역사 다큐/}).click();
-  await ready('역사 다큐 조절');
-  await look('topic-style');
-  await page.getByRole('radio', {name: /이야기 해설/}).click();
-  await button('스타일 적용').click();
+  // 템플릿과 장면 길이는 구성 화면에서 바로 고른다. 템플릿은 권하는 장면 길이도 함께 가져온다
+  const saved = async (yes: (p: any) => boolean) => { for (let i = 0; i < 200; i++) { if (yes(await data())) return; await page.waitForTimeout(40); } assert.fail('저장되지 않았다'); };
+  await page.getByRole('combobox', {name: '영상 템플릿'}).selectOption({label: '역사 다큐'});
+  await saved((p) => p.edit.template.id === 'hist' && p.edit.look.tone === 'warm');
+  await page.getByRole('group', {name: '장면 길이'}).getByRole('button', {name: '짧게'}).click();
+  await saved((p) => p.project.style.pace === 'fast');
+  await look('outline-look');
+  await page.getByRole('group', {name: '장면 길이'}).getByRole('button', {name: '보통'}).click();
+  await page.getByRole('combobox', {name: '영상 템플릿'}).selectOption({label: '이야기 해설'});
+  await saved((p) => p.edit.template.id === 'tale' && p.project.style.pace === 'mid');
   await page.getByRole('heading', {name: '구성', exact: true}).waitFor();
 });
 
@@ -181,12 +290,17 @@ test('대본: 받고, 고치고, 근거를 확인하고, AI 도움과 템플릿�
   await page.waitForFunction(() => !document.querySelector('aside')!.textContent!.includes('사용 중'));
   assert.equal((await data()).script.template, null);
 
-  for (let i = 0; i < 12 && await button(/^확인할 문장/).count(); i++) {
-    const left = (await data()).view.left.check;
-    await button(/^확인할 문장/).click();
-    await button('사실 확인 완료').click();
-    await page.waitForFunction((n) => !document.querySelector('header')!.textContent!.includes(`확인할 문장 ${n}개`), left);
-  }
+  await button(/^확인할 문장/).click();
+  await page.getByRole('dialog', {name: '사실 확인'}).waitFor();
+  await look('script-facts');
+  assert.equal(await button(/^모두 확인/).count(), 0, 'AI가 확인하기 전에는 한꺼번에 확인하지 못한다');
+  await button(/^AI로 근거 찾기 \d+개$/).click();
+  await button(/^모두 확인 \d+개$/).waitFor();
+  await look('script-facts-done');
+  assert.ok(await page.getByRole('table', {name: '근거와 맞는 문장'}).getByRole('link').count() > 0);
+  await button(/^모두 확인/).click();
+  await page.getByRole('dialog').waitFor({state: 'detached'});
+  assert.equal((await data()).view.left.check, 0);
   await button('더빙 목소리 선택').waitFor();
 });
 
@@ -225,9 +339,14 @@ test('자료가 모자랄 때와 대본 붙여넣기', async () => {
   fs.writeFileSync(path.join(dir, 'web.json'), '{"none": ["commons"]}');
   ({id} = (await app.call('POST', '/projects', {topic: '우리 동네 빵집의 첫 손님', format: 'long'})).body);
   await page.goto(`${app.url}/p/${id}/topic`);
-  await button('자료 조사 시작').click();
+  await button('이 주제로 정하기').click();
+  await button('이대로 자료 조사 시작').click();
   await ready('이 주제는 자료가 부족합니다');
   await look('topic-error');
+  await button('주제 추천받기').click();
+  await page.getByRole('article').nth(5).waitFor();
+  assert.match(fs.readFileSync(path.join(dir, 'calls.jsonl'), 'utf8').trim().split('\n').at(-1)!, /<missing>/);
+  await look('topic-error-ideas');
   await button('주제 수정').click();
   await button('대본 붙여넣기').click();
   await page.getByLabel('대본', {exact: true}).fill('첫 문장입니다. 둘째 문장입니다.\n\n그날 기온은 3.5도였습니다.');

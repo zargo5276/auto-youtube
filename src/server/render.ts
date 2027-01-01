@@ -52,7 +52,7 @@ export async function renderFilm(propsOf: (link: (file: string) => string) => Fi
     const composition = await selectComposition({serveUrl, id: 'film', inputProps, port: await freePort()});
     const part = out.replace(/\.mp4$/, '.part.mp4');
     await renderMedia({
-      serveUrl, composition, inputProps, port: await freePort(), codec: 'h264', crf: 20, colorSpace: 'bt709', audioCodec: 'aac', concurrency: 1, chromiumOptions: {gl: 'angle'}, outputLocation: part,
+      serveUrl, composition, inputProps, port: await freePort(), codec: 'h264', crf: 20, colorSpace: 'bt709', audioCodec: 'aac', concurrency: 1, chromiumOptions: {gl: process.platform === 'win32' ? 'angle' : 'swangle'}, outputLocation: part,
       cancelSignal, onBrowserLog: ({text}) => { if (text.startsWith(CAPTIONS_LOG)) captions = JSON.parse(text.slice(CAPTIONS_LOG.length)) as CaptionPart[]; if (text.startsWith(LAYOUT_LOG)) layout.push(JSON.parse(text.slice(LAYOUT_LOG.length)) as FrameLayout); },
       onProgress: ({progress}) => onProgress(progress),
     });

@@ -4,13 +4,18 @@ import path from 'node:path';
 import sherpa from 'sherpa-onnx-node';
 import {ff, normalize} from './ffmpeg.ts';
 import {AppError, DATA, editPart, patchProject, print, projectDir, readBefore, readPart, readProject, readSettings, sha256} from './files.ts';
-import {tell, whileWriting, type Work} from './jobs.ts';
+import {assertNoJob, busy, tell, whileWriting, type Work} from './jobs.ts';
 import {reviewScript, splitScenes} from './story.ts';
+import {assertReader, speakMine, talk, TRY, tryFile, voiceOf} from './my-voices.ts';
+import {readerName, type Reader} from '../models.ts';
+import type {Voice} from '../schema.ts';
+import type {ToSay} from './quote.ts';
 import {record} from './usage.ts';
-import {printScript, printVoice, readingOf, VOICE} from './view.ts';
+import {printRead, printScript, readingOf, VOICE} from './view.ts';
 
 const NAME = VOICE.model;
-const MODEL = path.join(DATA, 'models', NAME);
+/** 서버에서는 상자에 넣어 두어 볼륨을 쓰지 않는다 */
+const MODEL = path.join(process.env.MODELS_DIR ? path.resolve(process.env.MODELS_DIR) : path.join(DATA, 'models'), NAME);
 const SETTING = {speed: VOICE.speed, numSteps: VOICE.numSteps};
 /** 앞뒤의 조용한 부분은 이만큼만 남긴다(초). 구절 사이의 쉼은 편집표가 정한다 */
 const EDGE = VOICE.edge, QUIET = 0.01;
@@ -77,7 +82,7 @@ function inTurn<T>(work: () => Promise<T>): Promise<T> {
 
 const noModel = () => new AppError('not_ready', '음성 모델이 없습니다', 'data\\models 폴더에 음성 모델을 넣은 뒤 다시 시도해 주세요.');
 /**
- * 글을 소리 파일로 만든다. 음성 서비스를 바꿔 끼울 자리는 이 함수 하나다.
+ * 글을 이 PC의 기본 목소리로 읽어 소리 파일로 만든다. 음성 서비스를 바꿔 끼우는 자리는 아래의 readBy다.
  * 만드는 동안 서버가 다른 요청에 답할 수 있게 비동기로 부른다.
  */
 const read = (text: string, speaker: number, file: string, signal?: AbortSignal) => inTurn(async () => {
@@ -87,13 +92,25 @@ const read = (text: string, speaker: number, file: string, signal?: AbortSignal)
   const model = await opened.catch((e: unknown) => { opened = null; throw e; }), generationConfig = new sherpa.GenerationConfig({sid: speaker, ...SETTING, extra: {lang: 'ko'}});
   const {samples, sampleRate} = await model.generateAsync({text, generationConfig, onProgress: () => !signal?.aborted});
   signal?.throwIfAborted();
+  return keep(samples, sampleRate, file);
+});
+/** 앞뒤의 조용한 부분을 자르고 저장한다. 길이(초)를 돌려준다 */
+function keep(samples: Float32Array, sampleRate: number, file: string) {
   const sound = trim(samples, sampleRate);
   // 읽는 사이에 영상 폴더가 옮겨졌으면 되살리지 않고 여기서 멈춘다
   if (!fs.existsSync(path.dirname(file))) fs.mkdirSync(path.dirname(file));
   sherpa.writeWave(`${file}.part`, {samples: sound, sampleRate});
   fs.renameSync(`${file}.part`, file);
   return sound.length / sampleRate;
-});
+}
+/** 고른 목소리로 읽는다. 속도와 높낮이는 받은 뒤에 이 PC에서 맞추므로(tune) 어느 회사의 음성에도 같게 듣는다 */
+async function readBy(text: string, {speaker, mine}: Voice, file: string, project: string, signal?: AbortSignal) {
+  if (!mine) return read(text, speaker, file, signal);
+  const {samples, rate} = await speakMine(text, mine, {project, task: 'dub', signal: signal ?? new AbortController().signal});
+  return keep(samples, rate, file);
+}
+/** 돈을 쓰기 전에 본다 */
+function assertVoice({mine}: Voice) { if (mine) assertReader(mine.id, mine); else if (!hasVoiceModel()) throw noModel(); }
 
 const folderOf = (id: string) => path.join(projectDir(id), 'voice');
 
@@ -115,14 +132,15 @@ async function tune(id: string, take: {id: string; file: string; seconds: number
 async function readLine(id: string, lineId: string, signal?: AbortSignal) {
   const {voice} = readProject(id), line = readPart(id, 'script').lines.find((l) => l.id === lineId);
   if (!line) throw new AppError('not_found', '없는 문장입니다', '화면을 새로 고쳐 주세요.');
-  const text = readingOf(line, readSettings().readings), from = printVoice(text, voice.speaker), old = readPart(id, 'voice').lines.find((v) => v.line_id === lineId), kept = old?.takes.filter((t) => t.from === from) ?? [];
+  const text = readingOf(line, readSettings().readings), from = printRead(text, voice), old = readPart(id, 'voice').lines.find((v) => v.line_id === lineId), kept = old?.takes.filter((t) => t.from === from) ?? [];
   if (kept.length >= 3) throw new AppError('bad_input', '음성은 문장마다 3개까지 만들 수 있습니다', '만든 음성 가운데 하나를 골라 주세요.');
   const takeId = `${lineId}-${randomBytes(4).toString('hex')}`, file = `${takeId}.wav`, started = Date.now();
-  const seconds = await read(text, voice.speaker, path.join(folderOf(id), file), signal).catch((e: unknown) => {
+  const seconds = await readBy(text, voice, path.join(folderOf(id), file), id, signal).catch((e: unknown) => {
     if (!(e instanceof Silent)) throw e;
-    throw new AppError('bad_input', `${lineId}번 문장에서 소리가 나오지 않았습니다`, '문장을 고치거나, 더빙에서 발음을 적어 주세요.');
+    throw new AppError('bad_input', '소리가 없는 음성이 나왔습니다', `${voice.mine ? '요금은 나갔습니다. ' : ''}문장을 고치거나, 더빙에서 발음을 적어 주세요.`);
   }), take = {id: takeId, file, seconds, from, made: new Date().toISOString()};
-  record({project: id, tool: 'voice', task: 'dub', role: null, ok: true, count: 1, chars: text.length, seconds, took: (Date.now() - started) / 1000});
+  // 회사가 읽은 것은 그쪽에서 센다
+  if (!voice.mine) record({project: id, tool: 'voice', task: 'dub', role: null, ok: true, count: 1, chars: text.length, seconds, took: (Date.now() - started) / 1000});
   const out = await tune(id, take, readProject(id).voice);
   editPart(id, 'voice', ({lines}) => {
     // 읽는 사이에 같은 문장을 또 읽었을 수 있다
@@ -131,8 +149,31 @@ async function readLine(id: string, lineId: string, signal?: AbortSignal) {
   });
 }
 
+/** 이 문장의 지금 글을 지금 목소리로 읽은 음성이 있는가 */
+function isRead(id: string, lineId: string) {
+  const line = readPart(id, 'script').lines.find((l) => l.id === lineId), v = readPart(id, 'voice').lines.find((x) => x.line_id === lineId);
+  return !line || (v !== undefined && v.takes.find((t) => t.id === v.take)?.from === printRead(readingOf(line, readSettings().readings), readProject(id).voice));
+}
+/** 회사가 읽을 양. lineId가 없으면 아직 읽지 않은 문장 전부다. 기본 목소리거나 읽을 문장이 없으면 돈이 들지 않아 null이다 */
+export function toSay(id: string, lineId?: string): ToSay | null {
+  const {voice} = readProject(id);
+  if (!voice.mine) return null;
+  const {readings} = readSettings(), texts = readPart(id, 'script').lines.filter((l) => (lineId ? l.id === lineId : !isRead(id, l.id))).map((l) => readingOf(l, readings));
+  if (!texts.length) return null;
+  assertVoice(voice);
+  return {maker: voice.mine.maker, model: voice.mine.model, lines: texts.length, chars: texts.reduce((n, t) => n + t.length, 0)};
+}
+
+/** 지금 하나씩 읽고 있는 문장. 읽는 사이에 전체 더빙이나 같은 문장을 또 시작하면 요금이 두 번 나간다 */
+const reading = new Set<string>();
+export function assertNotReading(id: string, lineId?: string) {
+  assertNoJob(id);
+  if (lineId ? reading.has(`${id} ${lineId}`) : [...reading].some((x) => x.startsWith(`${id} `))) throw busy();
+}
 export async function retake(id: string, lineId: string) {
-  await whileWriting(id, () => readLine(id, lineId));
+  assertNotReading(id, lineId);
+  reading.add(`${id} ${lineId}`);
+  try { await whileWriting(id, () => readLine(id, lineId)); } finally { reading.delete(`${id} ${lineId}`); }
   tell(id);
 }
 
@@ -158,22 +199,25 @@ export const retune = (id: string) => whileWriting(id, async () => {
 /** 전체 더빙. 바뀐 문장만 검토하고, 나누고, 읽는다 */
 export async function runDub(work: Work) {
   const {project: id, signal} = work, confirmed = readProject(id).confirmed;
-  // Claude를 쓰기 전에 본다
-  if (!hasVoiceModel()) throw noModel();
+  // AI를 쓰기 전에 본다. 읽을 문장이 없으면 목소리를 지웠거나 키가 없어도 된다
+  if (readPart(id, 'script').lines.some((l) => !isRead(id, l.id))) assertVoice(readProject(id).voice);
   if (confirmed.script?.from !== printScript(readPart(id, 'script').lines)) throw new AppError('not_ready', '대본을 확정하지 않았습니다', '남은 문장을 확인한 뒤 다시 시작해 주세요.');
   if (await reviewScript(work)) {
     patchProject(id, {confirmed: {...readProject(id).confirmed, script: null}});
     throw new AppError('not_ready', '검토에서 수정할 문장을 찾아 더빙을 멈췄습니다', '표시한 문장을 고치거나 그대로 사용을 누른 뒤 다시 시작해 주세요.');
   }
   await splitScenes(work);
-  const {lines} = readPart(id, 'script'), isRead = (lineId: string) => {
-    const line = readPart(id, 'script').lines.find((l) => l.id === lineId), v = readPart(id, 'voice').lines.find((x) => x.line_id === lineId);
-    return !line || (v !== undefined && v.takes.find((t) => t.id === v.take)?.from === printVoice(readingOf(line, readSettings().readings), readProject(id).voice.speaker));
-  };
+  const {lines} = readPart(id, 'script');
+  let made = 0;
   for (const [i, line] of lines.entries()) {
     signal.throwIfAborted();
     work.step('더빙', i, lines.length);
-    if (!isRead(line.id)) await readLine(id, line.id, signal);
+    if (isRead(id, line.id)) continue;
+    await readLine(id, line.id, signal).catch((e: unknown) => {
+      if (!(e instanceof AppError)) throw e;
+      throw new AppError(e.code, `${i + 1}번 문장에서 멈췄습니다. ${e.message}`, `${e.next}${made ? ` 앞에서 만든 음성 ${made}개는 저장되어 있고, 다시 시작하면 남은 문장만 읽습니다.` : ''}`, e.resetsAt);
+    });
+    made++;
   }
   work.step('더빙', lines.length, lines.length);
   await retune(id);
@@ -194,6 +238,15 @@ export async function sample(speaker: number) {
   if (!fs.existsSync(file)) await read('안녕하세요. 이 목소리로 대본을 처음부터 끝까지 읽어 드립니다.', speaker, file);
   return file;
 }
+
+/** 만든 내 목소리를 한 문장으로 들어 본다. 요금은 app.ts가 먼저 묻는다 */
+export const tryMine = (id: string, reader: Reader, signal: AbortSignal) => talk(id, async () => {
+  const file = tryFile(id, reader), {samples, rate} = await speakMine(TRY, {id, ...reader}, {project: null, task: 'try', signal});
+  // 읽는 사이에 폴더를 직접 지웠으면 되살리지 않는다
+  voiceOf(id);
+  try { keep(samples, rate, file); } catch (e) { if (e instanceof Silent) throw new AppError('broken', `${readerName(reader)}에서 소리가 없는 음성을 받았습니다`, '요금은 나갔습니다. 잠시 뒤 다시 시도해 주세요.'); throw e; }
+});
+export const sayTry = (id: string, reader: Reader): ToSay => { assertReader(id, reader); return {...reader, lines: 1, chars: TRY.length}; };
 
 const PER_SECOND = 20, waves = new Map<string, number[]>();
 /** 타임라인에 그릴 문장마다의 소리 크기. 파일 이름이 같으면 내용도 같다 */

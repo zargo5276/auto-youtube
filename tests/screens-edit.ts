@@ -129,7 +129,7 @@ test('고쳐야 함 10: 작업실이 꺼져 중단된 일이 영상 안에서 �
 test('고쳐야 함 11: 확인하면 다음 문장으로 넘어가고, 단축키로도 된다', async () => {
   const id = await scripted(), count = (await get(id)).view.left.check;
   assert.ok(count > 3);
-  await button(/^확인할 문장/).click();
+  await button('사실 확인').first().click();
   await button('사실 확인 완료').click();
   await until(async () => (await get(id)).view.left.check === count - 1, '하나 확인');
   for (let left = count - 1; left > 0; left--) {
@@ -138,6 +138,26 @@ test('고쳐야 함 11: 확인하면 다음 문장으로 넘어가고, 단축키
     await until(async () => (await get(id)).view.left.check === left - 1, `남은 ${left}개`);
   }
   await page.getByText(/^사실 확인을 마쳤습니다/).waitFor();
+});
+
+test('사실 확인 목록: 다르다고 한 문장은 위에 모이고 모두 확인에서 빠진다. 제안대로 고치거나 하나씩 확인한다', async () => {
+  const id = await scripted(), p = await get(id), ids = p.view.lines.filter((l: any) => l.need).map((l: any) => l.id) as string[], card = p.research.materials.find((m: any) => p.script.lines.find((l: any) => l.id === ids[0]).source_ids.includes(m.id)), url = p.research.pages.find((x: any) => x.id === card.page_id).url;
+  const answer = (at: number, verdict: string, sources: object[], fix: string | null = null) => ({id: ids[at], verdict, reason: `까닭 ${at}`, fix, sources}), source = {url, title: '기록', publisher: '어느 블로그', kind: 'other', quote: card.quote, quote_ko: null};
+  claude({tasks: {'fact-check': [{notes: [], lines: ids.map((_, i) => (i === 0 ? answer(0, 'wrong', [source], '제안대로 고친 문장입니다.') : i === 1 ? answer(1, 'unsure', []) : answer(i, 'right', [i === 2 ? source : {...source, publisher: '항공우주국', kind: 'public'}])))}]}});
+  await button(/^확인할 문장/).click();
+  await button(/^AI로 근거 찾기/).click();
+  await button(`모두 확인 ${ids.length - 3}개`).waitFor();
+  const top = page.getByRole('table', {name: '직접 확인할 문장'});
+  assert.equal(await top.locator('tbody tr').count(), 3);
+  await top.getByText('확인 못 함', {exact: true}).waitFor();
+  assert.ok(await page.getByText('공신력 낮음').count() > 0);
+  await screen.look('script-facts-problem');
+  await button(`모두 확인 ${ids.length - 3}개`).click();
+  await until(async () => (await get(id)).view.left.check === 3, '맞는 문장만 확인');
+  await button('제안대로 수정').click();
+  await until(async () => (await texts(id)).includes('제안대로 고친 문장입니다.'), '제안대로 수정');
+  for (let left = (await get(id)).view.left.check; left > 0; left--) { await top.getByRole('button', {name: '확인 완료'}).first().click(); await until(async () => (await get(id)).view.left.check === left - 1, '하나씩 확인'); }
+  await page.getByRole('dialog').waitFor({state: 'detached'});
 });
 
 test('고치면 좋음 3: 지운 문장의 번호를 다시 쓰지 않는다', async () => {

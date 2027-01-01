@@ -2,60 +2,102 @@ import {useQuery} from '@tanstack/react-query';
 import {memo, useEffect, useMemo, useRef, useState, type KeyboardEvent, type PointerEvent} from 'react';
 import type {FilmProps} from '../video/Film.tsx';
 import {FPS} from '../video/input.ts';
-import {measureWith} from '../video/measure.ts';
+import {isOwn, LIMITS} from '../look.ts';
+import {effectName} from '../sound.ts';
+import {hintsOf} from '../video/sound.ts';
+import {measureOf} from '../video/overlap.ts';
+import {shiftText} from '../video/rows.ts';
 import {captionsOf, type CaptionPart} from '../video/timeline.ts';
 import {read, server} from './api.ts';
 import {groupsOf, mediaOf} from './board.tsx';
 import css from './frame.module.css';
 import type {Control, Draft} from './player.tsx';
+import {plannedText} from './parts.tsx';
 import {useCurrent} from './project.tsx';
 import {clock, cx, Icon, ui} from './ui.tsx';
 
-/** 편집과 미리보기의 타임라인: 장면, 자막, 음성, 지금 자리. 경계를 끌거나 방향키로 옮긴다 */
+/** 자료가 생긴 뒤의 타임라인: 장면, 자막, 음성, 지금 자리. 눈금이나 빈 곳을 누르거나 끌면 그 시각으로 가고, 장면 칸은 짧게 누르면 고르고 끌면 시각을 옮긴다 */
 
 type Scenes = FilmProps['timeline']['scenes'];
 /** 장면이 이보다 많으면 칸을 좁히지 않고 옆으로 넘긴다 */
 const MANY = 40, NARROW = 46;
 const SHORT = 0.8;
+/** 이만큼(px) 움직이면 누른 것이 아니라 끄는 것이다 */
+const DRAG = 4;
 
-export function FilmStrip({props, control, at, full, dark, still, fonts = false, onPick, onDraft, onCommit}: {
-  props: FilmProps; control: Control; /** 고른 장면 */ at?: string; /** 자막과 음성, 경계까지 보인다 */ full?: boolean; dark?: boolean; /** 재생할 화면이 없다 */ still?: boolean; fonts?: boolean; onPick: (id: string) => void;
-  onDraft?: (draft: Draft) => void; onCommit?: (change: NonNullable<Draft>) => void;
+export function FilmStrip({props, control, at, full, sound, dark, still, fonts = false, onPick, onScrub, onDraft, onCommit, range = null}: {
+  props: FilmProps; control: Control; /** 고른 장면 */ at?: string; /** 자막과 음성, 경계까지 보인다 */ full?: boolean; /** 음악과 효과음을 누를 때. 있으면 소리가 없어도 두 줄을 보인다 */ sound?: (scene: string | null) => void; dark?: boolean; /** 재생할 화면이 없다 */ still?: boolean; fonts?: boolean; onPick: (id: string) => void; /** 시각을 옮기기 시작할 때 */ onScrub?: () => void;
+  onDraft?: (draft: Draft) => void; onCommit?: (change: NonNullable<Draft>) => void; /** 이 구간만 밝게 두고 나머지는 어둡게 덮는다(초) */ range?: {start: number; end: number} | null;
 }) {
-  const {data} = useCurrent(), {scenes, frames} = props.timeline, total = frames / FPS, many = scenes.length > MANY, track = useRef<HTMLDivElement>(null);
-  const captions = useMemo(() => (full && fonts ? captionsOf(props.timeline, props.channel.caption, measureWith(props.channel.font.family, props.channel.font.weight)) : []), [full, fonts, props.timeline, props.channel]);
+  const {data} = useCurrent(), {scenes, frames} = props.timeline, total = frames / FPS, many = scenes.length > MANY, track = useRef<HTMLDivElement>(null), [scrubbing, setScrubbing] = useState(false), dragged = useRef(false);
+  const heard = full && (sound !== undefined || (props.sounds?.length ?? 0) > 0);
+  const captions = useMemo(() => (full && fonts ? captionsOf(props.timeline, props.channel.caption, measureOf(props.channel.caption)) : []), [full, fonts, props.timeline, props.channel]);
   const left = (seconds: number) => `${(seconds / total) * 100}%`, wide = (seconds: number) => `calc(${(seconds / total) * 100}% - 2px)`;
   useEffect(() => { if (many && at) track.current?.querySelector('[aria-current=true]')?.scrollIntoView({inline: 'center', block: 'nearest'}); }, [at, many]);
+  // 장면이 많아 옆으로 넘기는 타임라인은 재생 위치를 따라간다. 재생 중에 손으로 다른 곳을 보고 있으면 끌고 오지 않는다
+  const {watch, playing} = control, width = scenes.length * NARROW, before = useRef<number | null>(null);
+  useEffect(() => {
+    if (!many) return;
+    const outer = track.current!, pad = outer.firstElementChild!.getBoundingClientRect().left - outer.getBoundingClientRect().left + outer.scrollLeft;
+    let first = true;
+    const off = watch((at) => {
+      const box = track.current, x = pad + (at / total) * width, was = before.current;
+      before.current = x;
+      // 처음 이을 때 오는 것은 옮긴 것이 아니다. 재생을 누른 때에는 보이는 곳으로 온다
+      const moved = !first || playing;
+      if (!box || !moved) return;
+      const {scrollLeft: left, clientWidth: view} = box, sees = (n: number) => n >= left && n <= left + view, step = was === null ? Infinity : Math.abs(x - was);
+      if (sees(x) || (playing && !first && step < NARROW && !sees(was!))) return;
+      box.scrollLeft = playing ? x - 40 : x < left ? x - 8 : x - view + 8;
+    });
+    first = false;
+    return off;
+  }, [many, watch, playing, total, width]);
+  const scrub = (e: PointerEvent<HTMLDivElement>) => {
+    if (still || e.button !== 0) return;
+    const box = e.currentTarget, from = e.clientX, playing = control.playing, onCell = (e.target as Element).closest('button') !== null;
+    let moving = false;
+    dragged.current = false;
+    const seek = (x: number) => { const {left, width} = box.getBoundingClientRect(); control.seek(Math.min(1, Math.max(0, (x - left) / width)) * total); };
+    const begin = () => { moving = dragged.current = true; box.setPointerCapture(e.pointerId); control.pause(); setScrubbing(true); onScrub?.(); };
+    const move = (m: globalThis.PointerEvent) => { if (!moving && Math.abs(m.clientX - from) < DRAG) return; if (!moving) begin(); seek(m.clientX); };
+    const end = () => { removeEventListener('pointermove', move); removeEventListener('pointerup', end); removeEventListener('pointercancel', end); setScrubbing(false); /* 끝까지 끌었으면 멈춰 둔다. 끝에서 재생하면 처음부터 다시 나온다 */ if (moving && playing && control.now() < total - 1.5 / FPS) control.toggle(); };
+    addEventListener('pointermove', move); addEventListener('pointerup', end); addEventListener('pointercancel', end);
+    if (!onCell) { begin(); seek(from); }
+  };
   return (
-    <div className={cx(css.bar, full && css.full, dark && css.dark)}>
-      <div className={css.player}><button type="button" className={css.play} aria-label={control.playing ? '일시 정지' : '재생'} title={still ? undefined : 'Space'} disabled={still} onClick={control.toggle}><Icon name={control.playing ? 'pause' : 'play'} /></button><span><Now control={control} /><span className={ui.s}> / {clock(total)}</span></span></div>
-      <div ref={track} className={cx(css.track, many && css.wide)}><div className={css.inside} style={many ? {width: scenes.length * NARROW} : undefined}>
+    <div className={cx(css.bar, full && css.full, heard && css.heard, dark && css.dark)}>
+      <div className={css.player}><button type="button" className={css.play} aria-label={control.playing ? '일시 정지' : '재생'} title={still ? undefined : 'Space'} disabled={still} onClick={control.toggle}><Icon name={control.playing ? 'pause' : 'play'} /></button><span><Now control={control} /><span className={ui.s}> / {data.view.guess && '약 '}{clock(total)}</span></span></div>
+      <div ref={track} className={cx(css.track, many && css.wide)}><div className={cx(css.inside, !still && css.scrub)} onPointerDown={scrub} onClickCapture={(e) => { if (dragged.current) { dragged.current = false; e.stopPropagation(); } }} style={many ? {width} : undefined}>
         <div className={css.sections}>{groupsOf(data).map((g) => <span key={g.key} style={{left: left(g.start), width: left(g.seconds)}}><b>{clock(g.start)}</b> {g.name}</span>)}</div>
-        <Cells {...{scenes, at, left, wide, onPick}} />
+        <Cells {...{scenes, at, left, wide, onPick}} own={full} />
         {full && <Captions {...{captions, scenes, at, left, wide}} />}
         {full && <Wave total={total} />}
+        {heard && <Heard {...{props, total, left, onPick: sound}} />}
         {full && onDraft && onCommit && <Edges {...{scenes, total, track, onDraft, onCommit}} />}
-        <Head control={control} total={total} />
+        {range && <><i className={css.outside} style={{left: 0, width: left(range.start)}} /><i className={css.outside} style={{left: left(range.end), right: 0}} /></>}
+        <Head {...{control, total, still, scrubbing}} onMove={onScrub} />
       </div></div>
     </div>
   );
 }
 
 type Place = {left: (seconds: number) => string; wide: (seconds: number) => string};
-function Cells({scenes, at, left, wide, onPick}: Place & {scenes: Scenes; at?: string; onPick: (id: string) => void}) {
-  const {id, data} = useCurrent();
+function Cells({scenes, at, left, wide, onPick, own}: Place & {/** 모양을 따로 정한 장면에 점을 찍는다 */ own?: boolean; scenes: Scenes; at?: string; onPick: (id: string) => void}) {
+  const {id, data, running} = useCurrent();
   return <div className={css.clips}>{data.view.board.map((row, i) => {
-    const {picked} = mediaOf(data, row), s = scenes[i];
+    const {scene, picked, near} = mediaOf(data, row), s = scenes[i], shown = picked ?? (row.searched || running === 'find' ? undefined : near);
     if (!s) return null;
+    const text = shown?.thumb ? null : row.old ? ['자료', '다시 찾기'] : row.searched ? null : running === 'find' ? null : plannedText(scene?.draw?.kind, scene?.media === 'clip');
     return (
-      <button key={row.id} type="button" className={cx(picked?.thumb ? css.image : css.empty, row.why !== null && css.flag, row.why !== null && !picked && css.bad)} style={{left: left(s.from / FPS), width: wide(s.frames / FPS)}} aria-current={row.id === at} aria-label={`${i + 1}번 장면, ${clock(s.from / FPS)}`} title={row.text} onClick={() => onPick(row.id)}>
-        {picked?.thumb && <img src={`/api/media/${id}/thumb/${picked.id}`} alt="" loading="lazy" />}{s.enter && <i className={css.enter}><Icon name="swap" /></i>}
+      <button key={row.id} type="button" className={cx(shown?.thumb ? css.image : row.old || row.searched ? css.empty : running === 'find' && css.waiting, !picked && shown && css.near, (row.why !== null || row.old) && css.flag, row.why !== null && !picked && css.bad)} style={{left: left(s.from / FPS), width: wide(s.frames / FPS)}} aria-current={row.id === at} aria-label={`${i + 1}번 장면, ${clock(s.from / FPS)}${row.old ? ', 자료 다시 찾기 필요' : row.why === null ? '' : picked ? ', 확인 필요' : ', 자료 없음'}${own && scene && isOwn(scene) ? ', 따로 정한 모양 있음' : ''}`} title={row.old ? `${row.text}\n대사를 바꿔 자료를 다시 찾아야 합니다` : !picked && shown ? `${row.text}\n조사하면서 찾은 그림. 아직 고르지 않았습니다` : row.text} onClick={() => onPick(row.id)}>
+        {shown?.thumb && <img src={`/api/media/${id}/thumb/${shown.id}`} alt="" loading="lazy" draggable={false} />}{text && <span>{text[0]}<br />{text[1]}</span>}{(row.why !== null || row.old) && <i className={css.mark}><Icon name={row.why !== null && !picked ? 'warn' : 'flag'} /></i>}{own && scene && isOwn(scene) && <i className={css.own} title="따로 정한 장면" />}{s.enter && <i className={css.enter}><Icon name="swap" /></i>}
       </button>
     );
   })}</div>;
 }
 const Captions = ({captions, scenes, at, left, wide}: Place & {captions: CaptionPart[]; scenes: Scenes; at?: string}) => (
-  <div className={css.captions}>{captions.map((c) => <span key={c.id} className={at && scenes.some((s) => s.id === at && c.id.startsWith(`${s.id}-`)) ? css.on : undefined} style={{left: left(c.from / FPS), width: wide(c.frames / FPS)}}>{c.lines.join(' ')}</span>)}</div>
+  <div className={css.captions}>{captions.map((c) => <span key={c.id} className={at && c.scene === at ? css.on : undefined} style={{left: left(c.from / FPS), width: wide(c.frames / FPS)}}>{scenes.find((s) => s.id === c.scene)?.look?.hidden ? '숨김' : c.lines.join(' ')}</span>)}</div>
 );
 
 /** 음성의 소리 크기. 문장마다 재서 시각에 맞춰 놓는다 */
@@ -65,6 +107,27 @@ const Wave = memo(({total}: {total: number}) => {
   return <svg className={css.wave} viewBox="0 0 1000 100" preserveAspectRatio="none" aria-hidden="true"><path d={path} vectorEffect="non-scaling-stroke" /></svg>;
 });
 
+/** 음악은 크기 곡선으로, 효과음은 나는 자리에 이름으로 보인다 */
+function Heard({props: {sounds = [], timeline, orientation: _}, total, left, onPick}: Pick<Place, 'left'> & {props: FilmProps; total: number; onPick?: (scene: string | null) => void}) {
+  const {data} = useCurrent(), music = useMemo(() => sounds.filter((p) => p.kind === 'music'), [sounds]), hits = sounds.filter((p) => p.kind === 'effect'), hints = useMemo(() => (onPick && !hits.length ? hintsOf({timeline, media: data.media, script: data.script}, LIMITS.perMinute).length : 0), [onPick, hits.length, timeline, data.media, data.script]);
+  /** 긴 쉼에서 올라온 크기가 줄의 끝에 닿는다 */
+  const shapes = useMemo(() => music.map((p) => { const n = Math.min(160, Math.max(12, Math.ceil(p.frames / 15))); return Array.from({length: n + 1}, (_, i) => { const f = (p.frames * i) / n; return `${(((p.from + f) / FPS / total) * 1000).toFixed(2)},${(22 - 20 * Math.min(1, p.gain(f) / p.level / 2)).toFixed(1)}`; }).join(' '); }), [music, total]);
+  const name = (id: string) => data.sounds.find((s) => s.id === id)?.title ?? '', starts = music.filter((p, i) => music[i - 1]?.sound !== p.sound || music[i - 1]!.from + music[i - 1]!.frames < p.from), Tag = onPick ? 'button' : 'span';
+  return (
+    <>
+      <div className={css.music}>
+        <svg viewBox="0 0 1000 22" preserveAspectRatio="none" aria-hidden="true">{shapes.map((d, i) => <polygon key={music[i]!.key} points={`${d.split(',')[0]},22 ${d} ${d.slice(d.lastIndexOf(' ') + 1).split(',')[0]},22`} />)}</svg>
+        {starts.map((p) => <Tag key={p.key} {...(onPick && {type: 'button', onClick: () => onPick(null)})} style={{left: left(p.from / FPS)}}>{name(p.sound)}</Tag>)}
+        {!music.length && <Tag {...(onPick && {type: 'button', onClick: () => onPick(null)})} className={css.none}>{onPick ? '음악 없음. 눌러서 넣기' : '음악 없음'}</Tag>}
+      </div>
+      <div className={css.effects}>
+        {hits.map((p) => { const at = p.from / FPS, scene = p.key.replace(/-(start|reveal)$/, ''), text = effectName(data.sounds, p.sound); return <Tag key={p.key} {...(onPick && {type: 'button', onClick: () => onPick(scene)})} title={`${clock(at)} ${text}`} style={{left: left(at)}}>{text}</Tag>; })}
+        {!hits.length && <Tag {...(onPick && {type: 'button', onClick: () => onPick(null)})} className={css.none}>{hints ? `효과음 없음. 제안 ${hints}개 보기` : '효과음 없음'}</Tag>}
+      </div>
+    </>
+  );
+}
+
 /* ───────── 지금 자리: 화면을 다시 그리지 않고 표시만 옮긴다 ───────── */
 
 function Now({control: {watch}}: {control: Control}) {
@@ -72,11 +135,31 @@ function Now({control: {watch}}: {control: Control}) {
   useEffect(() => watch((at) => { const text = clock(at); if (ref.current && ref.current.textContent !== text) ref.current.textContent = text; }), [watch]);
   return <b ref={ref}>0:00</b>;
 }
-function Head({control: {watch}, total}: {control: Control; total: number}) {
-  const ref = useRef<HTMLElement>(null);
-  useEffect(() => watch((at) => { if (ref.current) ref.current.style.left = `${Math.min(100, (at / total) * 100)}%`; }), [watch, total]);
-  return <i ref={ref} className={css.head} />;
+/** 재생 위치. 방향키는 1초, Shift와 함께면 5초, Home과 End는 처음과 끝이다 */
+function Head({control, total, still, scrubbing, onMove}: {control: Control; total: number; still?: boolean; scrubbing: boolean; onMove?: () => void}) {
+  const {watch} = control, ref = useRef<HTMLElement>(null), tip = useRef<HTMLSpanElement>(null);
+  useEffect(() => watch((at) => {
+    const head = ref.current, now = String(Math.round(at));
+    if (!head) return;
+    head.style.left = `${Math.min(100, (at / total) * 100)}%`;
+    if (tip.current) tip.current.textContent = tenths(at);
+    if (head.ariaValueNow === now) return;
+    head.ariaValueNow = now;
+    head.ariaValueText = `${clock(at)}, 전체 ${clock(total)}`;
+  }), [watch, total, scrubbing]);
+  if (still) return <i ref={ref} className={css.head} />;
+  const key = (e: KeyboardEvent) => {
+    const by = {ArrowLeft: -1, ArrowDown: -1, ArrowRight: 1, ArrowUp: 1, PageDown: -5, PageUp: 5}[e.key], to = by ? control.now() + by * (e.shiftKey ? 5 : 1) : {Home: 0, End: total}[e.key];
+    if (to === undefined && e.key !== ' ') return;
+    e.preventDefault();
+    if (to === undefined) return control.toggle();
+    onMove?.();
+    control.seek(Math.min(total, Math.max(0, to)));
+  };
+  return <i ref={ref} className={css.head} role="slider" tabIndex={0} aria-label="재생 위치" aria-valuemin={0} aria-valuemax={Math.round(total)} onKeyDown={key}>{scrubbing && <span ref={tip} className={css.tip} />}</i>;
 }
+/** 끄는 동안 보이는 시각. 0.1초까지 */
+const tenths = (at: number) => `${clock(Math.floor(at))}.${Math.floor((at % 1) * 10)}`;
 
 /* ───────── 경계 ───────── */
 
@@ -94,7 +177,6 @@ function edgeOf(scenes: Scenes, i: number) {
   const stops = [...wordsOf(before), ...wordsOf(s)].filter(({at}) => at >= low - 0.001 && at <= high + 0.001);
   return {said, low: Math.min(low, high), high: Math.max(low, high), stops, now: s.from / FPS};
 }
-export const shiftText = (shift: number) => (Math.abs(shift) < 0.005 ? '대사와 동시에' : `대사보다 ${Math.abs(shift).toFixed(2).replace(/0$/, '')}초 ${shift < 0 ? '먼저' : '늦게'}`);
 /** 0.1초씩 옮긴 값 */
 export function nudge(scenes: Scenes, i: number, by: number) { const e = edgeOf(scenes, i); return round(Math.min(e.high, Math.max(e.low, e.now + by)) - e.said); }
 
@@ -105,6 +187,7 @@ function Edges({scenes, total, track, onDraft, onCommit}: Moves & {scenes: Scene
   const place = (e: PointerEvent, scale: DOMRect) => ((e.clientX - scale.left) / scale.width) * total;
   const grab = (e: PointerEvent<HTMLElement>, aim: (at: number, fine: boolean) => {change: NonNullable<Draft>; at: number; text: string}) => {
     e.preventDefault();
+    e.stopPropagation();
     const handle = e.currentTarget, scale = track.current!.firstElementChild!.getBoundingClientRect();
     let last: NonNullable<Draft> | null = null;
     frozen.current = scenes;

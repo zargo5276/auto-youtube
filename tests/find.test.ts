@@ -85,10 +85,12 @@ test('찾기: 모든 장면에 자료가 채워지고, 이용 조건을 모르�
 
 test('직접 그리기: 좌표를 못 찾은 지도와 원문에 없는 숫자는 사진을 찾는다', async () => {
   const id = await make(), {materials} = (await get(id)).research, card = materials.find((m: any) => m.quote.includes('10 seconds'));
+  const other = materials.find((m: any) => m.id !== card.id && /\d{2,}/.test(m.quote)), digits = /\d{2,}/.exec(other.quote)![0], versus = {source_id: other.id, label: '견줄 시간', value: `${digits}초`, quote_part: digits};
   const draw = {
     '01a': {kind: 'map', country: 'Nowhere', region: '', place: 'Atlantis', region_label: '없는 나라', place_label: '아틀란티스'},
-    '02a': {kind: 'number', source_id: card.id, label: '다시 넣기까지', value: '12초', quote_part: 'after 10 seconds'},
-    '03a': {kind: 'number', source_id: card.id, label: '다시 넣기까지', value: '10초', quote_part: 'after 10 seconds'},
+    '02a': {kind: 'number', source_id: card.id, label: '다시 넣기까지', value: '12초', quote_part: 'after 10 seconds', versus},
+    '03a': {kind: 'number', source_id: card.id, label: '다시 넣기까지', value: '10초', quote_part: 'after 10 seconds', versus},
+    '06a': {kind: 'number', source_id: card.id, label: '다시 넣기까지', value: '10초', quote_part: 'after 10 seconds', versus: null},
     '04a': {kind: 'document', source_id: card.id, highlight: 'the sandwich went back  into the pocket', translation: '샌드위치는 주머니로 돌아갔다'},
     '05a': {kind: 'map', country: 'United States', region: 'Florida', place: 'Cocoa Beach', region_label: '플로리다', place_label: '코코아비치'},
   } as Record<string, object>;
@@ -97,6 +99,13 @@ test('직접 그리기: 좌표를 못 찾은 지도와 원문에 없는 숫자�
   assert.deepEqual(['01a', '02a'].map((s) => ['photo', 'clip'].includes(kind(s))), [true, true]);
   assert.deepEqual(['03a', '04a'].map(kind), ['number', 'document']);
   assert.ok(['map', 'photo', 'clip'].includes(kind('05a')));
+  assert.ok(['photo', 'clip'].includes(kind('06a')), '견줄 것이 없는 숫자는 만들지 않는다');
+  // 숫자는 고른 실제 사진 위에 얹고, 그 사진의 파일과 출처를 함께 적는다
+  const number = p.media.media.find((m: any) => m.id === p.scenes.scenes.find((s: any) => s.id === '03a').pick), back = p.media.media.find((m: any) => m.id === number.drawn.back);
+  assert.deepEqual([number.file, number.sha256, number.width, number.drawn.versus], [back.file, back.sha256, back.width, {label: versus.label, value: versus.value}]);
+  assert.ok(number.credit.includes(back.credit));
+  assert.ok(p.credits.some((c: any) => c.id === back.id) && p.credits.some((c: any) => c.id === number.id));
+  assert.match(await (await fetch(`${app.url}/api/media/${id}/thumb/${number.id}`)).text(), /<image href="data:image/);
   const page = p.media.media.find((m: any) => m.kind === 'document');
   assert.equal(page.drawn.highlight, 'the sandwich went back into the pocket', '원문의 글자 그대로');
   const svg = await fetch(`${app.url}/api/media/${id}/thumb/${page.id}`);

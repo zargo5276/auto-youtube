@@ -1,36 +1,23 @@
-import {useEffect, useState, useSyncExternalStore} from 'react';
+import {useState} from 'react';
+import {Link} from 'wouter';
+import {NAME, readerName, SPEAK, usdText, usdToSpeak} from '../../models.ts';
+import type {Voice} from '../../schema.ts';
 import {act, client, server, useSettings} from '../api.ts';
+import {Listen, VOICES} from '../listen.tsx';
 import {part, useDraft} from '../parts.tsx';
 import {useCurrent, type Line, type Tools} from '../project.tsx';
-import {Button, comma, cx, Icon, IconButton, Notice, Segmented, Spinner, toast, ui} from '../ui.tsx';
+import {HERE} from '../site.ts';
+import {Button, comma, cx, Notice, Segmented, Spinner, ui} from '../ui.tsx';
 import css from './Dub.module.css';
+import {useMine} from './Voices.tsx';
 
-/** 목소리 후보. 번호는 음성 모델 안의 화자다 */
-const VOICES = [{id: 0, name: '여성 목소리', about: '기본 목소리'}, {id: 2, name: '낮은 여성 목소리', about: '낮은 음의 해설'}, {id: 5, name: '높은 남성 목소리', about: '높은 음의 해설'}, {id: 6, name: '남성 목소리', about: '낮은 음의 해설'}];
-const nameOf = (speaker: number) => VOICES.find((v) => v.id === speaker)?.name ?? `${speaker}번 목소리`;
-
-/* ───────── 듣기: 한 번에 하나만 ───────── */
-
-const audio = new Audio(), watchers = new Set<() => void>();
-let playing: string | null = null;
-function setPlaying(next: string | null) { playing = next; for (const w of watchers) w(); }
-audio.onended = () => setPlaying(null);
-function play(src: string) {
-  if (playing === src) { audio.pause(); return setPlaying(null); }
-  audio.src = src;
-  setPlaying(src);
-  audio.play().catch((e: unknown) => {
-    // 다른 음성을 눌러 끊긴 것은 오류가 아니다
-    if (e instanceof DOMException && e.name === 'AbortError') return;
-    setPlaying(null);
-    toast('음성을 재생하지 못했습니다. 다시 눌러 주세요');
-  });
+/** 고른 목소리의 이름. 삭제한 내 목소리로 만든 음성도 계속 쓸 수 있다 */
+function useVoiceName() {
+  const {data} = useMine();
+  return ({speaker, mine}: Voice) => (mine ? data?.voices.find((v) => v.id === mine.id && v.here)?.name ?? '삭제한 내 목소리' : VOICES.find((v) => v.id === speaker)?.name ?? `${speaker}번 목소리`);
 }
-function Listen({src, label}: {src: string; label: string}) {
-  const on = useSyncExternalStore((w) => { watchers.add(w); return () => void watchers.delete(w); }, () => playing) === src;
-  useEffect(() => () => { if (playing === src) { audio.pause(); setPlaying(null); } }, [src]);
-  return <IconButton icon={on ? 'pause' : 'play'} label={on ? `${label} 멈추기` : `${label} 듣기`} className={css.play} onClick={(e) => { e.stopPropagation(); play(src); }} />;
-}
+/** 회사에 읽힐 글자 수로 어림한 금액 */
+const about = (mine: NonNullable<Voice['mine']>, chars: number) => { const usd = usdToSpeak(mine, chars); return `${usd < 0.01 ? '' : '약 '}${usdText(usd)}`; };
 
 /** 확정하고 바뀐 문장만 더빙한다 */
 export async function startDub(t: Tools) {
@@ -41,33 +28,42 @@ export async function startDub(t: Tools) {
 /* ───────── 더빙 탭 ───────── */
 
 export function Dub({line, at}: {line: Line; at: number}) {
-  const t = useCurrent(), {view, job, voice} = t.data, {speaker} = t.project.voice, takes = voice.lines.find((v) => v.line_id === line.id), any = view.lines.some((l) => l.voice !== 'none'), [choosing, setChoosing] = useState(false);
-  if (t.running === 'dub') return <div className={part.scroll}><Notice title={`${nameOf(speaker)}로 더빙하는 중입니다`}>음성 길이에 맞춰 장면의 길이가 정해집니다.<div className={part.progress}><i style={{width: `${job?.step === '더빙' && job.total ? (job.done / job.total) * 100 : 0}%`}} /></div>{job?.step === '더빙' ? `문장 ${job.done}/${job.total} 완료` : `${job?.step} 중`}</Notice></div>;
+  const t = useCurrent(), {view, job, voice} = t.data, own = t.project.voice, name = useVoiceName()(own), takes = voice.lines.find((v) => v.line_id === line.id), any = view.lines.some((l) => l.voice !== 'none'), [choosing, setChoosing] = useState(false);
+  if (t.running === 'dub') return <div className={part.scroll}><Notice title={own.mine ? `“${name}” 목소리로 더빙하는 중입니다` : `${name}로 더빙하는 중입니다`}>음성 길이에 맞춰 장면의 길이가 정해집니다.<div className={part.progress}><i style={{width: `${job?.step === '더빙' && job.total ? (job.done / job.total) * 100 : 0}%`}} /></div>{job?.step === '더빙' ? `문장 ${job.done}/${job.total} 완료` : `${job?.step} 중`}</Notice></div>;
   if (!any || choosing) return (
     <div className={part.scroll}>
       {any && <><h3>목소리 변경</h3><p className={ui.s} style={{margin: '2px 0 10px'}}>목소리를 바꾸면 대본 전체를 다시 읽습니다. 음성 길이에 맞춰 장면 길이도 다시 정해집니다.</p></>}
       <Voices />
-      <p className={ui.s} style={{marginTop: 10}}>{comma(view.letters)}자, 약 {Math.round(view.total)}초. 이 PC에서 만들어 비용이 없습니다.</p>
+      <p className={ui.s} style={{marginTop: 10}}>{comma(view.letters)}자, 약 {Math.round(view.total)}초. {own.mine ? `${readerName(own.mine)}로 읽습니다. 남은 문장의 예상 비용은 ${about(own.mine, t.data.script.lines.reduce((n, l, i) => n + (view.lines[i]?.voice === 'ok' ? 0 : (l.read_as ?? l.text).length), 0))}이고, 시작하기 전에 다시 확인합니다.` : `${HERE}에서 만들어 비용이 없습니다.`}</p>
       <details className={part.box}><summary><b>목소리 조절</b> <span className={ui.s}>속도, 높낮이, 간격</span></summary><Adjust /></details>
       {any && <div style={{marginTop: 14}}><Button size="small" icon="cl" onClick={() => setChoosing(false)}>문장별 음성 보기</Button></div>}
     </div>
   );
   return (
     <div className={part.scroll}>
-      <div className={part.row}><span><span className={ui.s}>선택한 목소리</span><br /><b>{nameOf(speaker)}</b></span><span className={ui.gap} /><Button size="small" icon="mic" onClick={() => setChoosing(true)}>목소리 변경</Button></div>
+      <div className={part.row}><span><span className={ui.s}>선택한 목소리</span><br /><b>{name}</b>{own.mine && <><br /><span className={ui.s}>{readerName(own.mine)}</span></>}</span><span className={ui.gap} /><Button size="small" icon="mic" onClick={() => setChoosing(true)}>목소리 변경</Button></div>
       <LineVoice key={takes?.take ?? 'none'} line={line} at={at} />
     </div>
   );
 }
 
 function Voices() {
-  const t = useCurrent(), {voice} = t.project;
+  const t = useCurrent(), {voice} = t.project, {mine} = voice, {data} = useMine(), change = (patch: Partial<Voice>) => t.change({voice: {...voice, ...patch}}, 0);
+  const own = data?.voices.flatMap((v) => (v.here ? v.clones.filter((c) => c.state === 'ready').map((c) => ({v, maker: c.maker})) : [])) ?? [], models = mine ? SPEAK[mine.maker].models : [];
+  const row = (key: string, on: boolean, name: string, say: string, src: string, pick: () => void, sound = name) => (
+    <div key={key} className={css.voice} role="radio" tabIndex={0} aria-checked={on} aria-label={name} onClick={pick} onKeyDown={(e) => { if (e.target === e.currentTarget && [' ', 'Enter'].includes(e.key)) { e.preventDefault(); pick(); } }}>
+      <Listen src={src} label={sound} /><span><b>{name}</b><br /><span className={ui.s}>{say}</span></span>
+    </div>
+  );
   return (
-    <div role="radiogroup" aria-label="더빙 목소리" className={css.voices}>{VOICES.map((v) => (
-      <div key={v.id} className={css.voice} role="radio" tabIndex={0} aria-checked={voice.speaker === v.id} aria-label={v.name} onClick={() => t.change({voice: {...voice, speaker: v.id}}, 0)} onKeyDown={(e) => { if (e.target === e.currentTarget && [' ', 'Enter'].includes(e.key)) { e.preventDefault(); t.change({voice: {...voice, speaker: v.id}}, 0); } }}>
-        <Listen src={`/api/voices/${v.id}`} label={v.name} /><span><b>{v.name}</b><br /><span className={ui.s}>{v.about}</span></span>
+    <>
+      <div role="radiogroup" aria-label="더빙 목소리" className={css.voices}>
+        {own.map(({v, maker}) => { const {models: [first]} = SPEAK[maker], model = mine?.id === v.id && mine.maker === maker ? mine.model : first!.id, made = v.tried[model]; return row(`${v.id}${maker}`, mine?.id === v.id && mine.maker === maker, own.filter((x) => x.v.id === v.id).length > 1 ? `${v.name} (${NAME[maker]})` : v.name, `내 목소리, ${readerName({maker, model})}${made ? '' : '. 들리는 것은 원본 녹음'}`, made ? `/api/my-voices/${v.id}/try/${maker}/${model}?v=${made}` : `/api/my-voices/${v.id}/sound`, () => change({mine: {id: v.id, maker, model, owner: v.owner}}), made ? v.name : `${v.name} 원본 녹음`); })}
+        {VOICES.map((v) => row(String(v.id), !mine && voice.speaker === v.id, v.name, v.about, `/api/voices/${v.id}`, () => change({speaker: v.id, mine: null})))}
       </div>
-    ))}</div>
+      {mine && models.length > 1 && <div style={{marginTop: 10}}><Segmented wide label="읽는 모델" value={mine.model} options={models.map((m) => ({value: m.id, text: m.name}))} onChange={(model) => change({mine: {...mine, model}})} /></div>}
+      {!own.length && <p className={ui.s} style={{marginTop: 10}}>내 목소리로 읽게 하려면 <Link href="/voices">목소리 메뉴</Link>에서 먼저 추가해 주세요.</p>}
+    </>
   );
 }
 
@@ -93,7 +89,7 @@ function differ(from: string, to: string) {
 }
 
 function LineVoice({line, at}: {line: Line; at: number}) {
-  const t = useCurrent(), {data} = t, settings = useSettings().data, state = data.view.lines[at]!.voice, own = data.voice.lines.find((v) => v.line_id === line.id), {speed, pitch} = data.project.voice;
+  const t = useCurrent(), {data} = t, settings = useSettings().data, state = data.view.lines[at]!.voice, own = data.voice.lines.find((v) => v.line_id === line.id), {speed, pitch, mine} = data.project.voice;
   const [busy, setBusy] = useState(false), [always, setAlways] = useState(false), {text: reading, change: setReading, flush} = useDraft(line.read_as ?? line.text, async () => false);
   const param = {p: t.id, l: line.id}, src = (take: string) => `/api/media/${t.id}/voice/${line.id}?${take === own?.take ? `v=${own.out.from}` : `take=${take}`}`;
   const retake = async () => { setBusy(true); await t.settle(); const ok = await act(server.projects[':p'].lines[':l'].take.$post({param})); await t.refresh(); setBusy(false); return Boolean(ok); };
@@ -117,7 +113,7 @@ function LineVoice({line, at}: {line: Line; at: number}) {
           <Listen src={src(k.id)} label={`${i + 1}번째 음성`} /><span><b>{i ? `다시 읽은 음성 ${i}` : '처음 만든 음성'}</b><br /><span className={ui.s}>{(own.take === k.id ? own.out.seconds : k.seconds).toFixed(1)}초</span></span>
         </div>
       ))}</div>}
-      <div className={part.row} style={{marginTop: 8}}>{busy ? <Spinner /> : <Button size="small" icon="redo" disabled={state !== 'ok' || t.running !== null || (own?.takes.length ?? 0) > 2} onClick={retake}>다시 읽기</Button>}<span className={ui.s}>최대 3개까지 만들어 고를 수 있습니다</span></div>
+      <div className={part.row} style={{marginTop: 8}}>{busy ? <Spinner /> : <Button size="small" icon="redo" disabled={state !== 'ok' || t.running !== null || (own?.takes.length ?? 0) > 2} onClick={retake}>다시 읽기</Button>}<span className={ui.s}>최대 3개까지 만들어 고를 수 있습니다{mine && '. 읽을 때마다 요금이 나갑니다'}</span></div>
       {own && (speed !== 1 || pitch !== 0) && <div className={part.row} style={{marginTop: 8}}><Listen src={`/api/media/${t.id}/voice/${line.id}?take=${own.take}`} label="조절하기 전 음성" /><span className={ui.s}>속도와 높낮이를 조절하기 전 음성</span></div>}
       <div className={part.box}><h3>발음 수정</h3><p className={ui.s}>자막은 그대로 두고 발음만 바꿉니다. 예: 15분 → 십오 분</p>
         <textarea className={ui.input} rows={2} style={{marginTop: 6}} aria-label="발음대로 적은 글" value={reading} onChange={(e) => setReading(e.target.value)} onBlur={flush} />

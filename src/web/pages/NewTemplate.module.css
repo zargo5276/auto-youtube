@@ -1,0 +1,44 @@
+.page{display:grid;grid-template-columns:320px minmax(0,1fr) 340px;height:100%;min-height:0}
+.start{grid-template-columns:320px minmax(0,1fr)}
+.method{margin-bottom:16px}
+.form{display:grid;gap:12px}
+.form textarea{width:100%}
+.form p{margin:0}
+.form>label:first-child{margin-top:0}
+.examples{display:grid;gap:6px;justify-items:start}
+.examples button{border:0;background:none;padding:2px 0;text-align:left;color:var(--prih);font-size:14px}
+.examples button:hover{text-decoration:underline}
+.row{display:flex;flex-wrap:wrap;align-items:center;gap:8px}
+.middle{display:flex;flex-direction:column;min-width:0;min-height:0;overflow:auto;padding:20px 26px 28px}
+.bar{display:flex;align-items:center;gap:10px;min-height:32px;margin-bottom:14px}
+.bar h2{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.options{display:grid;gap:18px}
+.option{display:grid;grid-template-columns:minmax(0,300px) 95px minmax(0,1fr);gap:12px;align-items:start;padding-bottom:18px;border-bottom:1px solid var(--line)}
+.option:last-child{border:0}
+.option>:nth-child(-n+2){border-radius:4px}
+.option h3{font-size:17px;margin-bottom:4px}
+.option p{margin:0 0 6px}
+.option div:last-child{min-width:0}
+.big{border-radius:6px;overflow:hidden}
+.pair{display:grid;grid-template-columns:minmax(0,1fr) 180px;gap:16px;align-items:start}
+.pair>*{border-radius:6px}
+.empty{margin:auto;max-width:460px;text-align:left}
+.empty h2{font-size:20px;margin-bottom:8px}
+.empty p{margin:0 0 8px}
+.file{max-width:100%;overflow-wrap:anywhere}
+.found{list-style:none;margin:0;padding:0}
+.found li{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:2px 8px;padding:10px 0;border-top:1px solid var(--line)}
+.found label{display:flex;align-items:center;gap:8px;cursor:pointer}
+.found input{width:18px;height:18px;margin:0;accent-color:var(--pri)}
+.found em{font-style:normal;font-size:13px;color:var(--sub)}
+.found [data-sure=guess] em{color:var(--warn-ink);font-weight:600}
+.found p{grid-column:1/-1;font-size:14px;overflow-wrap:anywhere}
+.told{margin:0;border-top:1px solid var(--line);padding-top:10px;font-size:14px}
+.told dd{margin:6px 0 0}
+.wrong{color:var(--bad);font-size:14px}
+.story{max-width:720px;display:grid;gap:18px}
+.story p{margin:0}
+.story h3{font-size:16px;margin-bottom:6px}
+.story section{border-top:1px solid var(--line);padding-top:14px}
+.story section label{padding:5px 0;font-size:16px}
+@media (max-width:1360px){.pair{grid-template-columns:minmax(0,1fr) 104px}}

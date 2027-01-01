@@ -1,0 +1,3 @@
+# 리눅스 상자에서 도는 것은 줄 끝이 LF여야 한다
+*.sh text eol=lf
+Dockerfile text eol=lf

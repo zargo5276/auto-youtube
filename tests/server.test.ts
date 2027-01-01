@@ -165,23 +165,97 @@ test('Pixabay API 키는 .env에만 남고 응답에 나오지 않는다', async
   assert.ok(!kept.some((f) => fs.readFileSync(path.join(app.data, f), 'utf8').includes('FAKE-KEY')));
 });
 
-test('영상 템플릿: 새 영상부터 쓰고, 전에 만든 영상의 템플릿과 로고는 그대로다', async () => {
-  const make = async () => (await app.call('POST', '/projects', {topic: '템플릿 시험', format: 'long'})).body.id as string, templateOf = async (id: string) => (await app.call('GET', `/projects/${id}`)).body.template;
-  const first = await make(), {template} = (await app.call('GET', '/template')).body, put = (body: BodyInit) => fetch(`${app.url}/api/template/logo`, {method: 'PUT', headers: {'x-app': '1'}, body});
+test('영상 템플릿: 저장, 기본, 이름, 삭제. 무엇을 해도 전에 만든 영상은 그대로다', async () => {
+  const make = async () => (await app.call('POST', '/projects', {topic: '템플릿 시험', format: 'long'})).body.id as string, editOf = async (id: string) => (await app.call('GET', `/projects/${id}`)).body.edit, list = async () => (await app.call('GET', '/templates')).body;
+  const first = await make(), start = await list(), put = (id: string, body: BodyInit) => fetch(`${app.url}/api/projects/${id}/images`, {method: 'PUT', headers: {'x-app': '1'}, body});
+  assert.deepEqual([start.templates.map((t: any) => t.basic), start.used, (await editOf(first)).template], [[true, true, true, true, true], 'tale', {id: 'tale', name: '이야기 해설'}]);
   // 스크립트가 든 그림(SVG)과 이미지가 아닌 것은 받지 않는다
-  for (const bad of ['<svg xmlns="http://www.w3.org/2000/svg"><script>alert(1)</script></svg>', '\xff\xd8\xff가짜', '']) assert.ok((await put(bad)).status >= 400, bad);
-  const jpg = fs.readFileSync(path.join(import.meta.dirname, '../docs/design/media/s65-10971.jpg')), up = await put(jpg), {file} = await up.json() as {file: string};
+  for (const bad of ['<svg xmlns="http://www.w3.org/2000/svg"><script>alert(1)</script></svg>', '\xff\xd8\xff가짜', '']) assert.ok((await put(first, bad)).status >= 400, bad);
+  const jpg = fs.readFileSync(path.join(import.meta.dirname, '../docs/design/media/s65-10971.jpg')), up = await put(first, jpg), {file} = await up.json() as {file: string};
   assert.deepEqual([up.status, file.replace(/^[0-9a-f]{16}/, '#')], [200, '#-1034x1280.jpg']);
-  const next = {...template, layout: 'paper', caption_size: 1.1, logo: {...template.logo, kind: 'image', file}};
-  assert.equal((await app.call('PUT', '/template', {...next, logo: {...next.logo, file: '../../.env'}})).status, 400);
-  assert.equal((await app.call('PUT', '/template', {...next, logo: {...next.logo, file: `${'0'.repeat(16)}-1x1.png`}})).status, 404);
-  assert.equal((await app.call('PUT', '/template', next)).status, 200);
-  const second = await make();
-  assert.deepEqual([await templateOf(first), await templateOf(second)], [template, next]);
-  // 템플릿의 로고를 바꿔도 영상에 베껴 둔 로고는 남는다
-  assert.equal((await app.call('PUT', '/template', template)).status, 200);
-  assert.equal((await fetch(`${app.url}/api/template/logo/${file}`)).status, 404);
-  const kept = await fetch(`${app.url}/api/template/logo/${file}?p=${second}`);
-  assert.deepEqual([kept.status, Buffer.from(await kept.arrayBuffer()).equals(jpg)], [200, true]);
-  assert.equal((await fetch(`${app.url}/api/template/logo/..%2Fproject.json?p=${second}`)).status, 404);
+  const {look} = await editOf(first), next = {...look, tone: 'mono', logo: {...look.logo, kind: 'image', file}}, change = (id: string, json: unknown) => app.call('PATCH', `/projects/${id}/edit`, json);
+  assert.equal((await change(first, {look: {...next, logo: {...next.logo, file: '../../.env'}}})).status, 400);
+  assert.equal((await change(first, {look: {...next, 다른칸: 1}})).status, 400);
+  assert.equal((await change(first, {look: next})).status, 200);
+
+  const {id: mine} = (await app.call('POST', '/templates', {project: first, name: '우리 채널'})).body;
+  assert.deepEqual([(await editOf(first)).template.id, (await app.call('POST', `/templates/${mine}/use`)).body.used], [mine, mine]);
+  const second = await make(), was = await editOf(second), shown = async () => { const res = await fetch(`${app.url}/api/media/${second}/image/${file}`); return Buffer.from(await res.arrayBuffer()).equals(jpg); };
+  assert.deepEqual([was.look, was.base, await shown()], [next, next, true], '새 영상은 기본 템플릿의 값과 이미지를 베껴 간다');
+
+  // 템플릿을 덮어쓰고, 이름을 바꾸고, 지운다
+  await change(first, {look: {...next, tone: 'warm', logo: {...next.logo, kind: 'none', file: null}}});
+  assert.equal((await app.call('POST', '/templates', {project: first, into: mine})).status, 200);
+  assert.equal((await list()).templates.find((t: any) => t.id === mine).look.tone, 'warm');
+  assert.equal((await app.call('PATCH', `/templates/${mine}`, {name: '새 이름'})).status, 200);
+  assert.equal((await app.call('DELETE', `/templates/${mine}`)).status, 200);
+  assert.deepEqual([(await editOf(second)).look, await shown(), (await list()).used], [next, true, 'tale']);
+  for (const [method, body] of [['PATCH', {name: '바꿈'}], ['DELETE', undefined]] as const) assert.equal((await app.call(method, '/templates/tale', body)).status, 400, '처음부터 있는 것은 바꿀 수 없다');
+  assert.equal((await app.call('POST', '/templates/none/use')).status, 404);
+  assert.equal((await fetch(`${app.url}/api/media/${second}/image/..%2Fproject.json`)).status, 404);
+  // 템플릿을 고르면 값과 이미지를 베끼고, 장면을 나누기 전이면 장면 길이도 따른다
+  const {body} = await app.call('POST', `/projects/${second}/edit/template`, {id: 'hist'});
+  assert.deepEqual([body.edit.template.id, body.edit.look.tone, body.project.pace_seconds], ['hist', 'warm', 4.5]);
+});
+
+test('편집: 바뀐 칸만 받아, 두 창이 다른 칸을 고치면 둘 다 남는다', async () => {
+  const id = await make(), change = async (json: unknown) => { const r = await app.call('PATCH', `/projects/${id}/edit`, json); assert.equal(r.status, 200, JSON.stringify(r.body)); return r.body.edit.look; };
+  await change({look: {tone: 'mono'}});
+  await change({look: {caption: {size: 1.2, back: {kind: 'box'}, place: {portrait: {x: 0, y: 0.5}}}}});
+  const look = await change({look: {logo: {kind: 'text', text: '채널'}, transition: {section: {kind: 'fade'}}}});
+  assert.deepEqual([look.tone, look.caption.size, look.caption.back.kind, look.caption.place.portrait, look.caption.place.landscape.y, look.logo.text, look.transition.section], ['mono', 1.2, 'box', {x: 0, y: 0.5}, 1, '채널', {kind: 'fade', seconds: 0.5}]);
+});
+
+test('로고: 화면에서 고를 수 있는 양 끝과 1.0의 가장 작은 로고를 저장한다', async () => {
+  const id = await make(), {look} = (await app.call('GET', `/projects/${id}`)).body.edit, set = async (logo: object) => (await app.call('PATCH', `/projects/${id}/edit`, {look: {...look, logo: {...look.logo, ...logo}}})).status;
+  for (const logo of [{kind: 'text', text: '열여섯글자짜리채널이름입니다요요'.slice(0, 16)}, {width: 20, opacity: 20}, {width: 4, opacity: 100}, {width: 5}]) assert.equal(await set(logo), 200, JSON.stringify(logo));
+  for (const logo of [{text: '가'.repeat(17)}, {width: 21}, {opacity: 19}, {file: '../../.env'}, {file: 'logo.png'}]) assert.equal(await set(logo), 400, JSON.stringify(logo));
+});
+
+test('깨진 템플릿 하나는 목록에서 빼고 알린다. 나머지와 새 영상은 그대로 되고, 파일은 지우지 않는다', async () => {
+  const id = await make(), made: string[] = [];
+  for (const name of ['첫째', '둘째', '셋째']) made.push((await app.call('POST', '/templates', {project: id, name})).body.id);
+  const file = (t: string) => path.join(app.data, 'templates', t, 'template.json'), names = async () => { const {status, body} = await app.call('GET', '/templates'); assert.equal(status, 200); return {mine: body.templates.filter((t: any) => !t.basic).map((t: any) => t.name), broken: body.broken}; };
+  // 차례는 파일에 적은 때를 따른다. 폴더를 옮기거나 되돌려도 그대로다
+  for (const t of [...made].reverse()) { const dir = path.dirname(file(t)); fs.cpSync(dir, `${dir}.bak`, {recursive: true}); fs.rmSync(dir, {recursive: true}); fs.cpSync(`${dir}.bak`, dir, {recursive: true}); fs.rmSync(`${dir}.bak`, {recursive: true}); }
+  await app.call('PATCH', `/templates/${made[0]}`, {name: '첫째 새 이름'});
+  assert.deepEqual((await names()).mine, ['첫째 새 이름', '둘째', '셋째']);
+  await app.call('POST', `/templates/${made[1]}/use`);
+  const half = fs.readFileSync(file(made[1]!), 'utf8').slice(0, 300), odd = JSON.stringify({...JSON.parse(fs.readFileSync(file(made[2]!), 'utf8')), look: {}});
+  fs.writeFileSync(file(made[1]!), half);
+  fs.writeFileSync(file(made[2]!), odd);
+  const {mine, broken} = await names();
+  assert.deepEqual([mine, broken.map((b: any) => b.name).sort()], [['첫째 새 이름'], [made[1], '셋째'].sort()]);
+  assert.match(await make('깨진 뒤의 새 영상'), /^\d{8}-/);
+  assert.equal((await app.call('POST', '/templates', {project: id, name: '넷째'})).status, 200);
+  assert.deepEqual([fs.readFileSync(file(made[1]!), 'utf8'), fs.readFileSync(file(made[2]!), 'utf8')], [half, odd]);
+  for (const t of (await app.call('GET', '/templates')).body.templates) if (!t.basic) await app.call('DELETE', `/templates/${t.id}`);
+  fs.rmSync(path.join(app.data, 'templates'), {recursive: true});
+});
+
+test('1.0의 템플릿을 옮기는 도중에 꺼져도 “내 템플릿”이 사라지지 않는다', async () => {
+  const id = await make(), jpg = fs.readFileSync(path.join(import.meta.dirname, '../docs/design/media/s65-10971.jpg')), logo = '0123456789abcdef-1034x1280.jpg', home = path.join(app.data, 'templates'), old = path.join(app.data, 'template.json');
+  fs.mkdirSync(path.join(app.data, 'logo'), {recursive: true});
+  fs.writeFileSync(path.join(app.data, 'logo', logo), jpg);
+  const text = JSON.stringify({v: 1, layout: 'full', logo: {kind: 'image', text: '', file: logo, corner: 'tr', width: 4, opacity: 30}, caption_size: 1.1, motion: 1, transition: {kind: 'dis', seconds: 0.5}, grade: true, grain: true, credit: true});
+  fs.writeFileSync(old, text);
+  let crashed = 0;
+  for (let n = 1; ; n++) {
+    fs.writeFileSync(path.join(dir, 'crash.txt'), String(n));
+    const made = await app.call('POST', '/templates', {project: id, name: '새 템플릿'}).then(() => true, () => false);
+    fs.rmSync(path.join(dir, 'crash.txt'), {force: true});
+    if (!made) { crashed++; app = await startApp(dir, PORT); }
+    const mine = (await app.call('GET', '/templates')).body.templates.find((t: any) => t.id === 'mine');
+    assert.deepEqual([mine?.name, mine?.look.logo.file, mine?.look.logo.width], ['내 템플릿', logo, 4], `${n}번째`);
+    assert.equal((await fetch(`${app.url}/api/templates/mine/image/${logo}`)).status, 200, `${n}번째 이미지`);
+    if (made) break;
+  }
+  assert.ok(crashed >= 2 && fs.existsSync(path.join(home, 'mine', logo)), `${crashed}번 꺼 봤다`);
+  assert.equal(fs.readFileSync(old, 'utf8'), text, '원본은 남긴다');
+  // 이름이 다른 로고는 1.0에서도 보여 줄 수 없었다. 로고 없이 연다
+  fs.rmSync(home, {recursive: true});
+  fs.writeFileSync(old, text.replace(logo, 'my-logo.png'));
+  const {look} = (await app.call('GET', '/templates')).body.templates.find((t: any) => t.id === 'mine');
+  assert.deepEqual([look.logo.kind, look.logo.file], ['none', null]);
+  fs.rmSync(old);
 });

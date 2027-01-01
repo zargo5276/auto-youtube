@@ -5,15 +5,18 @@ import {HomeFrame} from '../frame.tsx';
 import {Current, useTools, type Page} from '../project.tsx';
 import {Notice} from '../ui.tsx';
 import {Ask} from './Ask.tsx';
+import {Brief} from './Brief.tsx';
 import {Check} from './Check.tsx';
+import {Compare} from './Compare.tsx';
 import {Directions} from './Directions.tsx';
 import {Done} from './Done.tsx';
 import {Edit} from './Edit.tsx';
+import {Material} from './Material.tsx';
 import {Outline} from './Outline.tsx';
 import {Play} from './Play.tsx';
 import {Scenes} from './Scenes.tsx';
 import {Script} from './Script.tsx';
-import {Style} from './Style.tsx';
+import {Shorts} from './Shorts.tsx';
 import {Topic} from './Topic.tsx';
 
 export function Project({id, page}: {id: string; page: string}) {
@@ -26,12 +29,13 @@ export function Project({id, page}: {id: string; page: string}) {
   );
 }
 
-const VIEWS: Record<Page, () => React.ReactNode> = {topic: () => <Topic />, refine: () => <Topic refine />, directions: () => <Directions />, outline: () => <Outline />, style: () => <Style />, script: () => <Script />, ask: () => <Ask />, check: () => <Check />, scenes: () => <Scenes />, edit: () => <Edit />, play: () => <Play />, done: () => <Done />};
+const VIEWS: Record<Page, () => React.ReactNode> = {topic: () => <Topic />, brief: () => <Brief />, directions: () => <Directions />, outline: () => <Outline />, script: () => <Script />, ask: () => <Ask />, check: () => <Check />, compare: () => <Compare />, scenes: () => <Scenes />, material: () => <Material />, edit: () => <Edit />, play: () => <Play />, done: () => <Done />, shorts: () => <Shorts />};
 
 /** 아직 만들지 않은 것의 화면은 열지 않고 지금 할 일의 화면으로 보낸다 */
 function isOpen(page: Page, data: ProjectData) {
   const {research, script, job, view, asks, film} = data;
   const running = job?.state === 'running' ? job.kind : null;
+  if (page === 'brief') return data.project.topic.trim() !== '';
   if (page === 'directions') return research.from !== null || running === 'research';
   if (page === 'outline') return script.sections.length > 0 || running === 'outline';
   if (page === 'script') return script.lines.length > 0 || running === 'script';
@@ -40,9 +44,12 @@ function isOpen(page: Page, data: ProjectData) {
   const searched = view.board.some((b) => b.searched), ready = view.confirmed && (view.dubbed || canPlay(data));
   if (page === 'ask') return ready || running === 'refine';
   if (page === 'check') return ready && running !== 'refine' && !asks.asks.some((a) => a.refined === null && a.use !== 'raw');
+  if (page === 'compare') return running === 'compare' || (ready && (data.trials.fresh || data.trials.rows.length > 0));
   if (page === 'scenes') return running === 'find' || (ready && (job?.kind === 'find' || searched));
-  if (page === 'edit') return ready && searched && running !== 'find';
-  if (page === 'play') return canPlay(data) && running !== 'find';
+  if (page === 'material') return ready && searched && running !== 'find';
+  if (page === 'edit' || page === 'play') return canPlay(data) && running !== 'find';
+  // 고치고 다시 만들지 않은 영상과 세로 영상은 바꿀 수 없다
+  if (page === 'shorts') return data.project.format === 'long' && data.state.status === 'done';
   if (page === 'done') return running === 'render' || film !== null || (job?.kind === 'render' && ['failed', 'interrupted', 'limited'].includes(job.state));
   return true;
 }

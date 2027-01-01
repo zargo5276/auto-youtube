@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import {setTimeout as wait} from 'node:timers/promises';
+import {FIRST_OLD} from '../src/look.ts';
 import {ff} from '../src/server/ffmpeg.ts';
 import {printVoice} from '../src/server/view.ts';
 import {startApp, tempFolder} from './start-app.ts';
@@ -22,6 +23,13 @@ export async function ready(port: number, {lines, find = false}: {/** 앞의 몇
   const change = (id: string, name: string, edit: (data: any) => void) => { const data = JSON.parse(fs.readFileSync(file(id, name), 'utf8')); edit(data); fs.writeFileSync(file(id, name), JSON.stringify(data)); };
   const search = async (id: string, options: object = {}) => { await ok('POST', `/projects/${id}/confirm`, {what: 'asks'}); return job(id, 'find', options); };
 
+  /** 1.0이 저장하던 모양으로 바꾼다. 템플릿은 template.json에 있고, 장면마다 전환과 움직임이 베껴져 있다 */
+  const toOld = (id: string, template: object = {}) => {
+    fs.rmSync(file(id, 'edit'), {force: true});
+    fs.writeFileSync(file(id, 'template'), JSON.stringify({...FIRST_OLD, ...template}));
+    change(id, 'scenes', (d) => { d.scenes = d.scenes.map(({look: _, ...s}: any) => ({...s, motion: s.motion ?? 'in', transition: s.transition ?? {...FIRST_OLD.transition, ...(template as any).transition}})); });
+  };
+
   const base = (await ok('POST', '/projects', {topic: '우주에 몰래 가져간 샌드위치', format: 'long'})).id as string;
   await job(base, 'research');
   await ok('PATCH', `/projects/${base}`, {direction: 'd1'});
@@ -38,7 +46,7 @@ export async function ready(port: number, {lines, find = false}: {/** 앞의 몇
   fs.writeFileSync(file(base, 'voice'), JSON.stringify({v: 1, lines: script.lines.map((l: any) => { const from = printVoice(l.text, 0); return {line_id: l.id, take: 't1', takes: [{id: 't1', file: `${l.id}.wav`, seconds: 3, from, made: at}], out: {file: `${l.id}.wav`, seconds: 3, from}}; })}));
   assert.equal((await get(base)).state.page, 'ask');
   if (find) { const p = await search(base); assert.equal(p.job.state, 'done', JSON.stringify(p.job.error)); }
-  return {app, dir, base, claude, web, calls, ok, get, done, job, file, change, find: search, /** 준비한 영상의 사본 */ make: async () => (await ok('POST', `/projects/${base}/copy`)).id as string};
+  return {app, dir, base, claude, web, calls, ok, get, done, job, file, change, toOld, find: search, /** 준비한 영상의 사본 */ make: async () => (await ok('POST', `/projects/${base}/copy`)).id as string};
 }
 export type Ready = Awaited<ReturnType<typeof ready>>;
 

@@ -1,6 +1,6 @@
 import {useState} from 'react';
-import {SceneStrip} from '../board.tsx';
 import {ProjectFrame} from '../frame.tsx';
+import {MonitorSlot} from '../monitor.tsx';
 import {part, PlacesDialog, SOURCES, usePlaces} from '../parts.tsx';
 import {askId, useCurrent, type SentAsk} from '../project.tsx';
 import {act, server, type ProjectData} from '../api.ts';
@@ -18,7 +18,7 @@ export function Check() {
   const done = view.asked && view.board.every((b) => b.searched), row = (place: Place, name: string, out: string, notes?: string[], big?: boolean) => <Pair key={askId(place)} {...{place, name, out, notes, big}} editing={editing === askId(place)} setEditing={(on) => setEditing(on ? askId(place) : null)} />;
   const showsOf = (section: string) => script.sections.find((s) => s.id === section)?.shows.join(', ');
   return (
-    <ProjectFrame strip={<SceneStrip />} action={done ? <Button look="primary" onClick={() => t.go('scenes')}>찾은 장면 보기</Button> : <Button look="primary" icon="search" disabled={t.running !== null || !ids.length} onClick={t.search}>자료 검색</Button>}>
+    <ProjectFrame action={done ? <Button look="primary" onClick={() => t.go('scenes')}>찾은 장면 보기</Button> : <Button look="primary" icon="search" disabled={t.running !== null || !ids.length} onClick={t.search}>{view.board.some((b) => b.searched) && !view.asked ? '바뀔 장면 보기' : '자료 검색'}</Button>}>
       <div className={css.two}>
         <div className={part.work}>
           <div className={css.heading}><h1>이 내용으로 검색합니다</h1><p className={ui.m}>왼쪽은 작성한 요청, 오른쪽은 실제로 검색할 내용입니다. 의도와 다르면 수정해 주세요.</p></div>
@@ -29,8 +29,9 @@ export function Check() {
         </div>
         <aside className={cx(part.pane, part.right)}>
           <div className={part.head}><h2>{asks.questions.length ? `선택할 내용 ${asks.questions.length}개` : '더 선택할 내용이 없습니다'}</h2></div>
+          <MonitorSlot />
           <div className={css.panel}>
-            {locked.length > 0 && <div style={{padding: '14px 16px'}}><Notice icon="lock" title={`이미 고른 ${locked.length}개 장면은 그대로 둡니다`}>직접 바꾸거나 확인한 장면은 다시 검색하지 않습니다.</Notice></div>}
+            {locked.length > 0 && <div style={{padding: '14px 16px'}}><Notice icon="lock" title={`이미 고른 ${locked.length}개 장면은 그대로 둡니다`}>직접 바꾸거나 확인한 장면은 비교 화면에서 선택해야 바뀝니다.</Notice></div>}
             {asks.questions.map((q) => <Choose key={q.id} question={q} />)}
             <Objects rows={now} />
             <div className={css.group} style={{border: 0}}>

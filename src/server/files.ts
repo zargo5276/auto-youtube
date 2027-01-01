@@ -2,20 +2,26 @@ import {createHash, randomInt} from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import {z} from 'zod';
-import {Before, Asks, FilmFile, FIRST_SETTINGS, FIRST_TEMPLATE, Job, LENGTHS, Library, Media, Project, ProjectId, Research, Reviews, Scenes, Script, Settings, Template, VERSION, VoiceTakes,
-  type Format,} from '../schema.ts';
+import {editFromOld, FIRST_OLD, loosen, mergeLook, withLook} from '../look.ts';
+import {isBasic, mergeEffects, mergeMusic} from '../sound.ts';
+import {Before, Asks, Edit, FilmFile, FIRST_SETTINGS, ImageName, Job, LENGTHS, Library, Makes, Media, OldTemplate, Project, ProjectId, Research, Reviews, Scenes, Script, Settings, Sounds, Trials, VERSION, VoiceTakes,
+  type EditPatches, type Format, type Look, type LookPatch, type SceneLookPatch, type Template} from '../schema.ts';
 
 export const ROOT = path.resolve(import.meta.dirname, '../..');
 /** 검사는 임시 폴더로 한다 */
 export const DATA = process.env.DATA_DIR ? path.resolve(process.env.DATA_DIR) : path.join(ROOT, 'data');
 export const PROJECTS = path.join(DATA, 'projects');
-const TRASH = path.join(DATA, 'trash'), TEMP = path.join(DATA, 'temp');
+const TRASH = path.join(DATA, 'trash');
+/** 인터넷에 올린 서버로 켰는가. 이 PC에서 켜면 언제나 거짓이다. 나머지 설정은 site.ts가 본다 */
+export const SERVER_MODE = process.env.SERVER_MODE === '1';
+/** 만드는 중인 것. 켤 때 비운다 */
+export const TEMP = path.join(DATA, 'temp');
 
 /* ───────── 오류 ───────── */
 
 const STATUS = {
-  bad_input: 400, blocked: 403, not_found: 404, busy: 409, changed: 409, not_ready: 409, newer_version: 409, bad_file: 415,
-  claude_limit: 429, source_limit: 429, broken: 500,
+  bad_input: 400, signed_out: 401, wrong_password: 401, blocked: 403, not_found: 404, busy: 409, changed: 409, not_ready: 409, newer_version: 409, too_large: 413, bad_file: 415,
+  claude_limit: 429, ai_limit: 429, too_many: 429, pay: 402, source_limit: 429, broken: 500,
 } as const;
 export type ErrorCode = keyof typeof STATUS;
 
@@ -67,7 +73,7 @@ export function writeText(file: string, text: string) {
 export const writeJson = (file: string, data: unknown) => writeText(file, JSON.stringify(data, null, 2) + '\n');
 
 /** 저장한 파일을 읽는다. 없으면 null. 더 새로운 버전의 파일은 열지 않아 덮어쓰는 일도 없다 */
-function readSaved<T extends z.ZodType>(file: string, shape: T): z.infer<T> | null {
+export function readSaved<T extends z.ZodType>(file: string, shape: T): z.infer<T> | null {
   if (!fs.existsSync(file)) return null;
   let data: unknown;
   try {
@@ -89,6 +95,14 @@ export const sha256 = (data: string | Buffer) => createHash('sha256').update(dat
 /** 만들 때 본 것의 지문. 무엇을 넣는지는 docs/11의 "다시 확인" 표를 따른다 */
 export const print = (...parts: unknown[]) => sha256(JSON.stringify(parts)).slice(0, 16);
 
+/** 윈도에서 쓸 수 있는 파일과 폴더의 이름. 길면 most자에서 자르고, 윈도가 지우는 끝의 점과 빈칸, 쓰지 못하는 이름(CON 등)을 막는다. words면 낱말 사이에서 자른다 */
+export function safeName(text: string, most: number, words = false) {
+  // 이모지 하나가 두 칸을 쓰므로 글자로 나눠 센다
+  const all = [...text.toWellFormed().replace(/[\\/:*?"<>|\u0000-\u001f\ufffd]/g, ' ').replace(/\s+/g, ' ').trim()], cut = all.length > most && words ? all.lastIndexOf(' ', most) : -1;
+  const name = all.slice(0, cut > 0 ? cut : most).join('').replace(/[. ]+$/, '');
+  return /^(con|prn|aux|nul|com\d|lpt\d)(\.|$)/i.test(name) ? `_${name}` : name;
+}
+
 /* ───────── 영상 폴더 ───────── */
 
 const now = () => new Date().toISOString();
@@ -99,8 +113,32 @@ const foldersIn = (dir: string) => (isFolder(dir) ? fs.readdirSync(dir, {withFil
 /** 영상 폴더의 자리. 번호의 모양이 다르거나 폴더가 없으면 오류다 */
 export function projectDir(id: string) {
   const dir = path.join(PROJECTS, ProjectId.safeParse(id).success ? id : '');
-  if (dir === PROJECTS || !isFolder(dir)) throw new AppError('not_found', '프로젝트 폴더를 찾을 수 없습니다', '폴더를 옮겼다면 data\\projects 안으로 되돌려 주세요.');
+  if (dir === PROJECTS || !isFolder(dir)) throw new AppError('not_found', '프로젝트 폴더를 찾을 수 없습니다', SERVER_MODE ? '화면을 새로 고쳐 “내 영상”에 있는지 확인해 주세요.' : '폴더를 옮겼다면 data\\projects 안으로 되돌려 주세요.');
+  undoHalf(dir);
   return dir;
+}
+/** 여러 파일을 함께 바꾸는 동안만 있는 파일. 바꾸기 전의 글이 들어 있다 */
+const HALF = 'saving.json', Half = z.record(z.string().regex(/^[a-z]+\.json$/), z.string().nullable());
+/** 여러 파일을 모두 바꾸거나 하나도 바꾸지 않는다. 쓰다 꺼지면 다음에 이 영상을 열 때 앞의 것으로 돌아간다 */
+function writeTogether(dir: string, files: Record<string, unknown>) {
+  const half = path.join(dir, HALF), read = (name: string) => { const file = path.join(dir, name); return fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : null; };
+  writeJson(half, Object.fromEntries(Object.keys(files).map((name) => [name, read(name)])) satisfies z.infer<typeof Half>);
+  try {
+    for (const [name, data] of Object.entries(files)) writeJson(path.join(dir, name), data);
+    // 이 이름이 없어지는 순간이 저장이 끝난 때다
+    rename(half, `${half}.part`);
+  } catch (e) {
+    try { undoHalf(dir); } catch (again) { console.error(again); }
+    throw e;
+  }
+  try { fs.rmSync(`${half}.part`, {force: true}); } catch { /* 다음 저장이 덮는다 */ }
+}
+function undoHalf(dir: string) {
+  const half = path.join(dir, HALF);
+  if (!fs.existsSync(half)) return;
+  for (const [name, text] of Object.entries(Half.parse(JSON.parse(fs.readFileSync(half, 'utf8'))))) { if (text === null) fs.rmSync(path.join(dir, name), {force: true}); else writeText(path.join(dir, name), text); }
+  rename(half, `${half}.part`);
+  fs.rmSync(`${half}.part`, {force: true});
 }
 
 export function readProject(id: string): Project {
@@ -123,13 +161,13 @@ export function writeJob(id: string, job: Job) {
 /** 마지막으로 만든 영상의 기록. 영상 파일이 없으면 만든 적이 없는 것이다 */
 export const readFilm = (id: string) => (fs.existsSync(path.join(projectDir(id), 'render/film.mp4')) ? readSaved(path.join(projectDir(id), 'render/film.json'), FilmFile) : null);
 /** 영상 한 편의 나머지 자료. 파일이 없으면 빈 것으로 시작한다 */
-const PARTS = {research: Research, script: Script, asks: Asks, scenes: Scenes, media: Media, voice: VoiceTakes, reviews: Reviews};
+const PARTS = {research: Research, script: Script, asks: Asks, scenes: Scenes, media: Media, voice: VoiceTakes, reviews: Reviews, sounds: Sounds, makes: Makes, trials: Trials};
 type Parts = {[K in keyof typeof PARTS]: z.infer<(typeof PARTS)[K]>};
 const EMPTY: Parts = {
-  research: {v: VERSION, from: null, status: 'ok', premise: null, pages: [], searches: [], materials: [], last_card: 0, directions: [], missing: [], notes: []},
+  research: {v: VERSION, from: null, status: 'ok', premise: null, parts: null, conflicts: [], pages: [], searches: [], materials: [], last_card: 0, directions: [], missing: [], notes: []},
   script: {v: VERSION, titles: [], promise: '', outline_from: null, from: null, sections: [], template: null, lines: [], last_line: 0, missing: [], notes: []},
-  asks: {v: VERSION, sources: 'auto', reference_ok: false, keep_picked: true, asks: [], questions: []},
-  scenes: {v: VERSION, scenes: []}, media: {v: VERSION, media: []}, voice: {v: VERSION, lines: []}, reviews: {v: VERSION, script: null, scenes: null},
+  asks: {v: VERSION, sources: 'auto', reference_ok: false, keep_picked: true, asks: [], questions: [], old: []},
+  scenes: {v: VERSION, scenes: []}, media: {v: VERSION, media: []}, voice: {v: VERSION, lines: []}, reviews: {v: VERSION, script: null, scenes: null, facts: []}, sounds: {v: VERSION, sounds: [], last_sound: 0}, makes: {v: VERSION, makes: []}, trials: {v: VERSION, from: null, scenes: [], undo: [], got: []},
 };
 const readPartIn = <K extends keyof Parts>(dir: string, name: K) => (readSaved(path.join(dir, `${name}.json`), PARTS[name]) ?? structuredClone(EMPTY[name])) as Parts[K];
 export const readPart = <K extends keyof Parts>(id: string, name: K) => readPartIn(projectDir(id), name);
@@ -141,14 +179,57 @@ export function editPart<K extends keyof Parts>(id: string, name: K, change: (ol
 }
 const beforeNow = (id: string): Before => {
   const {title, confirmed} = readProject(id);
-  return {v: VERSION, title, confirmed: confirmed.script, script: readPart(id, 'script'), scenes: readPart(id, 'scenes'), voice: readPart(id, 'voice'), reviews: readPart(id, 'reviews')};
+  return {v: VERSION, title, confirmed: confirmed.script, script: readPart(id, 'script'), scenes: readPart(id, 'scenes'), voice: readPart(id, 'voice'), reviews: readPart(id, 'reviews'), edited: hasEdit(projectDir(id)), heard: heardOf(readEdit(id).edit), asks: asksNow(id), made: madeNow(id)};
 };
+const heardOf = ({music, effects}: Edit) => ({music: music.map(({id, sections}) => ({id, sections})), effects});
+/**
+ * 대본이나 구성을 새로 쓰면 새 장면과 구간이 앞의 것과 같은 번호를 쓴다. 관계없는 곳에서 소리가 나지 않게 대본이면 효과음을, 구성이면 음악의 고른 구간을 비운다.
+ * 모든 구간에 나오던 곡은 그대로 둔다. old를 주면 그 대본과 함께 남긴 것으로 맞춘다
+ */
+export function resetHeard(id: string, what: ('effects' | 'sections')[], old: Before['heard'] = null) {
+  const {edit} = readEdit(id), effects = !what.includes('effects') ? edit.effects : old?.effects ?? [], music = !what.includes('sections') ? edit.music : edit.music.map((m) => { const was = old?.music.find((x) => x.id === m.id); return {...m, sections: was ? was.sections : m.sections && []}; });
+  // 바뀔 것이 없으면 1.0의 파일을 나눠 적지 않는다
+  if (print(edit.music, edit.effects) === print(music, effects)) return;
+  writeJson(path.join(projectDir(id), 'edit.json'), {...openEdit(id), music, effects} satisfies Edit);
+}
+const asksNow = (id: string): Before['asks'] => { const {asks, questions, old} = readPart(id, 'asks'); return {asks, questions, old}; };
+const madeNow = (id: string): Before['made'] => Object.fromEntries([...readPart(id, 'media').media.flatMap((m) => (m.ai?.scene ? [[m.id, m.ai.scene]] : [])), ...readPart(id, 'makes').makes.flatMap((m) => (m.scene ? [[m.id, m.scene]] : []))]);
+const SCOPE = {phrase: 'scenes', section: 'sections'} as const;
+/**
+ * 새 장면과 구간이 앞의 것과 같은 번호를 쓰므로 자료 요청과 AI로 만든 것도 떼어 놓는다. 적은 글은 지우지 않고 "이전 대본의 요청"으로 옮긴다. 영상 전체 요청은 그대로 둔다.
+ * old를 주면 그 대본의 자리로 돌려놓는다. keepBefore나 writeBefore로 앞의 것을 남긴 뒤에 부른다
+ */
+export function resetAsks(id: string, what: ('scenes' | 'sections')[], old?: Before) {
+  const now = readPart(id, 'asks'), was = readBefore(id), gone = (a: Asks['asks'][number]) => a.scope !== 'video' && what.includes(SCOPE[a.scope]);
+  let n = now.old.reduce((most, o) => Math.max(most, Number(o.id.slice(1))), 0);
+  const placeOf = (a: Asks['asks'][number]) => (a.scope === 'phrase' ? was?.scenes.scenes.find((s) => s.id === a.target)?.text : was?.script.sections.find((s) => s.id === a.target)?.name) ?? '';
+  // 어느 장면에 걸리는지까지 정리해 둔 영상 전체 요청은 새 장면으로 다시 정리해야 한다
+  const video = now.asks.filter((a) => a.scope === 'video').map((a) => { const same = old?.asks?.asks.find((x) => x.scope === 'video' && x.raw === a.raw && x.exclude === a.exclude && x.must === a.must); return same ?? (what.includes('scenes') && a.refined?.affects.length ? {...a, refined: null} : a); });
+  // 지금의 영상 전체 요청에는 지금의 질문과 답이 붙는다. 번호가 겹치면 새로 붙인다
+  const kept = new Set(video.filter((a) => !old?.asks?.asks.includes(a)).map((a) => a.id)), before = (old?.asks?.questions ?? []).filter((q) => !kept.has(q.ask_id));
+  let last = [...before, ...now.questions].reduce((most, q) => Math.max(most, Number(q.id.slice(1)) || 0), 0);
+  const mine = now.questions.filter((q) => kept.has(q.ask_id)).map((q) => (before.some((x) => x.id === q.id) ? {...q, id: `q${++last}`} : q));
+  const next = old?.asks
+    ? {asks: [...video, ...old.asks.asks.filter((a) => a.scope !== 'video')], questions: [...before, ...mine], old: old.asks.old}
+    : {asks: [...video, ...now.asks.filter((a) => a.scope !== 'video' && !gone(a))], questions: now.questions, old: [...now.old, ...now.asks.filter(gone).map((a) => ({id: `o${++n}`, scope: a.scope as 'phrase' | 'section', place: placeOf(a), raw: a.raw, exclude: a.exclude, must: a.must}))]};
+  const asks = {...next, questions: next.questions.filter((q) => next.asks.some((a) => a.id === q.ask_id && a.refined))};
+  if (print(asks.asks, asks.questions, asks.old) !== print(now.asks, now.questions, now.old)) editPart(id, 'asks', () => asks);
+  if (!what.includes('scenes')) return;
+  const of = (x: string) => old?.made[x] ?? null, {media} = readPart(id, 'media'), {makes} = readPart(id, 'makes');
+  if (media.some((m) => m.ai && m.ai.scene !== of(m.id))) editPart(id, 'media', () => ({media: media.map((m) => (m.ai ? {...m, ai: {...m.ai, scene: of(m.id)}} : m))}));
+  if (makes.some((m) => m.scene !== of(m.id))) editPart(id, 'makes', () => ({makes: makes.map((m) => ({...m, scene: of(m.id)}))}));
+}
 const writeBefore = (id: string, before: Before) => writeJson(path.join(projectDir(id), 'history', `before-${now().replace(/[:.]/g, '-')}.json`), before);
 /** 대본을 통째로 바꾸기 전의 것을 남긴다 */
 export function keepBefore(id: string) {
   const before = beforeNow(id), last = readBefore(id);
   // 구성만 새로 만든 뒤에 대본을 쓰면 구성을 바꾸기 전으로 되돌아가야 한다
-  if (last && print(last.script.lines, last.voice.lines) === print(before.script.lines, before.voice.lines)) return;
+  if (last && print(last.script.lines, last.voice.lines) === print(before.script.lines, before.voice.lines)) {
+    // 그 뒤에 고친 장면과 효과음은 함께 남긴다
+    writeJson(path.join(projectDir(id), 'history', lastBefore(id)!), {...last, scenes: before.scenes, edited: before.edited, heard: {music: last.heard?.music ?? [], effects: before.heard!.effects}, made: before.made,
+      asks: last.asks && {asks: [...before.asks!.asks.filter((a) => a.scope !== 'section'), ...last.asks.asks.filter((a) => a.scope === 'section')], questions: [...before.asks!.questions, ...last.asks.questions.filter((q) => !before.asks!.questions.some((x) => x.id === q.id))], old: last.asks.old}} satisfies Before);
+    return;
+  }
   writeBefore(id, before);
 }
 /** 앞의 것과 맞바꾼다 */
@@ -160,9 +241,12 @@ export function swapBefore(id: string) {
   const dir = path.join(projectDir(id), 'voice'), here = (file: string) => fs.existsSync(path.join(dir, file));
   const voice = old.voice.lines.map((v) => ({...v, takes: v.takes.filter((t) => here(t.file))})).filter((v) => here(v.out.file) && v.takes.some((t) => t.id === v.take));
   editPart(id, 'script', () => old.script);
-  editPart(id, 'scenes', () => old.scenes);
+  // 모양을 나눠 적기 전의 장면에는 영상 전체의 값이 베껴져 있다
+  editPart(id, 'scenes', () => (hasEdit(projectDir(id)) && !old.edited ? {scenes: loosen(old.scenes.scenes, oldEdit(id).look)} : old.scenes));
   editPart(id, 'voice', () => ({lines: voice}));
   editPart(id, 'reviews', () => old.reviews);
+  resetHeard(id, ['effects', 'sections'], old.heard);
+  resetAsks(id, ['scenes', 'sections'], old);
   patchProject(id, {title: old.title, confirmed: {...readProject(id).confirmed, script: old.confirmed}});
 }
 
@@ -176,12 +260,94 @@ export function readBefore(id: string) {
   return last ? readSaved(path.join(projectDir(id), 'history', last), Before) : null;
 }
 
-export const readProjectTemplate = (id: string) => readSaved(path.join(projectDir(id), 'template.json'), Template) ?? FIRST_TEMPLATE;
+/**
+ * 1.0에서 신문(paper), 옆 자막(side) 배치로 만든 영상인지. 이 배치는 없어져 열 때는 꽉 찬 화면이 되지만,
+ * 이용자가 고친 것은 아니므로 완성한 영상을 "수정함"으로 보지 않으려고 원래 값을 읽는다
+ */
+export function droppedLayout(id: string): 'paper' | 'side' | null {
+  try {
+    const {layout} = JSON.parse(fs.readFileSync(path.join(projectDir(id), 'template.json'), 'utf8')) as {layout?: unknown};
+    return layout === 'paper' || layout === 'side' ? layout : null;
+  } catch { return null; }
+}
+
+/* ───────── 영상의 모양 ───────── */
+
+const hasEdit = (dir: string) => fs.existsSync(path.join(dir, 'edit.json'));
+const editIn = (dir: string, project: Project, scenes: Scenes['scenes']): Edit => readSaved(path.join(dir, 'edit.json'), Edit) ?? editFromOld(readSaved(path.join(dir, 'template.json'), OldTemplate) ?? FIRST_OLD, project.style.name, scenes);
+/** edit.json이 없던 때의 모양 */
+const oldEdit = (id: string) => editFromOld(readSaved(path.join(projectDir(id), 'template.json'), OldTemplate) ?? FIRST_OLD, readProject(id).style.name, []);
+/** 영상의 모양과, 전체를 따르는 칸을 비운 장면. 1.0의 영상은 계산만 하고 파일을 고치지 않는다 */
+export function readEdit(id: string): {edit: Edit; scenes: Scenes} {
+  const dir = projectDir(id), saved = readPart(id, 'scenes'), edit = editIn(dir, readProject(id), saved.scenes);
+  return {edit, scenes: hasEdit(dir) ? saved : {...saved, scenes: loosen(saved.scenes, edit.look)}};
+}
+/**
+ * 모양을 처음 고칠 때 한 번. 1.0의 파일을 history에 남기고, 장면과 전체로 나눠 적는다.
+ * 그 사이에 꺼지면 장면이 베낀 값을 그대로 가지고 있어 화면이 달라지지 않는다
+ */
+export function openEdit(id: string): Edit {
+  const dir = projectDir(id), {edit, scenes} = readEdit(id);
+  if (hasEdit(dir)) return edit;
+  const to = path.join(dir, 'history', `1.0-${now().replace(/[:.]/g, '-')}`);
+  fs.mkdirSync(to, {recursive: true});
+  for (const name of ['project.json', 'scenes.json', 'template.json']) if (fs.existsSync(path.join(dir, name))) fs.copyFileSync(path.join(dir, name), path.join(to, name));
+  writeJson(path.join(dir, 'edit.json'), edit);
+  if (scenes.scenes.length) writeJson(path.join(dir, 'scenes.json'), scenes);
+  return edit;
+}
+/** 로고와 자막 배경 이미지의 자리. 이름의 모양이 다르거나 없으면 오류다 */
+export function imageFile(name: string, dir: string) {
+  const file = path.join(dir, ImageName.safeParse(name).success ? name : '없음');
+  if (!fs.existsSync(file)) throw new AppError('not_found', '이미지를 찾을 수 없습니다', '이미지를 다시 넣어 주세요.');
+  return file;
+}
+export const imagesOf = ({logo, caption}: Look) => [logo.kind === 'image' ? logo.file : null, caption.back.kind === 'image' ? caption.back.file : null].filter((x) => x !== null);
+/** 쓰지 않는 로고의 이름이 남아 있어도 파일이 없으면 지운다. 1.0에서는 로고를 바꾸면 앞의 파일을 지웠다 */
+export function copyImages(look: Look, from: string, to: string): Look {
+  const has = (name: string | null) => name !== null && fs.existsSync(path.join(from, name)), {logo, caption} = look;
+  for (const name of new Set([logo.file, caption.back.file])) if (name && has(name) && !fs.existsSync(path.join(to, name))) { fs.mkdirSync(to, {recursive: true}); fs.copyFileSync(path.join(from, name), path.join(to, name)); }
+  return {
+    ...look, logo: has(logo.file) ? logo : {...logo, file: null, kind: logo.kind === 'image' ? 'none' : logo.kind},
+    caption: {...caption, back: has(caption.back.file) ? caption.back : {...caption.back, file: null, kind: caption.back.kind === 'image' ? 'none' : caption.back.kind}},
+  };
+}
+export type EditChange = Partial<Pick<Edit, 'template' | 'base'>> & {
+  /** 바뀐 칸만. 나머지는 저장한 값이 남는다 */ look?: LookPatch; pace_seconds?: number | null;
+  scenes?: ({id: string; look?: SceneLookPatch | null} & Partial<Pick<Scenes['scenes'][number], 'motion' | 'transition' | 'shift'>>)[]; gaps?: {id: string; gap: number | null; /** 쉬는 자리로 늘리기 전의 간격 */ was?: number}[];
+} & /** 음악과 효과음도 바뀐 것만 */ EditPatches;
+/**
+ * 영상과 장면의 모양을 고친다. 되돌리기도 같은 길로 온다. 이미지는 먼저 넣은 것이어야 한다.
+ * 모두 검사한 뒤에 쓰기 시작하고, 파일 여럿은 함께 바뀐다. 전체의 값과 "이 장면은 그대로"가 다른 파일에 있어 하나만 바뀌면 뺀 장면이 달라진다
+ */
+export function saveEdit(id: string, {scenes: rows = [], gaps = [], pace_seconds, look: part, music, effects, ...rest}: EditChange) {
+  const dir = projectDir(id), {edit, scenes} = readEdit(id), project = readProject(id), script = readPart(id, 'script'), look = part && mergeLook(edit.look, part), songs = music && mergeMusic(edit.music, music), hits = effects && mergeEffects(edit.effects, effects);
+  if (rows.some((r) => !scenes.scenes.some((s) => s.id === r.id)) || gaps.some((g) => !script.lines.some((l) => l.id === g.id))) throw new AppError('changed', '그 사이에 장면이나 대사가 바뀌었습니다', '화면을 새로 고친 뒤 다시 시도해 주세요.');
+  if (songs || hits) {
+    // 표가 깨졌어도 빼는 것은 된다
+    const sounds = [...(music ?? []), ...(effects ?? [])].some((x) => x.row) ? readPart(id, 'sounds').sounds : [], has = (kind: string, sound: string) => sounds.some((s) => s.id === sound && s.kind === kind);
+    // 넣거나 바꾸는 것만 본다. 파일이 없어진 다른 소리가 있어도 고칠 수 있어야 한다
+    if (songs?.missing || hits?.missing || music?.some((m) => m.row && !has('music', m.id)) || effects?.some((x) => x.row && ((x.row.sound && !isBasic(x.row.sound) && !has('effect', x.row.sound)) || !scenes.scenes.some((s) => s.id === x.scene)))) throw new AppError('changed', '그 사이에 장면이나 소리가 바뀌었습니다', '화면을 새로 고친 뒤 다시 시도해 주세요.');
+  }
+  if (look) {
+    if ((look.logo.kind === 'image' && !look.logo.file) || (look.caption.back.kind === 'image' && !look.caption.back.file)) throw new AppError('bad_input', '이미지가 없습니다', '이미지를 먼저 넣어 주세요.');
+    for (const name of imagesOf(look)) imageFile(name, dir);
+  }
+  const files = {
+    'project.json': Project.parse({...project, ...(pace_seconds !== undefined && {pace_seconds}), updated: now()}),
+    ...((look || songs || hits || Object.keys(rest).length) && {'edit.json': Edit.parse({...edit, ...rest, ...(look && {look}), ...(songs && {music: songs.next}), ...(hits && {effects: hits.next})})}),
+    ...(rows.length && {'scenes.json': Scenes.parse({...scenes, scenes: scenes.scenes.map((s) => { const row = rows.find((r) => r.id === s.id); return row ? {...s, ...row, look: row.look === undefined ? s.look : row.look && withLook(s.look, row.look)} : s; })})}),
+    ...(gaps.length && {'script.json': Script.parse({...script, lines: script.lines.map((l) => { const g = gaps.find((x) => x.id === l.id); if (!g) return l; const {gap_was: _, ...line} = l; return {...line, gap: g.gap, ...(g.was !== undefined && {gap_was: g.was})}; })})}),
+  };
+  // 1.0의 영상은 여기서 처음 나눠 적는다. 화면은 달라지지 않는다
+  if ('edit.json' in files || rows.length) openEdit(id);
+  writeTogether(dir, files);
+}
 
 export const listProjects = () => foldersIn(PROJECTS);
 export const titleFrom = (topic: string) => topic.trim().slice(0, 100).trim() || '새 영상';
 
-function newId() {
+export function newId() {
   const d = new Date(), day = `${d.getFullYear()}${String(d.getMonth() + 1).padStart(2, '0')}${String(d.getDate()).padStart(2, '0')}`;
   for (;;) {
     const id = `${day}-${Array.from({length: 4}, () => 'abcdefghijkmnpqrstuvwxyz23456789'[randomInt(32)]).join('')}`;
@@ -190,23 +356,22 @@ function newId() {
 }
 
 /** 만들다 꺼져도 반쪽 폴더가 목록에 나오지 않게 temp에서 다 만든 뒤 옮긴다 */
-function moveIn(id: string) {
+export function moveIn(id: string) {
   fs.mkdirSync(PROJECTS, {recursive: true});
   rename(path.join(TEMP, id), path.join(PROJECTS, id));
 }
 
-export function createProject(topic: string, format: Format): Project {
+/** 모양은 템플릿에서 베낀다. 나중에 템플릿을 고치거나 지워도 이 영상은 그대로다 */
+export function createProject(topic: string, format: Format, template: Template, images: string): Project {
   const id = newId(), at = now(), dir = path.join(TEMP, id);
   const project: Project = {
     v: VERSION, id, created: at, updated: at, title: titleFrom(topic), topic: topic.trim(), detail: '',
-    original: null, understood: null, suggestions: [], format, target_seconds: LENGTHS[format][0]!, style: {name: 'story', pace: 'mid'},
-    direction: null, pasted: false, voice: readSettings().voice, confirmed: {script: null, asks: null, watched: null}, publish: null,
+    original: null, understood: null, suggestions: [], ideas: [], brief: null, format, target_seconds: LENGTHS[format][0]!, style: {name: 'story', pace: 'mid'}, pace_seconds: template.pace_seconds,
+    direction: null, reference: null, pasted: false, origin: null, voice: readSettings().voice, confirmed: {script: null, asks: null, watched: null}, publish: null, chapters: null,
   };
   writeJson(path.join(dir, 'project.json'), project);
-  // 나중에 템플릿을 바꿔도 전에 만든 영상은 그대로이게 베껴 둔다
-  const template = readTemplate(), logo = template.logo.file && path.join(LOGOS, template.logo.file), kept = logo && fs.existsSync(logo) ? template : {...template, logo: {...template.logo, kind: template.logo.kind === 'image' ? ('none' as const) : template.logo.kind, file: null}};
-  writeJson(path.join(dir, 'template.json'), kept);
-  if (logo && kept.logo.file) fs.copyFileSync(logo, path.join(dir, kept.logo.file));
+  const look = copyImages(template.look, images, dir);
+  writeJson(path.join(dir, 'edit.json'), {v: VERSION, template: {id: template.id, name: template.name}, base: look, look, first: FIRST_OLD.transition, music: [], effects: []} satisfies Edit);
   moveIn(id);
   return project;
 }
@@ -221,12 +386,20 @@ export function patchProject(id: string, patch: Partial<Omit<Project, 'v' | 'id'
   return parsed.data;
 }
 
+/** 완성한 것을 모아 두는 폴더와 그 목록. 언제든 다시 모을 수 있어 복사본 영상에는 담지 않는다 */
+export const KEEP = '완성본', KEPT = 'kept.json';
+/** 음원을 받고 푸는 동안의 파일 */
+const HALF_SOUND = /^[0-9a-f]{16}\.(part(\.\w+)?|out\.wav)$/;
 export async function copyProject(id: string): Promise<Project> {
   const old = readProject(id), copy = newId(), dir = path.join(TEMP, copy), at = now();
   const project: Project = {...old, id: copy, created: at, updated: at, title: `${old.title.slice(0, 96)} 복사본`};
   try {
-    await fs.promises.cp(projectDir(id), dir, {recursive: true});
+    const skip = [path.join(projectDir(id), KEEP), path.join(projectDir(id), 'render', KEPT), path.join(projectDir(id), HALF)];
+    await fs.promises.cp(projectDir(id), dir, {recursive: true, filter: (from) => !skip.includes(path.resolve(from)) && !HALF_SOUND.test(path.basename(from))});
     writeJson(path.join(dir, 'project.json'), project);
+    // 만드는 중인 AI 작업은 원래 영상의 것이다. 사본에서 또 받으면 사용량이 두 번 세진다
+    const {makes} = readPartIn(dir, 'makes');
+    if (makes.length) writeJson(path.join(dir, 'makes.json'), {v: VERSION, makes: makes.filter((m) => m.state === 'done')});
     moveIn(copy);
   } catch (e) {
     fs.rmSync(dir, {recursive: true, force: true});
@@ -258,8 +431,14 @@ function titleOf(dir: string) {
   try { return readSaved(path.join(dir, 'project.json'), Project)?.title ?? null; } catch { return null; }
 }
 
-/** 서버를 켤 때 한 번. 만들다 만 폴더를 치운다 */
-export const clearTemp = () => fs.rmSync(TEMP, {recursive: true, force: true});
+/** 서버를 켤 때 한 번. 만들다 만 폴더와, 받다가 꺼져 남은 음원 조각을 치운다 */
+export function clearTemp() {
+  fs.rmSync(TEMP, {recursive: true, force: true});
+  for (const id of listProjects()) {
+    const dir = path.join(PROJECTS, id, 'sounds');
+    if (isFolder(dir)) for (const name of fs.readdirSync(dir)) if (HALF_SOUND.test(name)) try { fs.rmSync(path.join(dir, name), {force: true}); } catch (e) { console.error(e); }
+  }
+}
 
 /** 폴더 하나의 크기(바이트) */
 async function sizeOf(dir: string): Promise<number> {
@@ -283,29 +462,6 @@ export async function storage() {
 const SETTINGS = path.join(DATA, 'settings.json'), LIBRARY = path.join(DATA, 'library.json');
 export const readSettings = () => readSaved(SETTINGS, Settings) ?? FIRST_SETTINGS;
 export const writeSettings = (settings: Settings) => writeJson(SETTINGS, settings);
-export const readTemplate = () => readSaved(path.join(DATA, 'template.json'), Template) ?? FIRST_TEMPLATE;
-
-const LOGOS = path.join(DATA, 'logo');
-/** 로고 이미지의 자리. 영상마다 베껴 둔 것이 있으면 그 폴더에서 찾는다 */
-export function logoFile(name: string, id?: string) {
-  const file = path.join(id ? projectDir(id) : LOGOS, z.string().regex(/^[0-9a-f]{16}-\d+x\d+\.(png|jpg)$/).safeParse(name).success ? name : '없음');
-  if (!fs.existsSync(file)) throw new AppError('not_found', '로고 이미지를 찾을 수 없습니다', '로고 이미지를 다시 올려 주세요.');
-  return file;
-}
-export function saveLogo(bytes: Buffer, {width, height, kind}: {width: number; height: number; kind: 'png' | 'jpg'}) {
-  const name = `${sha256(bytes).slice(0, 16)}-${width}x${height}.${kind}`;
-  fs.mkdirSync(LOGOS, {recursive: true});
-  fs.writeFileSync(path.join(LOGOS, name), bytes);
-  return name;
-}
-/** 새 영상부터 쓴다. 전에 만든 영상은 저마다의 template.json과 로고를 가지고 있다 */
-export function writeTemplate(template: Template) {
-  if (template.logo.file) logoFile(template.logo.file);
-  if (template.logo.kind === 'image' && !template.logo.file) throw new AppError('bad_input', '로고 이미지가 없습니다', '이미지를 올리거나 로고를 텍스트로 바꿔 주세요.');
-  writeJson(path.join(DATA, 'template.json'), template);
-  for (const name of fs.existsSync(LOGOS) ? fs.readdirSync(LOGOS) : []) if (name !== template.logo.file) fs.rmSync(path.join(LOGOS, name), {force: true});
-}
-
 const readLibrary = () => readSaved(LIBRARY, Library) ?? {v: VERSION, videos: {}};
 /** 지금 있는 영상을 적어 두고, 전에 있었는데 폴더가 없어진 영상을 돌려준다 */
 export function lostVideos(present: {id: string; title: string}[]) {
@@ -324,16 +480,21 @@ export function forget(id: string) {
 
 /* ───────── API 키 ───────── */
 
-const ENV = process.env.ENV_FILE ? path.resolve(process.env.ENV_FILE) : path.join(ROOT, '.env');
+/** 서버에서는 앱의 폴더가 올릴 때마다 새것이라 키도 자료 폴더에 둔다. 백업에는 넣지 않는다 */
+export const KEY_FILE = 'keys.env';
+const ENV = process.env.ENV_FILE ? path.resolve(process.env.ENV_FILE) : SERVER_MODE ? path.join(DATA, KEY_FILE) : path.join(ROOT, '.env');
 const readEnv = () => (fs.existsSync(ENV) ? fs.readFileSync(ENV, 'utf8') : '');
-const KEY_LINE = /^[ \t]*PIXABAY_API_KEY[ \t]*=[ \t]*(.*?)[ \t]*$/m;
-/** 이 값은 Pixabay에 보내는 요청에만 쓴다. 화면, 기록, 오류에 넣지 않는다 */
-export const pixabayKey = () => KEY_LINE.exec(readEnv())?.[1]?.replace(/^(["'])(.*)\1$/, '$2') || null;
-/** 다른 줄은 그대로 두고 이 키의 줄만 바꾼다 */
-export function savePixabayKey(key: string) {
-  const text = readEnv(), line = `PIXABAY_API_KEY=${key}`;
-  writeText(ENV, KEY_LINE.test(text) ? text.replace(KEY_LINE, () => line) : `${text}${text && !text.endsWith('\n') ? '\n' : ''}${line}\n`);
+const lineOf = (name: string) => new RegExp(`^[ \\t]*${name}[ \\t]*=[ \\t]*(.*?)[ \\t]*$`, 'gm');
+export const envValue = (name: string) => lineOf(name).exec(readEnv())?.[1]?.replace(/^(["'])(.*)\1$/, '$2') || null;
+/** 다른 줄은 그대로 두고 이 이름의 줄만 바꾼다. null이면 값을 지운다. 값에 줄바꿈이 없는지는 부르는 쪽이 먼저 본다 */
+export function saveEnv(name: string, value: string | null) {
+  const text = readEnv(), line = `${name}=${value ?? ''}`, old = lineOf(name);
+  if (old.test(text)) writeText(ENV, text.replace(old, () => line));
+  else if (value !== null) writeText(ENV, `${text}${text && !text.endsWith('\n') ? '\n' : ''}${line}\n`);
 }
+/** 이 값은 Pixabay에 보내는 요청에만 쓴다. 화면, 기록, 오류에 넣지 않는다 */
+export const pixabayKey = () => envValue('PIXABAY_API_KEY');
+export const savePixabayKey = (key: string) => saveEnv('PIXABAY_API_KEY', key);
 
 /* ───────── 예비 방식(make)이 읽는 폴더 ───────── */
 
@@ -341,6 +502,6 @@ export function savePixabayKey(key: string) {
 export function loadProject(folder: string) {
   const dir = path.resolve(folder), part = <K extends keyof Parts>(name: K) => readPartIn(dir, name), project = readSaved(path.join(dir, 'project.json'), Project);
   if (!project) throw new Error(`${dir}에 project.json이 없습니다`);
-  return {dir, project, template: readSaved(path.join(dir, 'template.json'), Template) ?? FIRST_TEMPLATE, research: part('research'), script: part('script'), scenes: part('scenes'), media: part('media'), voice: part('voice')};
+  return {dir, project, edit: editIn(dir, project, part('scenes').scenes), research: part('research'), script: part('script'), scenes: part('scenes'), media: part('media'), voice: part('voice'), sounds: part('sounds')};
 }
 export type Loaded = ReturnType<typeof loadProject>;
