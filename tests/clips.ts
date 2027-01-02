@@ -1,4 +1,5 @@
 import {Readable} from 'node:stream';
+import {crc32, deflateSync} from 'node:zlib';
 import {RenderInternals} from '@remotion/renderer';
 import type {Look} from '../src/schema.ts';
 
@@ -39,6 +40,9 @@ function glyph(r: () => number) {
   return g;
 }
 
+/** 리눅스에 든 ffmpeg는 BMP를 읽지 못해 PNG로 그린다 */
+function part(name: string, data: Buffer) { const out = Buffer.alloc(data.length + 12); out.writeUInt32BE(data.length, 0); out.write(name, 4, 'latin1'); data.copy(out, 8); out.writeUInt32BE(crc32(out.subarray(4, data.length + 8)), data.length + 8); return out; }
+
 export function* framesOf(p: Plan): Generator<Buffer> {
   const {w, h, scenes, turn = () => 'cut', move = 'none', caption: c} = p, starts = scenes.reduce<number[]>((s, n) => [...s, s.at(-1)! + n], [0]), total = Math.round(starts.at(-1)! * FPS), border = p.border ?? 0, half = (p.blend ?? 0.6) / 2, tw = Math.round(w * 1.3), th = Math.round(h * 1.3);
   /** 그림은 장면마다 한 번만 그려 두고 옮겨 읽는다. 둘레에 0.15씩 여유가 있다 */
@@ -53,8 +57,8 @@ export function* framesOf(p: Plan): Generator<Buffer> {
       }
     }
   };
-  const head = Buffer.alloc(54), row = Math.ceil((w * 3) / 4) * 4;
-  head.write('BM'); head.writeUInt32LE(54 + row * h, 2); head.writeUInt32LE(54, 10); head.writeUInt32LE(40, 14); head.writeInt32LE(w, 18); head.writeInt32LE(h, 22); head.writeUInt16LE(1, 26); head.writeUInt16LE(24, 28);
+  const row = w * 3 + 1, size = Buffer.alloc(13);
+  size.writeUInt32BE(w, 0); size.writeUInt32BE(h, 4); size[8] = 8; size[9] = 2;
   for (let f = 0; f < total; f++) {
     const t = f / FPS, i = Math.max(0, starts.findLastIndex((s) => s <= t + 1e-6)), at = Math.min(i, scenes.length - 1), px = new Float32Array(w * h * 3), next = at + 1 < scenes.length ? turn(at + 1) : 'cut', here = at ? turn(at) : 'cut', left = starts[at + 1]! - t, into = t - starts[at]!;
     // 겹치기와 검은 화면은 경계의 앞뒤에 반씩 걸친다
@@ -82,10 +86,10 @@ export function* framesOf(p: Plan): Generator<Buffer> {
       if (c.back) { const all = c.back.kind === 'band'; for (let y = Math.round(y0 - pad); y < y0 + lines * high + pad; y++) for (let x = all ? 0 : Math.round(x0 - pad); x < (all ? w : x0 + wide + pad); x++) put(x, y, c.back.color, c.back.opacity); }
       for (const [edge, color] of [[c.outline ? 2 : 0, c.outline], [0, c.color]] as const) if (color) rows.forEach((line, j) => { const from = c.align === 'left' ? x0 : c.align === 'right' ? x0 + wide - line.length * c.size : x0 + (wide - line.length * c.size) / 2, top = y0 + j * high + (high - c.size * 0.9) / 2; line.forEach((g, n) => { if (!g) return; for (let y = -edge; y < c.size * 0.9 + edge; y++) for (let x = -edge; x < c.size * 0.9 + edge; x++) { let on = false; for (const [dx, dy] of edge ? [[-edge, 0], [edge, 0], [0, -edge], [0, edge], [0, 0]] : [[0, 0]]) { const gx = Math.floor((x + dx!) / unit), gy = Math.floor((y + dy!) / unit); if (gx >= 0 && gy >= 0 && gx < 10 && gy < 10 && g[gy * 10 + gx]) on = true; } if (on) put(Math.round(from + n * c.size + x), Math.round(top + y), color as number[]); } }); });
     }
-    const out = Buffer.alloc(54 + row * h);
-    head.copy(out);
-    for (let y = 0; y < h; y++) for (let x = 0, a = 54 + (h - 1 - y) * row, b = y * w * 3; x < w; x++, a += 3, b += 3) for (let k = 0; k < 3; k++) out[a + k] = Math.max(0, Math.min(255, px[b + 2 - k]!));
-    yield out;
+    // 줄마다 앞의 한 칸은 거르지 않는다는 표시(0)다
+    const out = Buffer.alloc(row * h);
+    for (let y = 0; y < h; y++) for (let x = 0, a = y * row + 1, b = y * w * 3; x < w * 3; x++) out[a + x] = Math.max(0, Math.min(255, px[b + x]!));
+    yield Buffer.concat([Buffer.from('\x89PNG\r\n\x1a\n', 'latin1'), part('IHDR', size), part('IDAT', deflateSync(out, {level: 1})), part('IEND', Buffer.alloc(0))]);
   }
 }
 /** 말처럼 크기가 흔들리는 소리. 2초 말하고 gap만큼 쉰다 */
@@ -99,7 +103,7 @@ function soundOf(seconds: number, {gap, music}: NonNullable<Plan['sound']>) {
 export async function makeClip(file: string, plan: Plan, fs: typeof import('node:fs')) {
   const seconds = plan.scenes.reduce((a, b) => a + b, 0), wav = `${file}.wav`, webm = file.endsWith('.webm');
   if (plan.sound) fs.writeFileSync(wav, soundOf(seconds, plan.sound));
-  const task = RenderInternals.callFf({bin: 'ffmpeg', indent: false, logLevel: 'error', binariesDirectory: null, cancelSignal: undefined, options: {input: Readable.from(framesOf(plan))}, args: ['-y', '-v', 'error', '-f', 'image2pipe', '-framerate', String(FPS), '-c:v', 'bmp', '-i', 'pipe:0', ...(plan.sound ? ['-i', wav] : []), '-c:v', webm ? 'libvpx' : 'libx264', ...(webm ? ['-b:v', '2M', '-deadline', 'realtime', '-cpu-used', '8'] : ['-preset', 'veryfast', '-crf', '20']), '-pix_fmt', 'yuv420p', ...(plan.args ?? []), ...(plan.sound ? ['-c:a', webm ? 'libopus' : 'aac'] : []), file]});
+  const task = RenderInternals.callFf({bin: 'ffmpeg', indent: false, logLevel: 'error', binariesDirectory: null, cancelSignal: undefined, options: {input: Readable.from(framesOf(plan))}, args: ['-y', '-v', 'error', '-f', 'image2pipe', '-framerate', String(FPS), '-c:v', 'png', '-i', 'pipe:0', ...(plan.sound ? ['-i', wav] : []), '-c:v', webm ? 'libvpx' : 'libx264', ...(webm ? ['-b:v', '2M', '-deadline', 'realtime', '-cpu-used', '8'] : ['-preset', 'veryfast', '-crf', '20']), '-pix_fmt', 'yuv420p', ...(plan.args ?? []), ...(plan.sound ? ['-c:a', webm ? 'libopus' : 'aac'] : []), file]});
   await task;
   fs.rmSync(wav, {force: true});
 }
