@@ -9,9 +9,9 @@ import {LIMITS, MOVES, spotAt, spotName, spotOf, TONES, TRANSITIONS, type Side} 
 import type {Look, LookPatch, Transition} from '../schema.ts';
 import {LAYOUT, LINE} from '../video/template.ts';
 import {ff, ffStream, TooSlow} from './ffmpeg.ts';
-import {account} from './account.ts';
+import {account, SERVER_MODE} from './account.ts';
 import {AppError, isFull, TEMP} from './files.ts';
-import {heavyGuard, inHeavy} from './heavy.ts';
+import {heavyGuard, inHeavy, whenLetGo} from './heavy.ts';
 import {assertDisk, assertTurns, spendTurn} from './limits.ts';
 import {integrated, measureWav} from './loudness.ts';
 import {kindOf, limits} from './media.ts';
@@ -388,7 +388,7 @@ export async function measureFile(file: string, kind: 'mp4' | 'webm', dir: strin
   };
   const raw = (size: Size, rate: string) => ['-map', '0:v:0', '-vf', `scale=${size.w}:${size.h},format=rgb24`, '-r', rate, '-f', 'image2pipe', '-c:v', 'rawvideo'];
   // 한 번 풀면서 셋을 함께 받는다: 장면을 찾을 작은 화면, 자막을 볼 큰 화면, 소리
-  await ffStream(['-y', '-v', 'error', '-t', String(watched), ...open, '-i', file, ...raw(small, String(RATE)), 'pipe:1', ...raw(large, String(1 / every)), '-stats_enc_pre', times, '-stats_enc_pre_fmt', '{n} {ti}', stills, ...(sound ? ['-map', '0:a:0', '-ac', '1', '-ar', '16000', '-c:a', 'pcm_s16le', wav] : [])], {signal, seconds: limits.watch}, (chunk) => {
+  await ffStream(['-y', '-v', 'error', '-t', String(watched), /* 작은 서버에서는 화면을 둘씩만 푼다. 4K를 푸는 메모리가 절반 아래로 준다 (docs/34 8장) */ ...(SERVER_MODE ? ['-threads', '2'] : []), ...open, '-i', file, ...raw(small, String(RATE)), 'pipe:1', ...raw(large, String(1 / every)), '-stats_enc_pre', times, '-stats_enc_pre_fmt', '{n} {ti}', stills, ...(sound ? ['-map', '0:a:0', '-ac', '1', '-ar', '16000', '-c:a', 'pcm_s16le', wav] : [])], {signal, seconds: limits.watch}, (chunk) => {
     for (let at = 0; at < chunk.length; ) { const n = Math.min(bytes - filled, chunk.length - at); chunk.copy(frame, filled, at, at + n); filled += n; at += n; if (filled === bytes) { filled = 0; seen(); } }
   }).catch((e: unknown) => { if (signal.aborted || isFull(e)) throw e; if (e instanceof TooSlow) throw tooSlow(); console.error(e); throw new AppError('bad_file', '파일이 깨져 있어 끝까지 읽을 수 없습니다', '재생이 되는지 확인하고 다른 파일을 넣어 주세요.'); });
   if (count < least * RATE * 0.8) throw new AppError('bad_file', '파일이 중간에 끊겨 있습니다', '파일을 다시 받아 넣어 주세요.');
@@ -502,11 +502,11 @@ const MB = 1024 * 1024;
 /** 파일을 받아 재고 지운다. 한 사람이 한 번에 하나만 한다. 서버에서는 재는 동안 무거운 일의 줄에 선다 */
 export async function measureVideo(body: ReadableStream<Uint8Array>, size: number | null, signal: AbortSignal): Promise<FromVideo> {
   const {id: who} = account(), at = (done: number, step: Now['step']) => void now.set(who, {done, step});
-  if (now.has(who)) throw new AppError('busy', '다른 영상을 분석하고 있습니다', '끝난 뒤 다시 넣어 주세요.');
   const big = () => new AppError('bad_file', '파일이 너무 큽니다', `${LIMITS.videoSize / 1000}GB보다 작은 영상을 넣어 주세요.`), dir = path.join(TEMP, `measure-${randomBytes(6).toString('hex')}`), part = path.join(dir, 'video');
   if (size !== null && size > LIMITS.videoSize * MB) throw big();
   // 몇 GB를 다 받은 뒤에 거절하지 않는다
-  heavyGuard()();
+  await heavyGuard()();
+  while (now.has(who)) await whenLetGo(() => now.has(who), () => new AppError('busy', '다른 영상을 분석하고 있습니다', '끝난 뒤 다시 넣어 주세요.'));
   assertTurns();
   assertDisk(size ?? 0);
   at(0, 'send');

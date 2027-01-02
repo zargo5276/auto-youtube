@@ -196,12 +196,35 @@ function edgeOf(scenes: Scenes, i: number) {
   const stops = [...wordsOf(before), ...wordsOf(s)].filter(({at}) => at >= low - 0.001 && at <= high + 0.001);
   return {said, low: Math.min(low, high), high: Math.max(low, high), stops, now: s.from / FPS};
 }
-/** 0.1초씩 옮긴 값 */
-export function nudge(scenes: Scenes, i: number, by: number) { const e = edgeOf(scenes, i); return round(Math.min(e.high, Math.max(e.low, e.now + by)) - e.said); }
+type Moved = {id: string; shift: number} | {id: string; insert: {media: string; at: number}};
+/**
+ * 방향키와 버튼으로 경계를 조금씩 옮긴다. 저장이 돌아오기 전에 또 누르면 화면의 편집표는 아직 앞의 값이라, 바라는 자리를 따로 기억해 거기서부터 옮긴다.
+ * 잇달아 누르면 먼저 보이기만 하고, 멈추면 한 번에 저장한다. 되돌리기와 화면 이동은 기다리던 것을 먼저 저장한다 (project.tsx의 hold)
+ */
+export function useNudge(onDraft: (draft: Draft) => void) {
+  const t = useCurrent(), wanted = useRef<{key: string; at: number} | null>(null);
+  const move = (key: string, now: number, to: (from: number) => {at: number; change: Moved}) => {
+    const {at, change} = to(wanted.current?.key === key ? wanted.current.at : now), mine = wanted.current = {key, at};
+    onDraft(change);
+    t.hold(key, {scenes: [change]}, () => { if (wanted.current === mine) { wanted.current = null; onDraft(null); } });
+  };
+  return {
+    /** 장면이 시작하는 때. 낱말이 시작하는 자리로 가고, fine이면 0.1초씩 간다 */
+    edge: (scenes: Scenes, i: number, by: -1 | 1, fine: boolean) => {
+      const e = edgeOf(scenes, i), {id} = scenes[i]!;
+      move(`edge-${id}`, e.now, (from) => {
+        const next = by > 0 ? e.stops.find((s) => s.at > from + 0.02) : e.stops.findLast((s) => s.at < from - 0.02), at = fine || !next ? Math.min(e.high, Math.max(e.low, from + by * 0.1)) : next.at, shift = round(at - e.said);
+        return {at: e.said + shift, change: {id, shift}};
+      });
+    },
+    /** 잠깐 넣은 화면이 나오는 때 */
+    insert: ({id, insert}: Scenes[number], by: -1 | 1, cut: (at: number) => number) => move(`insert-${id}`, insert!.at, (from) => { const at = cut(from + by * 0.1); return {at, change: {id, insert: {media: insert!.media, at}}}; }),
+  };
+}
 
 type Moves = {onDraft: (draft: Draft) => void; onCommit: (change: NonNullable<Draft>) => void};
 function Edges({scenes, total, track, onDraft, onCommit}: Moves & {scenes: Scenes; total: number; track: React.RefObject<HTMLDivElement | null>}) {
-  const [tip, setTip] = useState<{at: number; text: string} | null>(null), frozen = useRef<Scenes | null>(null), {data} = useCurrent();
+  const [tip, setTip] = useState<{at: number; text: string} | null>(null), frozen = useRef<Scenes | null>(null), {data} = useCurrent(), move = useNudge(onDraft);
   /** 끄는 동안은 처음의 편집표로 계산한다 */
   const place = (e: PointerEvent, scale: DOMRect) => ((e.clientX - scale.left) / scale.width) * total;
   const grab = (e: PointerEvent<HTMLElement>, aim: (at: number, fine: boolean) => {change: NonNullable<Draft>; at: number; text: string}) => {
@@ -216,7 +239,7 @@ function Edges({scenes, total, track, onDraft, onCommit}: Moves & {scenes: Scene
     const end = () => { handle.removeEventListener('pointermove', move); handle.removeEventListener('pointerup', end); handle.removeEventListener('pointercancel', end); frozen.current = null; setTip(null); if (last) onCommit(last); };
     handle.addEventListener('pointermove', move); handle.addEventListener('pointerup', end); handle.addEventListener('pointercancel', end);
   };
-  const steps: Record<string, number> = {ArrowLeft: -1, ArrowDown: -1, ArrowRight: 1, ArrowUp: 1};
+  const steps: Record<string, -1 | 1> = {ArrowLeft: -1, ArrowDown: -1, ArrowRight: 1, ArrowUp: 1};
   const boundary = (i: number) => {
     const aim = (want: number, fine: boolean) => {
       const e = edgeOf(frozen.current ?? scenes, i), at = Math.min(e.high, Math.max(e.low, want)), near = e.stops.toSorted((a, b) => Math.abs(a.at - at) - Math.abs(b.at - at))[0];
@@ -228,8 +251,7 @@ function Edges({scenes, total, track, onDraft, onCommit}: Moves & {scenes: Scene
       const by = steps[e.key];
       if (!by) return;
       e.preventDefault();
-      const edge = edgeOf(scenes, i), next = by > 0 ? edge.stops.find((s) => s.at > edge.now + 0.02) : edge.stops.findLast((s) => s.at < edge.now - 0.02);
-      onCommit({id: scenes[i]!.id, shift: e.altKey || !next ? nudge(scenes, i, by * 0.1) : round(next.at - edge.said)});
+      move.edge(scenes, i, by, e.altKey);
     };
     const e = edgeOf(scenes, i), shift = round(e.now - e.said);
     return <i key={scenes[i]!.id} className={css.edge} role="slider" tabIndex={0} aria-label={`${i}번과 ${i + 1}번 장면의 경계`} aria-valuemin={-50} aria-valuemax={50} aria-valuenow={Math.round(shift * 100)} aria-valuetext={shiftText(shift)} style={{left: `${(e.now / total) * 100}%`}} onPointerDown={(p) => grab(p, aim)} onKeyDown={key} />;
@@ -238,7 +260,7 @@ function Edges({scenes, total, track, onDraft, onCommit}: Moves & {scenes: Scene
     const s = scenes[i]!, insert = s.insert!, start = s.from / FPS, length = s.frames / FPS, media = insert.media, cut = (at: number) => round(Math.min(Math.max(SHORT, length - SHORT), Math.max(SHORT, at)));
     const aim = (want: number, fine: boolean) => { const at = cut(fine ? Math.round((want - start) * 10) / 10 : want - start); return {change: {id: s.id, insert: {media, at}}, at: start + at, text: `장면 시작 ${at.toFixed(1)}초 뒤`}; };
     return <i key={`${s.id}-in`} className={cx(css.edge, css.inner)} role="slider" tabIndex={0} aria-label={`${i + 1}번 장면에 잠깐 넣은 화면이 나오는 때`} aria-valuemin={0} aria-valuemax={Math.round(length * 10)} aria-valuenow={Math.round(insert.at * 10)} aria-valuetext={`장면 시작 ${insert.at.toFixed(1)}초 뒤`} style={{left: `${((start + insert.at) / total) * 100}%`}}
-      onPointerDown={(p) => grab(p, aim)} onKeyDown={(e) => { const by = steps[e.key]; if (by) { e.preventDefault(); onCommit({id: s.id, insert: {media, at: cut(insert.at + by * 0.1)}}); } }} />;
+      onPointerDown={(p) => grab(p, aim)} onKeyDown={(e) => { const by = steps[e.key]; if (by) { e.preventDefault(); move.insert(s, by, cut); } }} />;
   };
   // 이어 쓰는 장면의 사이는 화면이 바뀌지 않아 옮길 것이 없다
   return <div className={css.edges}>{scenes.map((s, i) => (i && !data.view.board[i]?.continues ? boundary(i) : null))}{scenes.map((s, i) => (s.insert ? inner(i) : null))}{tip && <span className={css.tip} style={{left: `${(tip.at / total) * 100}%`}}>{tip.text}</span>}</div>;

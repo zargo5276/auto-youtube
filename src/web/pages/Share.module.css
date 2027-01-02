@@ -1,0 +1,6 @@
+/* 켜면 나갈 출처. 켜기 전에 펼쳐 본다 */
+.out{margin:0 0 16px;border-block:1px solid var(--line)}
+.out summary{padding:10px 0;font-weight:600;cursor:pointer}
+.out ul{list-style:none;margin:0;padding:0 0 10px;max-height:200px;overflow:auto}
+.out li{padding:5px 0;font-size:13px;overflow-wrap:anywhere}
+.out span{display:block;color:var(--sub)}

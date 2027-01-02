@@ -1,6 +1,6 @@
 {
   "name": "auto-youtube",
-  "version": "1.3.1",
+  "version": "1.4.0",
   "private": true,
   "type": "module",
   "engines": {
@@ -16,9 +16,9 @@
     "check:server": "node src/server/check-server.ts",
     "typecheck": "tsc",
     "test": "node --test tests/dub-alone.ts && node --test --test-concurrency=4 \"tests/*.test.ts\"",
-    "test:ci": "node --test --test-concurrency=2 tests/chapters.test.ts tests/check.test.ts tests/check-file.test.ts tests/close.test.ts tests/drawn.test.ts tests/edit.test.ts tests/find.test.ts tests/find-again.test.ts tests/first-font.test.ts tests/google.test.ts tests/keep.test.ts tests/look.test.ts tests/measure.test.ts tests/old-asks.test.ts tests/operate.test.ts tests/people.test.ts tests/port.test.ts tests/restore.test.ts tests/second-answer.test.ts tests/server.test.ts tests/shorts.test.ts tests/site.test.ts tests/sound.test.ts tests/stack-doc.test.ts tests/tokens.test.ts tests/trials.test.ts tests/visitor.test.ts tests/visitor-member.test.ts tests/web.test.ts tests/words.test.ts",
+    "test:ci": "node --test --test-concurrency=2 tests/alike.test.ts tests/chapters.test.ts tests/check.test.ts tests/check-file.test.ts tests/close.test.ts tests/drawn.test.ts tests/edit.test.ts tests/find.test.ts tests/find-again.test.ts tests/first-font.test.ts tests/google.test.ts tests/keep.test.ts tests/look.test.ts tests/measure.test.ts tests/memory.test.ts tests/convert.test.ts tests/times.test.ts tests/old-asks.test.ts tests/operate.test.ts tests/people.test.ts tests/port.test.ts tests/restore.test.ts tests/scratch.test.ts tests/steady.test.ts tests/second-answer.test.ts tests/server.test.ts tests/share.test.ts tests/shorts.test.ts tests/site.test.ts tests/sound.test.ts tests/stack-doc.test.ts tests/thumbnail.test.ts tests/tokens.test.ts tests/trials.test.ts tests/visitor.test.ts tests/visitor-member.test.ts tests/web.test.ts tests/words.test.ts",
     "test:film": "vite build --logLevel warn && node --test tests/mix-long.ts && node --test tests/render.ts && node --test tests/render-shorts.ts && node --test tests/render-visitor.ts",
-    "test:screens": "vite build --logLevel warn && node --test --test-concurrency=2 tests/screens.ts tests/screens-make.ts tests/screens-topic.ts tests/screens-ask.ts tests/screens-edit.ts tests/screens-film.ts tests/screens-ai.ts tests/screens-templates.ts tests/screens-shorts.ts && node --test tests/screens-login.ts tests/screens-google.ts tests/screens-info.ts tests/screens-welcome.ts && node --test tests/screens-look.ts && node --test tests/screens-feel.ts && node --test tests/screens-images.ts && node --test tests/screens-voice.ts && node --test tests/screens-scenes.ts && node --test tests/screens-mark.ts && node --test tests/screens-sound.ts",
+    "test:screens": "vite build --logLevel warn && node --test --test-concurrency=2 tests/screens.ts tests/screens-make.ts tests/screens-topic.ts tests/screens-ask.ts tests/screens-edit.ts tests/screens-film.ts tests/screens-ai.ts tests/screens-templates.ts tests/screens-shorts.ts && node --test tests/screens-login.ts tests/screens-google.ts tests/screens-info.ts tests/screens-welcome.ts && node --test tests/screens-look.ts && node --test tests/screens-feel.ts && node --test tests/screens-images.ts && node --test tests/screens-voice.ts && node --test tests/screens-scenes.ts && node --test tests/screens-mark.ts && node --test tests/screens-sound.ts && node --test tests/screens-thumbnail.ts && node --test tests/screens-alike.ts && node --test tests/screens-share.ts && node --test tests/screens-work.ts",
     "docs": "node docs/make-html.mjs"
   },
   "dependencies": {

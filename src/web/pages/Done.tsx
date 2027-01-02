@@ -10,7 +10,7 @@ import {makeFilm, mediaOf, NextAction, staleLines, Unsearched} from '../board.ts
 import {download} from '../draw.ts';
 import {DrawNote} from '../drawing.tsx';
 import {ProjectFrame} from '../frame.tsx';
-import {useKeys} from '../keys.tsx';
+import {usePlayKeys} from '../keys.tsx';
 import {isCalm} from '../media.ts';
 import {AiNote, part, SOURCES, Tabs, Thumb, Todo} from '../parts.tsx';
 import {Fit, nextRate, stage, useFilm, useStage, useVideo} from '../player.tsx';
@@ -20,6 +20,8 @@ import {FilmStrip} from '../timeline.tsx';
 import {isTour, viewOnly} from '../tour.tsx';
 import {alarm, Button, clock, cx, dayText, Icon, Notice, sizeText, Spinner, toast, ui} from '../ui.tsx';
 import css from './Done.module.css';
+import {ShareButton} from './Share.tsx';
+import {Thumbnail} from './Thumbnail.tsx';
 
 /** 만드는 중, 멈춤, 완성 */
 export function Done() {
@@ -48,7 +50,7 @@ function Making({stopped}: {stopped?: boolean}) {
             {ahead === null && <><p style={{marginTop: stopped ? 14 : 0}}><b>{total}개 장면 중 {done}개 완료</b></p>
             <div className={part.progress} style={{marginBottom: 14}}><i style={{width: `${(done / total) * 100}%`}} /></div></>}
             {stopped ? <><h3 style={{marginTop: 18}}>해결 방법</h3><ol className={part.todo}>{[DRAWS ? 'PC의 Chrome이나 Edge에서 이 화면을 엽니다' : '다른 프로그램을 닫습니다', '이어서 만들기를 누릅니다', ...(DRAWS ? ['끝날 때까지 창을 열어 둡니다'] : [])].map((x, i) => <li key={x} className={part.now}><em>{i + 1}</em><span>{x}</span></li>)}</ol></>
-              : <><Todo steps={data.project.publish ? STEPS.slice(0, 3) : STEPS} at={ahead !== null ? -1 : Math.max(0, NAMES.indexOf(job?.step ?? ''))} />{job?.log.map((l) => <p key={l.at} className={ui.s}>{l.text}</p>)}{DRAWS ? <DrawNote /> : <p className={ui.s} style={{marginTop: 14}}>창을 닫아도 계속 진행됩니다.{!SITE && ' 그동안 PC가 조금 느려질 수 있습니다.'}</p>}</>}
+              : <><Todo steps={data.project.publish ? STEPS.slice(0, 3) : STEPS} at={ahead !== null ? -1 : Math.max(0, NAMES.indexOf(job?.step ?? ''))} />{job?.log.map((l) => <p key={l.at} className={ui.s}>{l.text}</p>)}<DrawNote /></>}
           </div>
           <div className={part.foot}>{stopped ? <><Button look="primary" icon="play" disabled={t.running !== null} onClick={() => makeFilm(t)}>이어서 만들기</Button><Button onClick={() => t.go('scenes')}>장면 보기</Button></> : <Button size="small" icon="x" onClick={t.stop}>중지</Button>}</div>
         </aside>
@@ -71,14 +73,14 @@ function Copy({text, done, look, children}: {text: string; done: string; look?: 
 const LIMIT = 5000;
 
 function Finished({film, just}: {film: Film; just: boolean}) {
-  const t = useCurrent(), {data} = t, left = filmLeft(data), notice = aiNotice(data), fresh = data.state.status === 'done', [tab, setTab] = useState<'up' | 'src' | 'file'>('up'), link = (what: string, save = '') => `/api/media/${t.id}/film/${what}?${save}v=${encodeURIComponent(film.made)}`;
-  const props = useFilm(data), ref = useRef<HTMLVideoElement>(null), draft = useStage(props), video = useVideo(ref, fresh ? link('mp4') : null), control = fresh ? video : draft.control, [rate, setRate] = useState(1);
+  const t = useCurrent(), {data} = t, left = filmLeft(data), notice = aiNotice(data), fresh = data.state.status === 'done', [tab, setTab] = useState<'up' | 'thumb' | 'src' | 'file'>('up'), info = useRef<HTMLElement>(null), link = (what: string, save = '') => `/api/media/${t.id}/film/${what}?${save}v=${encodeURIComponent(film.made)}`;
+  const props = useFilm(data), ref = useRef<HTMLVideoElement>(null), draft = useStage(props, 0, fresh), video = useVideo(ref, fresh ? link('mp4') : null), control = fresh ? video : draft.control, [rate, setRate] = useState(1);
   const save = (what: string) => download(link(what, 'save=1&')), {title} = t.project, publish = t.project.publish, chapters = data.project.format === 'short' ? '' : chapterText(t.project.chapters, data.chapters, film.seconds), all = [publish?.description, chapters, VOICE_NOTE[voiceIn(film, t.project.voice)], notice?.scenes.length && `${notice.scenes.map((n) => `${n}번`).join(', ')} 장면의 그림은 AI로 만들었습니다.`, data.credit_text].filter(Boolean).join('\n\n');
   const [keeping, setKeeping] = useState(false);
   /** 폴더를 지금 영상에 맞춘 뒤 열거나 하나로 묶어 받는다 */
   const keep = async (open: boolean) => { setKeeping(true); await t.settle(); const made = await act(server.projects[':p'].keep.$post({param: {p: t.id}, json: {open}})); await t.refresh(); setKeeping(false); if (made && !open) download(`/api/media/${t.id}/keep.zip`); };
   const speed = () => { const next = nextRate(rate); setRate(next); draft.setRate(next); if (ref.current) ref.current.playbackRate = next; };
-  useKeys({Space: control.toggle});
+  usePlayKeys(control);
   // 지켜보던 사람에게는 타임라인의 장면이 차례로 밝아진다
   useLayoutEffect(() => { if (just && !isCalm()) document.querySelectorAll('footer [data-clips]>*').forEach((el, i) => el.animate([{opacity: 0}, {opacity: 1}], {duration: 320, delay: 700 + Math.min(i, 40) * 45, easing: 'ease-out', fill: 'backwards'})); }, []);
   const busy = keeping || t.running !== null;
@@ -88,7 +90,7 @@ function Finished({film, just}: {film: Film; just: boolean}) {
     <ProjectFrame action={fresh ? <Button look="primary" icon="down" onClick={() => save('mp4')}>다운로드</Button> : <NextAction />} strip={<FilmStrip {...{props, control}} fonts={draft.fonts} onPick={(id) => { const row = data.view.board.find((b) => b.id === id); if (row) control.seek(row.start); }} />}>
       <div className={cx(css.finished, just && css.just)} data-stack>
         <div className={css.top} data-sheet="">
-          <section className={stage.stage} aria-label="완성 영상">{fresh ? <Fit tall={data.project.format === 'short'}><video ref={ref} src={link('mp4')} preload="auto" playsInline aria-label={`완성 영상: ${title}`} onClick={control.toggle} /></Fit> : draft.stage}</section>
+          <section className={stage.stage} aria-label="완성 영상">{fresh ? <Fit tall={data.project.format === 'short'}><video ref={ref} poster={isTour(t.id) ? undefined : `/api/media/${t.id}/poster?v=${encodeURIComponent(film.made)}`} src={link('mp4')} preload="auto" playsInline aria-label={`완성 영상: ${title}`} onClick={control.toggle} /></Fit> : draft.stage}</section>
           <div className={css.about}>
             {!fresh && <span className={cx(ui.tag, ui.tagAsk)}>수정한 내용의 미리보기</span>}
             <h2><mark>{title}</mark></h2>
@@ -106,14 +108,15 @@ function Finished({film, just}: {film: Film; just: boolean}) {
             <div className={cx(css.acts, css.pc)} role="group" aria-label="이어서 하기">
               <h3>이어서 하기</h3>
               {fresh && data.project.format === 'long' && <Button icon="port" disabled={t.running !== null} onClick={() => (isTour(t.id) ? viewOnly() : t.go('shorts'))}>쇼츠로 바꾸기</Button>}
+              <ShareButton {...{fresh, busy}} />
               <Button icon="cl" onClick={() => t.go('edit')}>편집으로 돌아가기</Button>
             </div>
           </div>
         </div>
-        <aside className={css.info}>
-          <Tabs value={tab} options={[{value: 'up', text: '업로드 정보', icon: 'up'}, {value: 'src', text: '출처', icon: 'link'}, {value: 'file', text: '파일', icon: 'file'}]} onChange={setTab} />
+        <aside ref={info} className={css.info}>
+          <Tabs value={tab} options={[{value: 'up', text: '업로드 정보', icon: 'up'}, {value: 'thumb', text: '썸네일', icon: 'photo'}, {value: 'src', text: '출처', icon: 'link'}, {value: 'file', text: '파일', icon: 'file'}]} onChange={(to) => { setTab(to); /* 썸네일은 크다. 그림과 다운로드 버튼이 함께 보이게 올린다 */ if (to === 'thumb') info.current?.scrollIntoView({block: 'start', behavior: isCalm() ? 'auto' : 'smooth'}); }} />
           <p className={css.note}>자막과 자료 편집은 PC에서 열어 주세요.</p>
-          <div className={part.scroll} key={tab}>{tab === 'up' && notice && <p className={css.ai}>{notice.text}</p>}{data.kept?.error && <div style={{marginBottom: 14}}><Notice tone="bad" icon="warn" title={data.kept.error.message}>{data.kept.error.next} 만든 영상은 그대로 있고, 아래의 다운로드도 됩니다.<div className={part.row} style={{marginTop: 8}}><Button size="small" icon="redo" disabled={keeping || t.running !== null} onClick={() => keep(!SITE)}>{SITE ? '다시 모아 다운로드(ZIP)' : '다시 모으기'}</Button>{keeping && <Spinner />}</div></Notice></div>}{tab === 'up' ? <Upload {...{film, fresh}} length={all.length} /> : tab === 'src' ? <Sources fresh={fresh} /> : <Files {...{film, fresh, save, keep, keeping}} />}</div>
+          <div className={part.scroll} key={tab}>{tab === 'up' && notice && <p className={css.ai}>{notice.text}</p>}{data.kept?.error && <div style={{marginBottom: 14}}><Notice tone="bad" icon="warn" title={data.kept.error.message}>{data.kept.error.next} 만든 영상은 그대로 있고, 아래의 다운로드도 됩니다.<div className={part.row} style={{marginTop: 8}}><Button size="small" icon="redo" disabled={keeping || t.running !== null} onClick={() => keep(!SITE)}>{SITE ? '다시 모아 다운로드(ZIP)' : '다시 모으기'}</Button>{keeping && <Spinner />}</div></Notice></div>}{tab === 'up' ? <Upload {...{film, fresh}} length={all.length} /> : tab === 'thumb' ? <Thumbnail seconds={film.seconds} /> : tab === 'src' ? <Sources fresh={fresh} /> : <Files {...{film, fresh, save, keep, keeping}} />}</div>
           <div className={part.foot}>
             {tab === 'src' ? copyCredits : copyAll()}
             {(!fresh || tab !== 'file') && collect}

@@ -19,6 +19,7 @@ import {printPick, printScript} from './view.ts';
  * 만든 영상과 화면은 자료 폴더의 check에 둔다. 다음에 돌리면 지난번 기록이 남아 있는지로 볼륨을 확인한다.
  */
 const PORT = 24318, SITE = `http://localhost:${PORT}`, OUT = path.join(DATA, 'check'), LAST = path.join(OUT, 'last.json'), home = fs.mkdtempSync(path.join(os.tmpdir(), 'studio-check-')), data = path.join(home, 'data');
+const TIMES = Math.max(1, Number(process.env.CHECK_TIMES ?? 1));
 const password = randomBytes(18).toString('base64url'), P = '20260101-chek', folder = path.join(data, 'projects', P);
 const results: {name: string; ok: boolean | null; say: string}[] = [], began = Date.now(), seconds = (from: number) => `${((Date.now() - from) / 1000).toFixed(1)}초`, mb = (bytes: number) => `${Math.round(bytes / 1024 ** 2)}MB`;
 const tell = (name: string, ok: boolean | null, say: string) => { results.push({name, ok, say}); console.log(`[${ok === null ? '모름' : ok ? '통과' : '실패'}] ${name}: ${say}`); };
@@ -34,6 +35,13 @@ function prepare() {
   fs.cpSync(path.join(ROOT, 'samples/space-sandwich'), folder, {recursive: true});
   const read = (name: string) => JSON.parse(fs.readFileSync(path.join(folder, name), 'utf8')), write = (name: string, value: unknown) => fs.writeFileSync(path.join(folder, name), JSON.stringify(value));
   const script = Script.parse(read('script.json')), scenes = Scenes.parse(read('scenes.json')), at = new Date().toISOString();
+  // 긴 영상을 볼 때는 예시를 여러 번 잇는다: CHECK_TIMES=16이면 약 10분
+  if (TIMES > 1) {
+    const ids = new Map<string, string>(), name = (id: string, n: number) => { const made = String(script.lines.length * n + script.lines.findIndex((l) => l.id === id) + 1).padStart(2, '0'); ids.set(`${n}/${id}`, made); return made; }, all = Array.from({length: TIMES}, (_, n) => n);
+    script.lines = all.flatMap((n) => script.lines.map((l) => ({...l, id: name(l.id, n)})));
+    scenes.scenes = all.flatMap((n) => scenes.scenes.map((s) => ({...s, id: ids.get(`${n}/${s.line_id}`)! + s.id.slice(s.line_id.length), line_id: ids.get(`${n}/${s.line_id}`)!})));
+    write('script.json', script);
+  }
   write('scenes.json', {...scenes, scenes: scenes.scenes.map((s) => ({...s, pick_from: printPick(s)}))});
   write('project.json', Project.parse({...read('project.json'), id: P, confirmed: {script: {at, from: printScript(script.lines)}, asks: null, watched: null}, publish: {description: '점검', first: '점검', title_fix: null, title_reason: null, by: 'user', from: '0'.repeat(16)}}));
   return script.lines.map((l) => l.id);
@@ -134,13 +142,13 @@ try {
         }
         for (;;) {
           const {job, film} = await ok('GET', `/projects/${P}`);
-          if (job.state === 'running') { must(Date.now() - from < 30 * 60_000, '30분이 지나도 끝나지 않았습니다'); await wait(1000); continue; }
+          if (job.state === 'running') { must(Date.now() - from < TIMES * 5 * 60_000 + 30 * 60_000, '정한 시간이 지나도 끝나지 않았습니다'); await wait(1000); continue; }
           must(job.state === 'done' && film, `${job.error?.message ?? job.state}. ${job.error?.next ?? ''}`);
           const saved = path.join(OUT, 'film.mp4');
           fs.copyFileSync(path.join(folder, 'render/film.mp4'), saved);
           await ff('ffmpeg', ['-y', '-v', 'error', '-ss', '4', '-i', saved, '-frames:v', '1', path.join(OUT, 'frame.png')]);
           must(film.way === 'web', `기본 방식이 되지 않아 예비 방식으로 만들었습니다(${seconds(from)}). ${film.why}`);
-          return `${film.seconds.toFixed(1)}초 영상을 ${seconds(from)}에 만듦, ${mb(film.size)}, 점검에서 찾은 것 ${film.problems.length}개. 글꼴과 화면은 ${path.join(OUT, 'frame.png')}에서 눈으로 확인하세요`;
+          return `${film.seconds.toFixed(1)}초 영상을 ${seconds(from)}에 만듦, ${mb(film.size)}, 점검에서 찾은 것 ${film.problems.length}개${film.problems.map((p: {message: string}) => ' (' + p.message + ')').join('')}. 글꼴과 화면은 ${path.join(OUT, 'frame.png')}에서 눈으로 확인하세요`;
         }
       } finally { await visitor?.close(); }
     });
@@ -157,6 +165,7 @@ try {
 } finally {
   clearInterval(meter);
   await stop();
+  if (results.some((r) => r.ok === false)) console.log(`\n서버가 마지막에 적은 것\n${log.join('').split('\n').filter((l) => /오류|못했|브라우저|[Ee]rror/.test(l)).slice(-15).join('\n').slice(-3000)}`);
   fs.rmSync(home, {recursive: true, force: true, maxRetries: 10, retryDelay: 300});
 }
 const peak = (() => { try { return Number(fs.readFileSync('/sys/fs/cgroup/memory.peak', 'utf8')); } catch { return null; } })();

@@ -8,8 +8,11 @@ import {piecesOf, soundUrl} from '../video/sound.ts';
 import {timelineWith, type SceneTry, type Try} from '../video/rows.ts';
 import {sideOf} from '../look.ts';
 import {read, server, type ProjectData} from './api.ts';
-import {film, imagesOf, sizeOf, useFonts, videoImages} from './film.tsx';
+import {film, imagesOf, sizeOf, useCame, useFonts, videoImages} from './film.tsx';
+import {lightUrl} from './picture.tsx';
 import css from './player.module.css';
+import {useCurrent} from './project.tsx';
+import {ui} from './ui.tsx';
 
 /** 저장한 장면으로 영상을 화면에서 바로 재생한다. 완성 영상과 같은 틀(Film)과 편집표를 쓴다 */
 
@@ -67,12 +70,12 @@ function useWatchers() {
 
 /** idle이면 재생기를 아직 그리지 않는다. 그동안 옮긴 자리와 누른 재생은 그릴 때 이어받는다 */
 export function useStage(props: FilmProps, first = 0, idle = false) {
-  const fonts = useFonts(props.channel.caption.font.id), ref = useRef<PlayerRef>(null), [playing, setPlaying] = useState(false), [rate, setRate] = useState(1), until = useRef<number | null>(null), watchers = useWatchers(), start = useRef(Math.round(first * FPS)), wanted = useRef(false);
+  const fonts = useFonts(props.channel.caption.font.id, idle), [box, came] = useCame(fonts && !idle), {data} = useCurrent(), /** 첫 자리를 떠났다 */ [moved, setMoved] = useState(false), ref = useRef<PlayerRef>(null), [playing, setPlaying] = useState(false), [rate, setRate] = useState(1), until = useRef<number | null>(null), watchers = useWatchers(), start = useRef(Math.round(first * FPS)), wanted = useRef(false);
   useEffect(() => {
     const p = ref.current;
     if (!p) return;
     const on = () => setPlaying(true), off = () => { setPlaying(false); until.current = null; };
-    const move = ({detail: {frame}}: {detail: {frame: number}}) => { watchers.tell(frame / FPS); if (until.current !== null && frame >= until.current) p.pause(); };
+    const move = ({detail: {frame}}: {detail: {frame: number}}) => { watchers.tell(frame / FPS); if (frame !== start.current) setMoved(true); if (until.current !== null && frame >= until.current) p.pause(); };
     p.addEventListener('play', on); p.addEventListener('pause', off); p.addEventListener('ended', off); p.addEventListener('frameupdate', move);
     if (p.getCurrentFrame() !== start.current) p.seekTo(start.current);
     watchers.tell(start.current / FPS);
@@ -89,9 +92,15 @@ export function useStage(props: FilmProps, first = 0, idle = false) {
   };
   /** over는 화면 위에 겹쳐 놓을 것이다 */
   const stageWith = (over?: ReactNode) => (
-    <Fit tall={props.orientation === 'portrait'}>{fonts && !idle && <div aria-hidden="true" style={{display: 'contents'}}><Player ref={ref} {...film} {...sizeOf(props.orientation)} inputProps={props} durationInFrames={Math.max(1, props.timeline.frames)} initialFrame={Math.max(0, Math.min(last, start.current))} playbackRate={rate} acknowledgeRemotionLicense style={{width: '100%', height: '100%'}} /></div>}{over}</Fit>
+    <Fit tall={props.orientation === 'portrait'}>{fonts && !idle && <div ref={box} aria-hidden="true" style={{display: 'contents'}}><Player ref={ref} {...film} {...sizeOf(props.orientation)} inputProps={props} durationInFrames={Math.max(1, props.timeline.frames)} initialFrame={Math.max(0, Math.min(last, start.current))} playbackRate={rate} acknowledgeRemotionLicense style={{width: '100%', height: '100%'}} /></div>}{!idle && !came && !moved && <First {...{data, props}} at={start.current} />}{over}</Fit>
   );
   return {control, stage: stageWith(), stageWith, rate, setRate, fonts};
+}
+
+/** 재생기가 그림을 받기 전에 덮는 것. 그 장면의 그림만 보이고 자막은 없다 */
+function First({data, props, at}: {data: ProjectData; props: FilmProps; at: number}) {
+  const s = props.timeline.scenes.findLast((x) => x.from <= at) ?? props.timeline.scenes[0], m = data.media.media.find((x) => x.id === s?.pick), [x, y] = s?.focus ?? [0.5, 0.5];
+  return m?.thumb ? <img className={ui.first} src={lightUrl(data.project.id, m)} style={{objectPosition: `${x * 100}% ${y * 100}%`}} alt="" /> : null;
 }
 
 /** 완성한 영상 파일 */

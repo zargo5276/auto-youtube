@@ -56,6 +56,8 @@ export async function makeGoogleLogin({origin, secret, google: {id: clientId, se
   const ofOwner = db.prepare('SELECT "sub", "email" FROM "owner"'), pinned = () => { const row = ofOwner.get() as {sub: string; email: string} | undefined; return row?.email === owner ? row.sub : null; };
   /** 나이와 이용 조건을 확인한 기록. 판이 바뀌어 다시 확인하면 줄이 늘고 앞의 줄은 그대로 둔다. 그때 확인한 판을 남긴다 */
   db.exec('CREATE TABLE IF NOT EXISTS "agreement" ("userId" TEXT NOT NULL, "age" INTEGER NOT NULL, "terms" TEXT NOT NULL, "privacy" TEXT NOT NULL, "at" TEXT NOT NULL, PRIMARY KEY ("userId", "age", "terms", "privacy"))');
+  /** 나이와 이용 조건을 확인하지 않은 사람이 마지막으로 로그인한 때. 로그인 기록(session)은 로그아웃하거나 기한이 지나면 지워지므로 따로 둔다. 확인하면 쓸 일이 없어 지운다 */
+  db.exec('CREATE TABLE IF NOT EXISTS "waiting" ("userId" TEXT PRIMARY KEY, "seen" TEXT NOT NULL)');
   const auth = betterAuth({
     baseURL: origin, basePath: '/api/auth', secret, database: db, telemetry: {enabled: false}, trustedOrigins: [origin],
     // 오류에 받은 답이 통째로 붙어 오기도 한다. 부품이 지은 글의 앞부분만 적는다
@@ -99,6 +101,7 @@ export async function makeGoogleLogin({origin, secret, google: {id: clientId, se
           db.prepare('INSERT OR REPLACE INTO "owner" ("one", "sub", "email") VALUES (1, ?, ?)').run(trip.sub, owner);
           db.prepare('UPDATE "user" SET "email" = ? WHERE "id" = ?').run(owner, s.userId);
         }
+        if (confirmedOf(s.userId) === 'no') db.prepare('INSERT OR REPLACE INTO "waiting" ("userId", "seen") VALUES (?, ?)').run(s.userId, new Date().toISOString());
         return {data: {...s, ipAddress: null, userAgent: null, expiresAt: new Date(Date.now() + (keep ? LONG : SHORT))}};
       }}},
     },
@@ -112,6 +115,8 @@ export async function makeGoogleLogin({origin, secret, google: {id: clientId, se
     },
   });
   await (await getMigrations(auth.options)).runMigrations();
+  // 이 표가 없던 때의 계정. 로그인 기록이 남아 있으면 그때부터, 없으면 지금부터 센다
+  db.prepare('INSERT INTO "waiting" ("userId", "seen") SELECT u."id", coalesce((SELECT max("createdAt") FROM "session" WHERE "userId" = u."id"), ?) FROM "user" u WHERE u."id" NOT IN (SELECT "userId" FROM "waiting") AND u."id" NOT IN (SELECT "userId" FROM "agreement")').run(new Date().toISOString());
   const ofSession = db.prepare('SELECT s."expiresAt" AS until, u."email" AS email, u."id" AS user FROM "session" s JOIN "user" u ON u."id" = s."userId" WHERE s."id" = ?');
   const ofUser = db.prepare('SELECT "accountId" AS sub FROM "account" WHERE "userId" = ? AND "providerId" = \'google\''), ofSub = db.prepare('SELECT u."email" AS email FROM "account" a JOIN "user" u ON u."id" = a."userId" WHERE a."accountId" = ? AND a."providerId" = \'google\'');
   /** OWNER_EMAIL을 바꾸기 전에 주인이던 계정인가 */
@@ -166,16 +171,17 @@ export async function makeGoogleLogin({origin, secret, google: {id: clientId, se
   const confirmedOf = (user: string): Confirmed => { const {now, n} = agreed.get(LEGAL.age, LEGAL.terms, LEGAL.privacy, user) as {now: number | null; n: number}; return now ? 'yes' : n ? 'again' : 'no'; };
   /** 운영자는 이용 조건을 정하는 쪽이라 확인받지 않는다 */
   const confirmed = (w: Who): Confirmed => (w.account.id === OWNER.id ? 'yes' : confirmedOf(w.user!));
-  const confirm = (w: Who) => void db.prepare('INSERT OR IGNORE INTO "agreement" ("userId", "age", "terms", "privacy", "at") VALUES (?, ?, ?, ?, ?)').run(w.user!, LEGAL.age, LEGAL.terms, LEGAL.privacy, new Date().toISOString());
-  const members = (): Member[] => (db.prepare('SELECT u."id" AS id, u."createdAt" AS at, a."accountId" AS sub FROM "user" u JOIN "account" a ON a."userId" = u."id" AND a."providerId" = \'google\'').all() as {id: string; at: string; sub: string}[])
-    .filter((u) => u.sub !== pinned()).map((u) => ({account: accountOf(u.id), joined: Date.parse(u.at), confirmed: confirmedOf(u.id) === 'yes'}));
+  const confirm = (w: Who) => { db.prepare('INSERT OR IGNORE INTO "agreement" ("userId", "age", "terms", "privacy", "at") VALUES (?, ?, ?, ?, ?)').run(w.user!, LEGAL.age, LEGAL.terms, LEGAL.privacy, new Date().toISOString()); db.prepare('DELETE FROM "waiting" WHERE "userId" = ?').run(w.user!); };
+  const members = (): Member[] => (db.prepare('SELECT u."id" AS id, u."email" AS email, u."createdAt" AS at, a."accountId" AS sub, (SELECT "seen" FROM "waiting" WHERE "userId" = u."id") AS seen FROM "user" u JOIN "account" a ON a."userId" = u."id" AND a."providerId" = \'google\'').all() as {id: string; email: string; at: string; sub: string; seen: string | null}[])
+    // OWNER_EMAIL을 바꾼 바로 뒤에는 앞의 주인과 새 주인 모두 아직 주인으로 적히지 않았다
+    .filter((u) => u.sub !== pinned()).map((u) => { const state = confirmedOf(u.id), joined = Date.parse(u.at); return {account: accountOf(u.id), joined, confirmed: state === 'yes', unsure: state === 'no' && u.seen !== null && !wasOwner(u.sub) && low(u.email) !== owner ? Date.parse(u.seen) : null}; });
 
   /** 계정을 지운다. 로그인한 기록, Google 계정 번호, 이름과 이메일이 모두 없어진다. 하나라도 지우지 못하면 아무것도 지우지 않고 오류를 낸다 */
   function drop(id: string) {
     cut.set(id, Date.now());
     db.exec('BEGIN IMMEDIATE');
     try {
-      for (const [table, key] of [['session', 'userId'], ['agreement', 'userId'], ['account', 'userId'], ['user', 'id']] as const) db.prepare(`DELETE FROM "${table}" WHERE "${key}" = ?`).run(id);
+      for (const [table, key] of [['session', 'userId'], ['agreement', 'userId'], ['waiting', 'userId'], ['account', 'userId'], ['user', 'id']] as const) db.prepare(`DELETE FROM "${table}" WHERE "${key}" = ?`).run(id);
       db.exec('COMMIT');
     } catch (e) { db.exec('ROLLBACK'); throw e; }
     // 쓰던 기록(-wal)에 옛 글이 남지 않게 표에 합치고 비운다

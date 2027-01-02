@@ -5,6 +5,7 @@ import {LIMITS} from './look.ts';
 import {EFFECT_IDS, LICENSE_IDS} from './sound.ts';
 import {FIELDS, ITEMS} from './brief.ts';
 import {CHAPTER} from './chapters.ts';
+import {LAYOUTS, SPOTS, THUMB} from './thumbnail.ts';
 import {FIRST_AI, MAKERS, SPEAKERS} from './models.ts';
 
 /**
@@ -181,6 +182,9 @@ export type Idea = z.infer<typeof Idea>;
 
 const Reference = z.strictObject({url: z.url(), title: z.string().trim().min(1).max(200), at: Time, lessons: z.array(z.strictObject({part: z.enum(['opening', 'structure', 'pace', 'voice']), text: z.string().trim().min(1).max(LIMITS.lesson)})).min(1).max(LIMITS.lessons)});
 const Chapters = z.strictObject({text: z.string().max(CHAPTER.most), times: z.string().max(4000)});
+/** 썸네일에서 고친 것. 손대지 않은 배치와 칸은 비어 있고 처음 값을 쓴다 */
+const ThumbLook = z.strictObject({media: z.string().max(80).nullable(), spot: z.enum(SPOTS), focus: z.number().min(0).max(100).nullable()});
+const Thumbnail = z.strictObject({layout: z.enum(LAYOUTS), text: z.string().max(THUMB.most).nullable(), looks: z.strictObject({full: ThumbLook.optional(), half: ThumbLook.optional(), band: ThumbLook.optional()})});
 const ProjectFields = z.strictObject({
   v,
   id: ProjectId,
@@ -219,6 +223,8 @@ const ProjectFields = z.strictObject({
   }).nullable(),
   /** 직접 고친 유튜브 챕터. 비우면 넣지 않는다. times는 고칠 때의 구간 시각이라, 뒤에 시각이 바뀌었는지 안다. null이면 구간으로 저절로 만든다 */
   chapters: Chapters.nullable().default(null),
+  /** 썸네일. 1.3까지의 영상에는 없다 */
+  thumbnail: Thumbnail.nullable().default(null),
 });
 export const Project = ProjectFields.refine((p) => LENGTHS[p.format].includes(p.target_seconds), {path: ['target_seconds'], error: '이 형식에서 고를 수 없는 길이입니다'});
 export type Project = z.infer<typeof Project>;
@@ -227,7 +233,7 @@ export type Project = z.infer<typeof Project>;
 export const NewProject = ProjectFields.pick({topic: true, format: true});
 export const ProjectPatch = ProjectFields.pick({title: true, topic: true, detail: true, format: true, target_seconds: true, style: true, direction: true, voice: true, publish: true}).partial()
   // 기본값이 있는 칸을 그대로 쓰면, 다른 칸만 보내도 기본값이 채워져 저장한 것을 지운다
-  .extend({reference: Reference.nullable().optional(), chapters: Chapters.nullable().optional()});
+  .extend({reference: Reference.nullable().optional(), chapters: Chapters.nullable().optional(), thumbnail: Thumbnail.nullable().optional()});
 export type ProjectPatch = z.infer<typeof ProjectPatch>;
 
 export const Research = z.strictObject({

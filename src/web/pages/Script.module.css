@@ -10,6 +10,7 @@ button.section:hover{background:var(--hov)}
 .title{font:700 32px/1.25 var(--disp);letter-spacing:-.01em}
 .about{display:flex;align-items:center;gap:6px 12px;flex-wrap:wrap;margin-top:4px}
 .about label{cursor:pointer}
+.caution{margin-top:16px}
 /* 한 줄은 시각, 대사, 화면이다. 고른 문장만 크게 읽는다 */
 .line{display:grid;grid-template-columns:44px minmax(0,1fr) 116px;gap:12px;align-items:center;border-radius:4px;padding:10px 12px 10px 8px;position:relative}
 .line:hover{background:var(--row-hov)}

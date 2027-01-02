@@ -1,10 +1,14 @@
 import {useEffect, useRef, useState, type RefObject} from 'react';
+import {EXAMPLE_ID} from '../example/id.ts';
 import {isCalm} from './media.ts';
 import css from './picture.module.css';
 import {cx} from './ui.tsx';
 
 /** 그림이 움직이는 방식: 색연필 선, 훑어보기, 마우스를 올린 장면의 재생. 키보드로 하는 일에는 움직임을 넣지 않는다 */
 export {css as picture};
+
+/** 큰 자리에 먼저 보일 그림의 주소. 원본은 1MB쯤이라 가로 960의 그림을 쓴다. 예시 영상은 읽기만 해서 이미 있는 작은 그림을 쓴다 */
+export const lightUrl = (project: string, m: {id: string; file: string | null; drawn: unknown}) => `/api/media/${project}/${m.file && !m.drawn && project !== EXAMPLE_ID ? 'view' : 'thumb'}/${m.id}`;
 
 /* ───────── 색연필 선 ───────── */
 

@@ -41,14 +41,15 @@ const beat = async (p: string, tab: string, more: object = {}, who = 'a') => ask
 const keyOf = (p: string, tab: string, not: string | null = null, more: object = {}) => until(async () => { const got = await json(await beat(p, tab, more)); return (got.key !== not && got.key) as string; }, '구간의 암호');
 const put = (key: string, at: number | string, raw: Uint8Array, who = 'a') => ask(who, `/api/render/${key}?at=${at}`, {method: 'PUT', raw});
 const done = (key: string, body: unknown = {layout: [], captions: []}, who = 'a') => ask(who, `/api/render/${key}/done`, {method: 'POST', body});
-let good: Buffer, small: Buffer, short: Buffer, p = '';
+let good: Buffer, /** 리눅스의 Chrome이 만든 것처럼 밝기를 0~255로 적은 것 */ wide: Buffer, small: Buffer, short: Buffer, p = '';
 const first = {...patience};
 const SAMPLE = ['-i', path.join(import.meta.dirname, '../src/web/sample/clip-launch.mp4'), '-an', '-r', '30'];
-const clip = async (name: string, args: string[]) => { const out = path.join(dir, name); await ff('ffmpeg', ['-y', '-v', 'error', ...args, '-c:v', 'libx264', '-pix_fmt', 'yuv420p', '-preset', 'ultrafast', '-movflags', '+faststart', out]); return fs.readFileSync(out); };
+const clip = async (name: string, args: string[], color = 'yuv420p') => { const out = path.join(dir, name); await ff('ffmpeg', ['-y', '-v', 'error', ...args, '-c:v', 'libx264', '-pix_fmt', color, '-preset', 'ultrafast', '-movflags', '+faststart', out]); return fs.readFileSync(out); };
 
 before(async () => {
   fs.mkdirSync(DATA, {recursive: true});
   good = await clip('good.mp4', [...SAMPLE, '-vf', 'scale=1920:1080', '-frames:v', '30']);
+  wide = await clip('wide.mp4', [...SAMPLE, '-vf', 'scale=1920:1080:out_range=pc', '-frames:v', '30'], 'yuvj420p');
   small = await clip('small.mp4', [...SAMPLE, '-vf', 'scale=1280:720', '-frames:v', '30']);
   short = await clip('short.mp4', [...SAMPLE, '-vf', 'scale=1920:1080', '-frames:v', '29']);
 });
@@ -93,8 +94,8 @@ test('구간을 차례로 받아 확인하고 끝낸다. 나눠 보낸 것과 �
   assert.deepEqual(JSON.parse(fs.readFileSync(`${fileOf({project: p}, 0)}.json`, 'utf8')), {layout: [{frame: 7, texts: [box]}], captions: [line]}, '이 구간 밖의 것은 버린다');
   // 지난 구간에는 더 쓰지 못한다
   assert.deepEqual([(await put(key, 0, good)).status, (await done(key)).status, (await ask('a', `/api/render/${key}`)).status], [404, 404, 404]);
-  await put(next, 0, good);
-  assert.equal((await done(next)).status, 200);
+  await put(next, 0, wide);
+  assert.equal((await done(next)).status, 200, '리눅스에서 그린 구간도 받는다');
   assert.equal((await until(async () => { const j = await jobOf(p); return j.state !== 'running' && j; }, '끝')).state, 'done');
 });
 

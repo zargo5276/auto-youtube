@@ -5,6 +5,7 @@ import {z} from 'zod';
 import {editFromOld, FIRST_OLD, loosen, mergeLook, withLook} from '../look.ts';
 import {isBasic, mergeEffects, mergeMusic} from '../sound.ts';
 import {account, DATA, isOwner, own, ROOT, SERVER_MODE} from './account.ts';
+import {dropScratch} from './scratch.ts';
 import {hasVault, seal, unseal} from './vault.ts';
 import {Before, Asks, Edit, FilmFile, FIRST_SETTINGS, ImageName, Job, LENGTHS, Library, Makes, Media, OldTemplate, Project, ProjectId, Research, Reviews, Scenes, Script, Settings, Sounds, Trials, VERSION, VoiceTakes,
   type EditPatches, type Format, type Look, type LookPatch, type SceneLookPatch, type Template} from '../schema.ts';
@@ -370,7 +371,7 @@ export function createProject(topic: string, format: Format, template: Template,
   const project: Project = {
     v: VERSION, id, created: at, updated: at, title: titleFrom(topic), topic: topic.trim(), detail: '',
     original: null, understood: null, suggestions: [], ideas: [], brief: null, format, target_seconds: LENGTHS[format][0]!, style: {name: 'story', pace: 'mid'}, pace_seconds: template.pace_seconds,
-    direction: null, reference: null, pasted: false, origin: null, voice: readSettings().voice, confirmed: {script: null, asks: null, watched: null}, publish: null, chapters: null,
+    direction: null, reference: null, pasted: false, origin: null, voice: readSettings().voice, confirmed: {script: null, asks: null, watched: null}, publish: null, chapters: null, thumbnail: null,
   };
   writeJson(path.join(dir, 'project.json'), project);
   const look = copyImages(template.look, images, dir);
@@ -426,6 +427,7 @@ export function trashProject(id: string) {
   move(projectDir(id), path.join(trashHome(), id));
   writeJson(trashedFile(id), {at: now()});
   forget(id);
+  dropScratch(id);
 }
 /** 휴지통에 넣은 때. 폴더 옆에 둔다 */
 const trashedFile = (id: string) => path.join(trashHome(), `${id}.json`);
@@ -461,10 +463,11 @@ function titleOf(dir: string) {
 
 /** 서버를 켤 때 한 번. 만들다 만 폴더를 치운다 */
 export const clearTemp = () => fs.rmSync(TEMP, {recursive: true, force: true});
-/** 서버를 켤 때 사람마다 한 번. 받다가 꺼져 남은 음원 조각을 치운다 */
+/** 서버를 켤 때 사람마다 한 번. 받다가 꺼져 남은 음원 조각과 임시 디스크에서 옮기다 만 영상을 치운다 */
 export function clearHalfSounds() {
   for (const id of listProjects()) {
     const dir = path.join(projectsHome(), id, 'sounds');
+    try { fs.rmSync(path.join(projectsHome(), id, 'render', 'new.mp4.part'), {force: true}); } catch (e) { console.error(e); }
     if (isFolder(dir)) for (const name of fs.readdirSync(dir)) if (HALF_SOUND.test(name)) try { fs.rmSync(path.join(dir, name), {force: true}); } catch (e) { console.error(e); }
   }
 }

@@ -1,0 +1,50 @@
+/* 썸네일: 검은 인화지에 큰 그림 하나와 안 셋을 놓고, 고른 안에 색연필로 두른다. 고치는 칸은 그 아래의 흰 종이에 있다 */
+.thumbs canvas{display:block;width:100%;height:auto}
+.sheet canvas{outline:1px solid var(--line)}
+/* 1440×900에서 다운로드 버튼까지 한 화면에 들어오는 높이다 */
+.sheet{display:grid;grid-template-columns:minmax(0,1fr) 148px 168px;gap:24px;padding:24px 28px}
+.big{position:relative;min-width:0;align-self:start}
+.lost{position:absolute;inset:auto 0 0;padding:10px 14px;background:var(--bads);color:var(--bads-ink)}
+.proofs{display:grid;align-content:space-between;gap:14px}
+.proofs button{border:0;padding:0;background:none;text-align:left;font-size:13px;color:var(--sub);display:grid;gap:6px}
+.proofs button>span{position:relative;display:block}
+.proofs button:hover,.proofs [aria-pressed=true]{color:var(--ink)}
+.proofs [aria-pressed=true]{font-weight:600}
+.proofs button:hover canvas{outline:2px solid var(--strong)}
+.proofs [aria-pressed=true]:hover canvas{outline:0}
+
+.edit{display:grid;grid-template-columns:minmax(0,1fr) 190px;gap:28px;padding:24px 28px 0 0}
+.edit label+p{margin-top:6px}
+.small{color:var(--bad)!important}
+.edit .line{display:flex;align-items:center;gap:20px;margin-top:20px}
+.line>b{flex:none;width:130px}
+.line input{flex:1;max-width:360px}
+.photos{display:grid;grid-template-columns:repeat(auto-fill,minmax(112px,1fr));gap:12px;margin:24px 0 14px;max-height:272px;overflow:hidden auto;padding:5px}
+.photos button{position:relative;border:0;padding:0;background:var(--bone2);aspect-ratio:16/9}
+.photos img{width:100%;height:100%;object-fit:cover;object-position:50% 25%}
+.photos button:hover img{opacity:.82}
+.phone h3{font-size:13px;color:var(--sub);font-family:var(--text);font-weight:600;margin-bottom:8px}
+/* 유튜브 목록의 폭 그대로이고, 오른쪽 아래에는 유튜브가 적는 영상 길이가 있다 */
+.seen{position:relative;width:168px;border-radius:8px;overflow:hidden}
+.seen i{position:absolute;right:5px;bottom:5px;padding:0 4px;border-radius:4px;background:var(--badge);color:var(--on-dark);font:600 12px/18px var(--text);font-variant-numeric:tabular-nums}
+.get{display:grid;gap:8px;margin:0 0 10px}
+.care{margin-top:24px;padding-top:14px;border-top:1px solid var(--line);color:var(--sub);font-size:13px}
+
+/* 쇼츠는 세로라 모두 한 줄에 놓는다 */
+[data-side=short] .sheet{grid-template-columns:minmax(0,236px) minmax(0,1fr) 168px}
+[data-side=short] .proofs{grid-template-columns:repeat(3,minmax(0,140px));align-content:end;gap:20px}
+
+@media(max-width:760px){
+  .sheet,[data-side=short] .sheet{grid-template-columns:minmax(0,1fr);margin-inline:-16px;padding:16px;gap:16px}
+  .proofs,[data-side=short] .proofs{grid-template-columns:repeat(3,minmax(0,1fr));gap:12px}
+  .proofs button{align-content:start;text-align:center}
+  [data-side=short] .big{width:62%;margin:auto}
+  .phone{display:flex;justify-content:space-between;align-items:end;gap:16px}
+  .edit{grid-template-columns:minmax(0,1fr);padding:22px 0 0}
+  .edit .line{flex-wrap:wrap;gap:8px 16px}
+  .line>b{width:100%}
+  .line input{max-width:none;height:44px}
+  .line button{min-height:44px}
+  .photos{grid-template-columns:repeat(3,minmax(0,1fr))}
+  .get button{height:44px}
+}

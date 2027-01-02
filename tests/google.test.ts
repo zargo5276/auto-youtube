@@ -596,3 +596,83 @@ test('자료 폴더가 아직 없는 새 서버도 켜진다', async () => {
   login.close();
   assert.ok(fs.existsSync(fresh));
 });
+
+test('가입 확인을 하지 않고 떠난 계정은 7일 뒤 지운다. 운영자, 확인한 사람, 판이 바뀐 사람, 만든 것이 있는 사람은 남는다', async () => {
+  const {dropUnsure, UNSURE_DAYS} = await import('../src/server/goodbye.ts'), edit = (sql: string) => { const db = new DatabaseSync(DB); try { db.exec(sql); } finally { db.close(); } };
+  login.close();
+  app = appOf(login = await open({open: true, ready: true}));
+  const gone = browser(), back = browser(), sure = browser(), again = browser(), works = browser(), boss = browser();
+  const mails = {gone: 'x1@example.com', back: 'x2@example.com', sure: 'x3@example.com', again: 'x4@example.com', works: 'x5@example.com'};
+  for (const [b, mail, agree] of [[gone, mails.gone, false], [back, mails.back, false], [sure, mails.sure, true], [again, mails.again, true], [works, mails.works, false], [boss, 'owner@example.com', false]] as const) await b.go(claimsOf(mail), {agree});
+  const idOf = (mail: string) => String(rows(`SELECT "id" FROM "user" WHERE "email" = '${mail}'`)[0]!.id), left = () => rows('SELECT "email" FROM "user"').map((r) => String(r.email));
+  edit(`UPDATE "agreement" SET "terms" = 'old' WHERE "userId" = '${idOf(mails.again)}'`);
+  const {dir: folder} = accountOf(idOf(mails.works));
+  fs.mkdirSync(path.join(folder, 'projects', '20270101-aaaa'), {recursive: true});
+  fs.writeFileSync(path.join(folder, 'projects', '20270101-aaaa', 'project.json'), '{}');
+  const day = 86_400_000, before = left(), now = Date.now();
+  await dropUnsure(login.members, login.drop, now + (UNSURE_DAYS - 0.5) * day);
+  assert.deepEqual(left(), before, '7일이 지나지 않았다');
+  // 한 사람은 전에 가입했지만 어제 다시 들어와 보았다
+  const old = new Date(now - 10 * day).toISOString();
+  for (const mail of Object.values(mails)) edit(`UPDATE "user" SET "createdAt" = '${old}' WHERE "email" = '${mail}'`);
+  edit(`UPDATE "waiting" SET "seen" = '${old}' WHERE "userId" IN (${[mails.gone, mails.sure, mails.again, mails.works].map((m) => `'${idOf(m)}'`).join()})`);
+  const id = idOf(mails.gone);
+  // 어제 로그인하고 로그아웃했다. 로그인 기록은 지워졌다
+  edit(`DELETE FROM "session" WHERE "userId" = '${idOf(mails.back)}'`);
+  await dropUnsure(login.members, login.drop, now);
+  assert.deepEqual(before.filter((x) => !left().includes(x)), [mails.gone]);
+  for (const [table, key] of [['session', 'userId'], ['account', 'userId'], ['agreement', 'userId'], ['waiting', 'userId']]) assert.equal(rows(`SELECT * FROM "${table}" WHERE "${key}" = '${id}'`).length, 0);
+  assert.equal((await gone.me()).in, false);
+  assert.equal(fs.existsSync(path.join(DATA, 'leaving', id)), false);
+  // 다시 로그인하면 새로 시작한다
+  await gone.go(claimsOf(mails.gone));
+  assert.equal((await gone.ask('/api/home')).status, 200);
+  fs.rmSync(folder, {recursive: true, force: true});
+});
+
+test('지우는 사이에 확인하거나 로그인한 사람, 답하는 중인 사람, 앞의 주인은 지우지 않는다. 표가 없던 때의 계정은 새로 센다', async () => {
+  const {dropUnsure, patience, whileAnswering} = await import('../src/server/goodbye.ts'), edit = (sql: string) => { const db = new DatabaseSync(DB); try { db.exec(sql); } finally { db.close(); } };
+  login.close();
+  app = appOf(login = await open({open: true, ready: true}));
+  const mails = ['y1@example.com', 'y2@example.com', 'y3@example.com'], all = mails.map(() => browser()), idOf = (mail: string) => String(rows(`SELECT "id" FROM "user" WHERE "email" = '${mail}'`)[0]!.id), has = (mail: string) => rows(`SELECT 1 FROM "user" WHERE "email" = '${mail}'`).length === 1;
+  for (const [i, b] of all.entries()) await b.go(claimsOf(mails[i]!), {agree: false});
+  const ids = mails.map(idOf), old = new Date(Date.now() - 30 * 86_400_000).toISOString(), age = () => edit(`UPDATE "waiting" SET "seen" = '${old}'`);
+  // 앞사람을 지우는 사이에 둘째가 확인하고 셋째가 다시 로그인한다
+  age();
+  const order = login.members().filter((m) => ids.includes(m.account.id)).map((m) => m.account.id), [first, second, third] = order.map((id) => ids.indexOf(id)) as [number, number, number];
+  let done = false;
+  const late = () => login.members().filter((m) => ids.includes(m.account.id));
+  await dropUnsure(late, (id) => {
+    login.drop(id);
+    if (done) return;
+    done = true;
+    edit(`INSERT INTO "agreement" VALUES ('${ids[second]}', ${LEGAL.age}, '${LEGAL.terms}', '${LEGAL.privacy}', '${old}')`);
+    edit(`UPDATE "waiting" SET "seen" = '${new Date().toISOString()}' WHERE "userId" = '${ids[third]}'`);
+  });
+  assert.deepEqual([first, second, third].map((i) => has(mails[i]!)), [false, true, true]);
+  // 쓰는 요청에 답하는 중이면 기다리고, 끝나지 않으면 다음 날 한다
+  age();
+  const was = patience.seconds, end = Promise.withResolvers<void>(), busy = whileAnswering(accountOf(ids[third]!), () => end.promise);
+  patience.seconds = 0.2;
+  await dropUnsure(late, login.drop);
+  assert.equal(has(mails[third]!), true, '답하는 중이다');
+  patience.seconds = was;
+  // 때를 읽을 수 없으면 지우지 않는다
+  edit('UPDATE "waiting" SET "seen" = \'모름\'');
+  end.resolve();
+  await busy;
+  await dropUnsure(late, login.drop);
+  assert.equal(has(mails[third]!), true, '때를 모른다');
+  // 표가 없던 때의 계정은 로그인 기록이 없으면 지금부터 센다
+  edit('DROP TABLE "waiting"'); edit(`DELETE FROM "session" WHERE "userId" = '${ids[third]}'`); edit(`UPDATE "user" SET "createdAt" = '${old}' WHERE "id" = '${ids[third]}'`);
+  login.close();
+  // 그사이에 주인의 이메일도 바꿨다. 앞의 주인은 아직 회원으로 보인다
+  app = appOf(login = await open({open: true, ready: true, owner: 'newboss@example.com'}));
+  const unsure = () => login.members().filter((m) => m.unsure != null).map((m) => m.account.id), boss = idOf('owner@example.com');
+  assert.ok(unsure().includes(ids[third]!) && login.members().some((m) => m.account.id === boss));
+  edit(`INSERT OR REPLACE INTO "waiting" VALUES ('${boss}', '${old}')`);
+  await dropUnsure(login.members, login.drop);
+  assert.deepEqual([has(mails[third]!), has('owner@example.com')], [true, true]);
+  login.close();
+  app = appOf(login = await open());
+});

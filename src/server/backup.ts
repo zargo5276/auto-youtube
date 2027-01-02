@@ -15,7 +15,7 @@ import {LOGS} from './log.ts';
  */
 /** 되살리기 전에 쓰던 자료를 옮겨 두는 폴더와, 옮기는 동안만 있는 표시 (restore.ts) */
 export const EARLIER = 'before-restore', NOTE = 'restoring.json';
-export const SKIP: ReadonlySet<string> = new Set(['models', 'cache', 'temp', 'bundle', 'check', 'leaving', 'examples', 'login.json', LOGS, EARLIER, NOTE, KEY_FILE]);
+export const SKIP: ReadonlySet<string> = new Set(['models', 'cache', 'temp', 'bundle', 'check', 'leaving', 'examples', /* 공유 주소. 옛 백업을 되살려 끈 공유가 다시 켜지지 않게 한다 */ 'shares', 'login.json', LOGS, EARLIER, NOTE, KEY_FILE]);
 /** 회원의 표. 도는 중에 파일째 베끼면 반쪽이 될 수 있고 로그인한 기록도 들어 있어, 그대로 넣지 않는다 */
 export const PEOPLE = 'auth.db';
 /** 화면에서 받는 주인의 백업에서 빼는 것. 자료 폴더에 함께 있는 남의 것이다. 회원의 폴더에는 없다 */

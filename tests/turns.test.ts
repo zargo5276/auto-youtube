@@ -24,7 +24,7 @@ delete process.env.ENV_FILE;
 const {accountOf, inAccount} = await import('../src/server/account.ts'), {createApp} = await import('../src/server/app.ts'), files = await import('../src/server/files.ts'), heavy = await import('../src/server/heavy.ts'), jobs = await import('../src/server/jobs.ts');
 const {hosts} = await import('../src/server/connect/reply.ts'), {ask: askAi, inRun} = await import('../src/server/connect/ask.ts'), {network} = await import('../src/server/connect/download.ts'), {pause, search} = await import('../src/server/connect/found.ts');
 const {ff} = await import('../src/server/ffmpeg.ts'), {runFilm} = await import('../src/server/film.ts'), {keepFilm} = await import('../src/server/keep.ts'), {limits} = await import('../src/server/media.ts'), makes = await import('../src/server/makes.ts'), {talk} = await import('../src/server/my-voices.ts'), {shortsOf} = await import('../src/server/shorts.ts');
-const {stateOf} = await import('../src/server/state.ts'), {partsOf, printScript, viewOf, VOICE} = await import('../src/server/view.ts'), {runDub} = await import('../src/server/voice.ts');
+const {stateOf} = await import('../src/server/state.ts'), {partsOf, printScript, viewOf, VOICE} = await import('../src/server/view.ts'), {runDub} = await import('../src/server/voice.ts'), {reader} = await import('../src/server/reader.ts');
 type Account = ReturnType<typeof accountOf>;
 
 const HOST = 'studio.example', PORT = 24446, A = accountOf('aaaaaaaaaaaaaaaa'), B = accountOf('bbbbbbbbbbbbbbbb'), C = accountOf('cccccccccccccccc'), people = new Map([['a', A], ['b', B], ['c', C]]);
@@ -73,11 +73,11 @@ const said: string[] = [];
 let gate: PromiseWithResolvers<void> | null = null;
 before(async () => {
   fs.mkdirSync(path.join(MODELS, VOICE.model), {recursive: true});
-  (sherpa.OfflineTts as any).createAsync = async () => ({generateAsync: async ({text, onProgress}: {text: string; onProgress: () => boolean}) => {
+  reader.hear = async ({text}, signal) => {
     said.push(text);
-    for (const end = gate?.promise.then(() => true); end && !(await Promise.race([end, wait(10).then(() => false)])); ) if (!onProgress()) break;
+    for (const end = gate?.promise.then(() => true); end && !(await Promise.race([end, wait(10).then(() => false)])); ) if (signal?.aborted) break;
     return {samples: Float32Array.from({length: 2400}, (_, i) => Math.sin(i / 5) * 0.5), sampleRate: 24000};
-  }});
+  };
   clip = path.join(SAMPLE, 'assets/clip-award.mp4');
   for (const [who, title] of [[A, 'A의 것'], [B, 'B의 것'], [C, 'C의 것']] as const) put(who, title);
 });
@@ -244,7 +244,7 @@ test('한 문장 다시 읽기와 목소리 견본: 줄에 서고, 떠나면 빠
     leave.abort();
     await a.catch(() => null);
     await until(async () => (await pending(Promise.resolve(inAccount(A, async () => heavy.heavyGuard()())), 50)) === false, '빠지기', 1000);
-    inAccount(A, () => heavy.heavyGuard()());
+    await inAccount(A, () => heavy.heavyGuard()());
     await free();
     await wait(50);
     assert.equal(said.length, 0, `${name}: 떠난 사람의 것은 읽지 않는다`);
@@ -283,7 +283,7 @@ test('장면에 넣을 영상을 바꾸는 일도 줄에 서고, 떠나면 빠�
   assert.match(await second.text(), /앞서 시작한 작업/);
   leave.abort();
   await a.catch(() => null);
-  await until(() => { try { inAccount(A, () => heavy.heavyGuard()()); return true; } catch { return false; } }, '빠지기', 1000);
+  await inAccount(A, () => heavy.heavyGuard()());
   await free();
   assert.equal((await pick()).status, 200);
   assert.equal(inAccount(A, () => files.readPart(ID, 'scenes').scenes[0]!.pick), 'm900');

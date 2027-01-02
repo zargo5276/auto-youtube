@@ -2,6 +2,7 @@ import {useState} from 'react';
 import {isPaid} from '../../models.ts';
 import {act, server, useSettings, type ProjectData} from '../api.ts';
 import {EmptyStrip, ProjectFrame} from '../frame.tsx';
+import {Later, useUsual} from '../later.tsx';
 import {MonitorSlot} from '../monitor.tsx';
 import {AiNote, Bones, FileDialog, part, Places, RELATIONS, SourceDialog, SOURCES, Thumb, Todo} from '../parts.tsx';
 import {useCurrent, type Media, type Tools} from '../project.tsx';
@@ -198,7 +199,7 @@ function More({onClose}: {onClose: () => void}) {
 
 const STEPS: [string, string][] = [['주제 이해', '주제 이해'], ['자료 조사', '웹과 자료 사이트에서 자료 조사'], ['세부 항목을 자료와 비교', '세부 항목을 자료와 비교'], ['이야기 방향 작성', '이야기 방향 3개 작성']];
 function Searching() {
-  const t = useCurrent(), {job, media: {media}, research, project: {brief}} = t.data, steps = STEPS.filter(([id]) => brief || id !== '세부 항목을 자료와 비교'), at = Math.max(0, steps.findIndex(([id]) => id === job?.step));
+  const t = useCurrent(), usual = useUsual(), {job, media: {media}, research, project: {brief}} = t.data, steps = STEPS.filter(([id]) => brief || id !== '세부 항목을 자료와 비교'), at = Math.max(0, steps.findIndex(([id]) => id === job?.step));
   return (
     <div className={css.three}>
       <div className={cx(part.pane, part.left)}>
@@ -209,8 +210,8 @@ function Searching() {
       </div>
       <div className={part.work}><div className={css.detail}>
         <h2 className={part.title}>자료를 조사하고 있습니다</h2>
-        <p className={ui.m} style={{marginTop: 4}}>자료가 있는 이야기만 방향으로 추천합니다. 보통 몇 분 걸립니다.{job?.total ? ` 검색어 ${job.done}/${job.total}` : ''}</p>
-        <div style={{margin: '14px 0 18px', maxWidth: 420}}><Todo steps={steps.map(([, name]) => name)} at={at} /></div>
+        <p className={ui.m} style={{marginTop: 4}}>자료가 있는 이야기만 방향으로 추천합니다. {usual}.{job?.total ? ` 검색어 ${job.done}/${job.total}` : ''}</p>
+        <div style={{margin: '14px 0 18px', maxWidth: 420}}><Todo steps={steps.map(([, name]) => name)} at={at} /><Later /></div>
         {research.pages.length > 0 && <p className={ui.s} style={{marginBottom: 10}}>읽을 글 {research.pages.length}개, 찾은 사진과 영상 {media.length}개</p>}
         <div className={css.grid}>{media.slice(-16).map((m) => <Thumb key={m.id} of={m} />)}{Array.from({length: Math.max(0, 12 - media.length)}, (_, i) => <span key={i} className={cx(part.thumb, part.waiting)} />)}</div>
       </div></div>

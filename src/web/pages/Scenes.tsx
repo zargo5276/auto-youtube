@@ -3,6 +3,7 @@ import {Extend, groupsOf, mediaOf, NextAction, openScene, LeftToCheck, toCheck, 
 import {ProjectFrame} from '../frame.tsx';
 import {act, server} from '../api.ts';
 import {morphFrom} from '../morph.ts';
+import {Later, useUsual} from '../later.tsx';
 import {MonitorSlot} from '../monitor.tsx';
 import {LiveClip, picture} from '../picture.tsx';
 import {AiMark, FileDialog, KINDS, part, Planned, RELATIONS, Thumb} from '../parts.tsx';
@@ -98,7 +99,7 @@ function Log() {
 }
 
 function Finding() {
-  const t = useCurrent(), {job, view} = t.data, total = view.board.length, found = view.board.filter((b) => b.searched).length, resting = job?.step === 'Pixabay 대기';
+  const t = useCurrent(), usual = useUsual(), {job, view} = t.data, total = view.board.length, found = view.board.filter((b) => b.searched).length, resting = job?.step === 'Pixabay 대기';
   const without = async () => { await act(server.projects[':p'].job.$delete({param: {p: t.id}})); await t.run('find', {without: ['pixabay']}); };
   return (
     <>
@@ -107,6 +108,7 @@ function Finding() {
         {resting && <div style={{marginBottom: 14}}><Notice tone="bad" icon="warn" title="Pixabay 검색이 잠시 제한됐습니다">짧은 시간에 검색을 많이 해서 1분 정도 기다려야 합니다. 1분 뒤 자동으로 계속합니다. 찾은 {found}개 장면은 그대로 있습니다.</Notice><div style={{display: 'grid', marginTop: 8}}><Button icon="search" onClick={without}>Pixabay 없이 계속하기</Button></div></div>}
         <p><b>{found} / {total}장면</b> <span className={ui.s}>{job?.step}{job?.step !== '자료 검색' && !resting && job?.total ? ` ${job.done}/${job.total}` : ''}</span></p>
         <div className={part.progress}><i style={{width: `${(found / total) * 100}%`}} /></div>
+        <p className={ui.s} style={{marginTop: 10}}>{usual}.</p><Later />
         <Log />
       </div>
       <div className={part.foot}><Button size="small" icon="x" onClick={t.stop}>중지</Button><span className={ui.s}>창을 닫아도 계속 진행됩니다</span></div>

@@ -237,3 +237,35 @@ test('회원의 완성 영상과 휴지통에는 지워질 때와 남은 날이 
   await ask(`/api/projects/${trash}/trash`, {who: 'a', method: 'POST'});
   assert.equal((await json(await ask('/api/settings', {who: 'a'}))).storage.trash[0].left.days_left, 30);
 });
+
+test('/health는 자료 폴더에 정말 쓸 수 있을 때만 200이다. 자주 불러도 파일은 가끔만 쓰고, 남기지 않는다', async (t) => {
+  const {health, isHealthy} = await import('../src/server/health.ts'), write = t.mock.method(fs.promises, 'writeFile'), said = t.mock.method(console, 'error', () => {}), was = {...health};
+  t.after(() => Object.assign(health, was));
+  let now = Date.now() + 60_000;
+  t.mock.method(Date, 'now', () => now);
+  const all = await Promise.all(Array.from({length: 20}, () => ask('/health')));
+  assert.deepEqual([...new Set(all.map((r) => r.status))], [200]);
+  assert.equal(write.mock.callCount(), 1, '함께 불러도 한 번만 쓴다');
+  assert.ok(!fs.existsSync(health.file));
+  // 폴더가 사라진 것처럼 쓸 수 없는 자리로 바꾼다
+  health.file = path.join(DATA, 'gone', 'x.part');
+  assert.equal((await ask('/health')).status, 200, '간격 안에는 앞의 답이다');
+  now += was.every;
+  const bad = await ask('/health');
+  assert.deepEqual([bad.status, await bad.text(), bad.headers.get('cache-control')], [503, 'storage', 'no-store']);
+  assert.match(String(said.mock.calls[0]!.arguments[0]), /ENOENT/);
+  // 가득 찬 디스크. 막으면 고친 판을 올릴 수도, 지워서 자리를 만들 수도 없다
+  health.file = was.file;
+  write.mock.mockImplementationOnce(async () => { throw Object.assign(new Error('no space'), {code: 'ENOSPC'}); });
+  now += was.every;
+  const full = await ask('/health');
+  assert.deepEqual([full.status, await full.text()], [200, 'full']);
+  // 답하지 않는 디스크
+  Object.assign(health, {file: was.file, wait: 30});
+  write.mock.mockImplementation(() => new Promise<void>(() => {}));
+  now += was.every;
+  assert.equal(await isHealthy(), 'storage');
+  write.mock.restore();
+  now += was.every;
+  assert.equal((await ask('/health')).status, 200, '돌아오면 다시 200이다');
+});

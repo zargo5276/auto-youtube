@@ -3,10 +3,12 @@ import {act, read, server} from '../api.ts';
 import {mediaOf} from '../board.tsx';
 import {ProjectFrame, Strip, type Clip} from '../frame.tsx';
 import {isCalm} from '../media.ts';
+import {Later, useUsual} from '../later.tsx';
 import {MonitorSlot} from '../monitor.tsx';
 import {AiNote, Ask, Bones, Planned, part, plannedText, Radio, SourceDialog, Tabs, Thumb, Todo, useDraft} from '../parts.tsx';
 import {useCurrent, type Line, type SentLine, type Tools} from '../project.tsx';
 import {Button, clock, comma, cx, Icon, Notice, Spinner, toast, ui, type IconName} from '../ui.tsx';
+import {Caution} from './Caution.tsx';
 import {Dub, DubFoot, startDub} from './Dub.tsx';
 import {FactOf, FactsDialog} from './Facts.tsx';
 import css from './Script.module.css';
@@ -75,6 +77,7 @@ export function Script() {
         <div className={part.work}><div className={cx(css.page, plain && css.plain)}>
           <input className={cx(part.bare, css.title)} aria-label="제목" maxLength={100} value={t.project.title} onChange={(e) => t.change({title: e.target.value})} onBlur={t.keepTitle} />
           <div className={css.about}>{t.project.pasted ? <AiNote><Icon name="copy" size={14} />직접 붙여넣은 대본</AiNote> : <AiNote>구성과 조사한 근거를 바탕으로 AI가 작성</AiNote>}<span className={ui.s}>{view.guess ? '시각은 예상이며 더빙하면 확정됩니다' : '더빙한 음성에 맞춘 시각입니다'}</span><span className={ui.gap} /><Button size="small" icon="list" onClick={() => setFacts(true)}>사실 확인 목록</Button><label className={cx(part.row, ui.s)}>글만 보기<input type="checkbox" className={part.switch} checked={plain} onChange={(e) => setPlain(e.target.checked)} /></label></div>
+          {t.project.pasted && <Caution className={css.caution} />}
           {groups.map((g, i) => <div key={`${g.id}${i}`}><h3 className={css.part}>{g.name}</h3>{g.lines.map(({line: l, at: n}) => {
             const {start, need, voice} = view.lines[n]!, scene = scenes.scenes.filter((s) => s.line_id === l.id)[0], row = view.board.find((b) => b.line_id === l.id), picked = row && mediaOf(t.data, row).picked;
             return (
@@ -320,7 +323,7 @@ function Waiting() {
 
 const STEPS = ['대본 작성', '숫자와 이름을 자료와 비교', '읽기 좋게 다듬기', '장면 나누기'];
 function Writing({groups}: {groups: ReturnType<typeof groupsOf>}) {
-  const t = useCurrent(), {script, view, job} = t.data, at = Math.max(0, STEPS.indexOf(job?.step ?? '')), fresh = at > 0;
+  const t = useCurrent(), usual = useUsual(), {script, view, job} = t.data, at = Math.max(0, STEPS.indexOf(job?.step ?? '')), fresh = at > 0;
   return (
     <div className={css.three}>
       <nav className={cx(part.pane, part.left)}><div className={part.head}><h2>구간</h2></div><div className={part.scroll} style={{padding: '10px 8px'}}>{script.sections.map((s) => <div key={s.id} className={css.section}><b>{s.name}</b><span>{fresh ? `${script.lines.filter((l) => l.section_id === s.id).length}문장` : '작성 중'}</span></div>)}</div></nav>
@@ -329,7 +332,7 @@ function Writing({groups}: {groups: ReturnType<typeof groupsOf>}) {
         {fresh ? groups.map((g, i) => <div key={i}><h3 className={css.part}>{g.name}</h3>{g.lines.map(({line, at: n}) => <div key={line.id} className={css.line}><i>{clock(view.lines[n]!.start)}</i><div>{line.text}</div></div>)}</div>)
           : <div style={{padding: '14px 60px'}}><Bones widths={['88%', '64%', '92%', '58%', '80%', '70%']} /></div>}
       </div></div>
-      <aside className={cx(part.pane, part.right)}><div className={part.head}><h2>진행 상황</h2><span className={ui.gap} /><Spinner /></div><MonitorSlot /><div className={part.scroll}><Todo steps={STEPS} at={at} /><p className={ui.s} style={{marginTop: 12}}>보통 몇 분 걸립니다. 창을 닫아도 계속 진행됩니다.</p></div><div className={part.foot}><Button size="small" icon="x" onClick={t.stop}>중지</Button></div></aside>
+      <aside className={cx(part.pane, part.right)}><div className={part.head}><h2>진행 상황</h2><span className={ui.gap} /><Spinner /></div><MonitorSlot /><div className={part.scroll}><Todo steps={STEPS} at={at} /><p className={ui.s} style={{marginTop: 12}}>{usual}. 창을 닫아도 계속 진행됩니다.</p><Later /></div><div className={part.foot}><Button size="small" icon="x" onClick={t.stop}>중지</Button></div></aside>
     </div>
   );
 }

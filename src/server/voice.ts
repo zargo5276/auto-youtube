@@ -5,8 +5,9 @@ import sherpa from 'sherpa-onnx-node';
 import {ff, normalize} from './ffmpeg.ts';
 import {own} from './account.ts';
 import {AppError, DATA, editPart, patchProject, print, projectDir, readBefore, readPart, readProject, readSettings, sha256} from './files.ts';
-import {inHeavy} from './heavy.ts';
+import {inHeavy, isHeavyBusy} from './heavy.ts';
 import {assertNoJob, busy, heavyPart, tell, whileWriting, type Work} from './jobs.ts';
+import {assertRoomToRead, reader} from './reader.ts';
 import {reviewScript, splitScenes} from './story.ts';
 import {assertReader, speakMine, talk, TRY, tryFile, voiceOf} from './my-voices.ts';
 import {readerName, type Reader} from '../models.ts';
@@ -74,7 +75,7 @@ export async function mixNarration(lines: {file: string; start: number}[], total
 
 /* ───────── 문장마다 더빙 ───────── */
 
-let opened: ReturnType<typeof sherpa.OfflineTts.createAsync> | null = null, turn: Promise<unknown> = Promise.resolve();
+let turn: Promise<unknown> = Promise.resolve();
 /** 한 번에 하나씩 한다. 메모리가 8GB라 모델을 하나만 올린다 */
 function inTurn<T>(work: () => Promise<T>): Promise<T> {
   const mine = turn.then(work, work);
@@ -85,14 +86,12 @@ function inTurn<T>(work: () => Promise<T>): Promise<T> {
 const noModel = () => new AppError('not_ready', '음성 모델이 없습니다', 'data\\models 폴더에 음성 모델을 넣은 뒤 다시 시도해 주세요.');
 /**
  * 글을 이 PC의 기본 목소리로 읽어 소리 파일로 만든다. 음성 서비스를 바꿔 끼우는 자리는 아래의 readBy다.
- * 만드는 동안 서버가 다른 요청에 답할 수 있게 비동기로 부른다.
+ * 모델은 따로 켠 일꾼(reader.ts)에 올린다.
  */
 const read = (text: string, speaker: number, file: string, signal?: AbortSignal) => inTurn(async () => {
   signal?.throwIfAborted();
   if (!hasVoiceModel()) throw noModel();
-  opened ??= sherpa.OfflineTts.createAsync(config());
-  const model = await opened.catch((e: unknown) => { opened = null; throw e; }), generationConfig = new sherpa.GenerationConfig({sid: speaker, ...SETTING, extra: {lang: 'ko'}});
-  const {samples, sampleRate} = await model.generateAsync({text, generationConfig, onProgress: () => !signal?.aborted});
+  const {samples, sampleRate} = await reader.hear({text, config: config(), how: {sid: speaker, ...SETTING, extra: {lang: 'ko'}}}, signal);
   signal?.throwIfAborted();
   return keep(samples, sampleRate, file);
 });
@@ -113,6 +112,8 @@ async function readBy(text: string, {speaker, mine}: Voice, file: string, projec
 }
 /** 돈을 쓰기 전에 본다 */
 function assertVoice({mine}: Voice) { if (mine) assertReader(mine.id, mine); else if (!hasVoiceModel()) throw noModel(); }
+/** 기본 목소리로 읽을 문장이 있으면 서버의 메모리를 먼저 본다. 앞사람의 무거운 일이 돌고 있으면 그 메모리가 곧 비므로 차례가 왔을 때 본다 */
+export function assertCanDub(id: string) { if (!readProject(id).voice.mine && !isHeavyBusy() && readPart(id, 'script').lines.some((l) => !isRead(id, l.id))) assertRoomToRead(); }
 
 const folderOf = (id: string) => path.join(projectDir(id), 'voice');
 
@@ -216,8 +217,9 @@ export async function runDub(work: Work) {
   await (readProject(id).voice.mine ? reads() : heavyPart(work, 'dub', reads));
   clean(id);
 }
-async function readAll({project: id, signal, step}: Work) {
+async function readAll({project: id, signal, step, size}: Work) {
   const {lines} = readPart(id, 'script');
+  size?.(lines.filter((l) => !isRead(id, l.id)).length);
   let made = 0;
   for (const [i, line] of lines.entries()) {
     signal.throwIfAborted();

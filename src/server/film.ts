@@ -14,19 +14,22 @@ import {runsOf, type CaptionPart, type Timeline} from '../video/timeline.ts';
 import {checkFile, checkLayout, checkPlan} from './check.ts';
 import {ff} from './ffmpeg.ts';
 import {BY_VISITOR} from './account.ts';
-import {AppError, DATA, FULL, isFull, imageFile, KEPT, print, projectDir, readFilm, readProject, rename, safeName, SERVER_MODE, writeJson, writeText} from './files.ts';
+import {AppError, DATA, FULL, isFull, imageFile, KEEP, KEPT, print, projectDir, readFilm, readProject, safeName, SERVER_MODE, writeJson, writeText} from './files.ts';
 import {isHeavyBusy} from './heavy.ts';
 import {quietEnv} from './env.ts';
-import {heavyPart, isClosing, type Work} from './jobs.ts';
+import {heavyPart, isBusy, isClosing, type Work} from './jobs.ts';
 import {keepFilm} from './keep.ts';
 import {holdDisk} from './limits.ts';
 import {mapsOf} from './map.ts';
 import {markText} from './notice.ts';
 import {canPlay} from './media.ts';
 import {freeMemory} from './memory.ts';
+import {isReading, restReader} from './reader.ts';
 import {renderFilm} from './render.ts';
+import {bring, SCRATCH, scratchOf} from './scratch.ts';
 import {closeRoom, openRoom, sealPart, type Part, type Seen} from './rooms.ts';
 import {keptSeen} from './seen.ts';
+import {replaceFilm} from './swap.ts';
 import {writePublish} from './story.ts';
 import {record} from './usage.ts';
 import {mixFilm, offOf, type Mixed, soundFile, voiceLoudness} from './mix.ts';
@@ -41,8 +44,8 @@ import {voiceFile} from './voice.ts';
 export const limits = {
   /** 구간 하나의 길이(초)와, 끊을 곳을 찾는 한계 */
   part: 60, longest: 90,
-  /** 구간을 시작할 때 있어야 하는 빈 메모리(바이트) */
-  memory: 1.1 * 1024 ** 3, free: () => freeMemory(),
+  /** 구간을 시작할 때 있어야 하는 빈 메모리(바이트). 리눅스 상자에서는 모자라면 서버가 통째로 꺼진다. 재 보니 2GB에서는 3분 영상에서 꺼졌고, 4GB에서는 10분 영상에 2.1GB를 더 썼다 */
+  memory: (SERVER_MODE && process.platform === 'linux' ? 2.2 : 1.1) * 1024 ** 3, free: () => freeMemory(),
   /** 이만큼 진행이 없으면 멈춘 것으로 본다(초) */
   stall: 120,
   /** FILM_OFFLINE=1이면 숨은 화면이 바깥으로 나가지 못한다. 점검(check-server.ts)만 쓴다 */
@@ -57,7 +60,7 @@ const SIGNAL = 'https://www.remotion.pro/';
 const gb = (bytes: number) => (Math.floor((bytes / 1024 ** 3) * 10) / 10).toFixed(1);
 function assertMemory() {
   const free = limits.free();
-  if (free < limits.memory) throw new AppError('not_ready', `빈 메모리가 부족합니다. 지금 ${gb(free)}GB, 필요한 양 ${gb(limits.memory)}GB`, SERVER_MODE ? '1분쯤 뒤에 다시 눌러 주세요. 계속되면 서버의 메모리 한도를 늘려 주세요.' : '쓰지 않는 프로그램을 닫고 다시 눌러 주세요.');
+  if (free < limits.memory) throw new AppError('not_ready', `빈 메모리가 부족합니다. 지금 ${gb(free)}GB, 필요한 양 ${gb(limits.memory)}GB`, SERVER_MODE ? '1분쯤 뒤에 다시 눌러 주세요. 계속되면 서버의 메모리를 4GB로 늘려 주세요.' : '쓰지 않는 프로그램을 닫고 다시 눌러 주세요.');
 }
 /** 근거가 없거나 확인하지 않은 문장. 대사를 고친 뒤에 생긴다 */
 export function assertSure({left: {source, check, fix}}: View) {
@@ -75,7 +78,8 @@ export function assertCanFilm(id: string) {
   if (lost) throw new AppError('not_ready', `넣은 소리 가운데 파일을 찾을 수 없는 것이 ${lost}개 있습니다`, '편집의 소리에서 빼거나 다시 넣어 주세요.');
   // 앞사람의 영상을 만드는 중이면 그 메모리가 곧 비므로 거절하지 않고 줄을 세운다. 차례가 오면 다시 본다
   // 접속한 브라우저가 그리면 서버는 소리를 섞고 붙이기만 해서 그만한 메모리가 들지 않는다
-  if (!BY_VISITOR && !isHeavyBusy()) assertMemory();
+  // 쉬고 있는 음성 일꾼의 메모리도 그리기 전에 내린다
+  if (!BY_VISITOR && !isHeavyBusy() && !isReading()) assertMemory();
   return {parts, view};
 }
 
@@ -175,20 +179,6 @@ export async function markFile(file: string, mark: string, signal?: AbortSignal)
 const clock = (frame: number) => new Date((frame / FPS) * 1000).toISOString().slice(11, 23).replace('.', ',');
 export const srtOf = (captions: CaptionPart[]) => captions.map((c, i) => `${i + 1}\n${clock(c.from)} --> ${clock(c.from + c.frames)}\n${c.lines.join('\n')}\n`).join('\n');
 
-/** 영상, 자막, 기록을 잇따라 바꾼다. 기록을 먼저 치우므로 그 사이에 꺼져도 다른 영상이 "완성"으로 보이지 않는다 */
-function replaceFilm(folder: string, made: string, srt: string, film: FilmFile) {
-  const json = path.join(folder, 'film.json'), old = path.join(folder, 'old.json');
-  if (fs.existsSync(json)) rename(json, old);
-  try {
-    rename(made, path.join(folder, 'film.mp4'));
-  } catch (e) {
-    if (fs.existsSync(old)) rename(old, json);
-    throw e;
-  }
-  writeText(path.join(folder, 'film.srt'), srt);
-  writeJson(json, film);
-}
-
 /** 서버가 켜진 주소를 알아야 숨은 화면을 열 수 있다 */
 export const runFilm = (door: Door) => async (work: Work) => {
   const {project: id, signal} = work, count = BY_VISITOR ? await makeByVisitor(door, work) : await heavyPart(work, 'render', () => makeFilm(door, work, {heavy: (run) => run(), hold: () => {}}));
@@ -202,20 +192,20 @@ export const runFilm = (door: Door) => async (work: Work) => {
   await keepFilm(id).catch((e: unknown) => { console.error(e); work.log('영상과 자료를 저장 폴더에 모으지 못했습니다'); });
 };
 /** 영상을 만드는 동안의 도움. heavy는 서버가 무겁게 일하는 곳을 감싸고, hold는 앞으로 쓸 디스크를 잡아 둔다 */
-type Help = {heavy: <T>(run: () => Promise<T>, spend: boolean) => Promise<T>; hold: (left: number) => void};
+type Help = {heavy: <T>(run: () => Promise<T>, spend: boolean) => Promise<T>; hold: (left: number, final: number) => void};
 /** 접속한 브라우저가 그리는 동안에는 줄에 서지 않아 다른 사람을 막지 않는다. 소리 섞기와 구간 붙이기만 줄에 선다 */
 async function makeByVisitor(door: Door, work: Work) {
-  const room: {set?: (left: number) => void} = {};
+  const room: {set?: (left: number, final: number) => void} = {};
   openSeat(work.project);
   /** 횟수를 세지 않고 서버가 무거운 일을 했다 */
   let free = false;
   try {
-    return await makeFilm(door, work, {heavy: (run, spend) => heavyPart(work, 'render', () => { free ||= !spend; return run(); }, spend), hold: (left) => { if (room.set) room.set(left); else room.set = holdDisk(left); }});
+    return await makeFilm(door, work, {heavy: (run, spend) => heavyPart(work, 'render', () => { free ||= !spend; return run(); }, spend), hold: (left, final) => { if (room.set) room.set(left, final); else room.set = holdDisk(left, final, isBusy); }});
   } catch (e) {
     // 쉬는 것과 서버가 꺼지는 것은 이용자가 그만둔 것이 아니라 세지 않는다
     if (free && !isClosing() && !(e instanceof AppError && e.code === 'resting')) countStop(work.project);
     throw e;
-  } finally { closeSeat(work.project); room.set?.(0); }
+  } finally { closeSeat(work.project); room.set?.(0, 0); }
 }
 /** 소리를 섞거나 붙이는 도중에 그만둔 것을 횟수를 세지 않고 다시 해 주는 수. 그다음에는 하루 횟수를 한 번 세고 처음부터 다시 센다. 그리는 동안 중지하거나 창을 닫은 것은 서버의 일이 거의 없어 세지 않는다 */
 const AGAIN = 5;
@@ -229,8 +219,10 @@ function countStop(id: string) { const x = readBegun(id); if (x) writeJson(begun
 export const isCounted = (id: string) => BY_VISITOR && (begun(id, viewOf(partsOf(readProject(id))).film.from)?.stops ?? AGAIN) < AGAIN;
 /** 영상 파일을 다 만들고 장면의 수를 돌려준다 */
 async function makeFilm(door: Door, work: Work, {heavy, hold}: Help): Promise<number> {
-  const {project: id, signal} = work, started = Date.now(), {parts, view} = assertCanFilm(id), {project, script, media, research, edit: {look}} = parts, dir = projectDir(id), folder = path.join(dir, 'render'), at = (name: string) => path.join(folder, name);
-  fs.mkdirSync(folder, {recursive: true});
+  const {project: id, signal} = work, started = Date.now(), {parts, view} = assertCanFilm(id), {project, script, media, research, edit: {look}} = parts, dir = projectDir(id), /** 완성본이 남는 곳 */ home = path.join(dir, 'render'), /** 만드는 동안의 파일을 두는 곳. 임시 디스크를 쓰지 않으면 같은 곳이다 */ folder = scratchOf(id) ?? home, at = (name: string) => path.join(folder, name);
+  for (const d of [home, folder]) fs.mkdirSync(d, {recursive: true});
+  // 지난번에 옮기다 끊긴 것
+  fs.rmSync(path.join(home, 'new.mp4.part'), {force: true});
   const {timeline} = timelineOf(parts, view), orientation = project.format === 'short' ? 'portrait' : 'landscape', channel = channelOf(look, orientation), count = view.board.length;
   const wrong = checkPlan({dir, script, research, media}, timeline).filter((p) => p.check !== '되풀이');
   if (wrong.length) throw new AppError('not_ready', `${wrong[0]!.where.replace(/장면 (\w+)/, (all, x: string) => { const n = timeline.scenes.findIndex((s) => s.id === x) + 1; return n ? `${n}번 장면` : all; })}: ${wrong[0]!.message}`, '표시한 곳을 고친 뒤 다시 눌러 주세요.');
@@ -250,30 +242,33 @@ async function makeFilm(door: Door, work: Work, {heavy, hold}: Help): Promise<nu
   const plan = partsOfFilm(timeline).map((part) => { const from = printPart(props, part, files); return {...part, from, file: `${from}.mp4`}; });
   const bytesOf = (frames: number) => Math.ceil((frames / FPS) * (BITS / 8)), isMade = ({file}: {file: string}) => fs.existsSync(at(file)) && fs.existsSync(at(`${file}.json`));
   /** 남은 구간, 완성본, 모아 두는 폴더에 쓸 크기 */
-  const needed = () => plan.reduce((n, p) => n + (isMade(p) ? 0 : bytesOf(p.last - p.first + 1)), 2 * bytesOf(timeline.frames));
+  const needed = () => plan.reduce((n, p) => n + (isMade(p) ? 0 : bytesOf(p.last - p.first + 1)), 2 * bytesOf(timeline.frames)), final = bytesOf(timeline.frames);
+  work.size?.(plan.reduce((n, p) => n + (isMade(p) ? 0 : p.last - p.first + 1), 0) / FPS);
   const from = view.film.from, was = BY_VISITOR ? begun(id, from) : null;
+  const sweep = (keep: Set<string>) => { for (const d of new Set([home, folder])) for (const name of fs.readdirSync(d)) if (!keep.has(name) && !(d === folder && name === KEEP)) fs.rmSync(path.join(d, name), {recursive: true, force: true}); };
   /** 하루 횟수를 아직 세지 않았다. 처음으로 무거운 일을 할 때 한 번 센다 */
   let owed = was === null || was.stops >= AGAIN;
-  const note = (music: Mixed['music'] | null) => { if (BY_VISITOR) writeJson(at(BEGUN), {from, music, stops: owed ? 0 : was?.stops ?? 0}); };
-  const turn = <T>(run: () => Promise<T>) => heavy(run, owed);
+  const note = (music: Mixed['music'] | null) => { if (BY_VISITOR) writeJson(path.join(home, BEGUN), {from, music, stops: owed ? 0 : was?.stops ?? 0}); };
+  // 더빙에 쓴 음성 모델이 올라 있으면 수백 MB를 쥐고 있다. 줄에서 기다리는 사이에 앞사람이 올리기도 하므로 차례가 온 뒤에 내린다
+  const turn = <T>(run: () => Promise<T>) => heavy(async () => { await restReader(); return run(); }, owed);
   if (BY_VISITOR) {
     // 고치기 전의 구간을 쌓아 두지 않는다
     const keep = new Set(['film.mp4', 'film.srt', 'film.json', KEPT, ...(was ? [BEGUN, NARRATION] : []), ...plan.flatMap((p) => [p.file, `${p.file}.json`])]);
-    for (const name of fs.readdirSync(folder)) if (!keep.has(name)) fs.rmSync(at(name), {force: true});
+    sweep(keep);
   }
-  hold(needed());
+  hold(needed(), final);
   const {file: sound, music} = was?.music && fs.existsSync(at(NARRATION)) ? {file: at(NARRATION), music: was.music} : await turn(async () => { note(null); const made = await mix(); note(made.music); owed = false; return made; });
   signal.throwIfAborted();
   const seen: Seen = {layout: [], captions: []}, add = (s: Seen) => { seen.layout.push(...s.layout); seen.captions.push(...s.captions); };
   let why: string | null = null, /** 마지막으로 그린 프레임 */ reached = 0;
   for (const part of plan) {
     const file = at(part.file), done = (frame: number) => view.board.filter((b) => (b.start + b.seconds) * FPS <= frame + 1).length;
-    hold(needed());
+    hold(needed(), final);
     const kept = !isMade(part) ? null : BY_VISITOR ? keptSeen(`${file}.json`, props, part) : JSON.parse(fs.readFileSync(`${file}.json`, 'utf8')) as Seen;
     if (kept) { add(kept); step(done(part.last)); continue; }
     for (let turn = 0; ; turn++) {
       // 앞 창이 닫히고 메모리가 돌아오는 데 몇 초 걸린다
-      if (!BY_VISITOR) { for (let i = 0; i < 20 && limits.free() < limits.memory; i++) await wait(1000, undefined, {signal}); assertMemory(); }
+      if (!BY_VISITOR) { await restReader(); for (let i = 0; i < 20 && limits.free() < limits.memory; i++) await wait(1000, undefined, {signal}); assertMemory(); }
       let last = -1;
       try {
         const onFrame = (n: number) => { reached = part.first + n; const now = done(reached - 1); if (now !== last) step(last = now); };
@@ -323,14 +318,14 @@ async function makeFilm(door: Door, work: Work, {heavy, hold}: Help): Promise<nu
       problems: [...checkLayout(seen.layout, timeline, props.assets, channel, orientation), ...problems, ...offOf(music).map((m) => ({check: '음악 크기', where: parts.sounds.sounds.find((s) => s.id === m.sound)?.title ?? m.sound, message: `말보다 ${m.got.toFixed(1)} 낮습니다. 고른 값은 ${m.want}입니다`}))], measured: {...measured, ...(music.length && {music})},
       credits, marked: true, voice: voiceIn(null, parts.project.voice), chapters: chaptersIn(parts, view, null), parts: why ? [] : plan,
     };
-    replaceFilm(folder, out, srtOf(seen.captions), film);
+    replaceFilm(home, SCRATCH ? await bring(out, path.join(home, 'new.mp4'), signal) : out, srtOf(seen.captions), film);
   } finally {
-    for (const file of [out, out.replace('.mp4', '.part.mp4')]) fs.rmSync(file, {force: true});
+    for (const file of [out, out.replace('.mp4', '.part.mp4'), path.join(home, 'new.mp4.part')]) fs.rmSync(file, {force: true});
   }
   record({project: id, tool: 'film', task: 'render', role: null, ok: true, count: 1, seconds: timeline.frames / FPS, took: (Date.now() - started) / 1000});
   // 지금 영상에 쓰지 않는 구간과 음성을 지운다
   const keep = new Set(['film.mp4', 'film.srt', 'film.json', KEPT, ...plan.flatMap((p) => [p.file, `${p.file}.json`])]);
-  for (const name of fs.readdirSync(folder)) if (!keep.has(name)) fs.rmSync(at(name), {force: true});
+  sweep(keep);
   return count;
 }
 

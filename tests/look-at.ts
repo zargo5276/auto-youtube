@@ -27,3 +27,9 @@ export const wide = (page: Page) => page.evaluate(() => [...(document.documentEl
   for (let at = e.parentElement; at; at = at.parentElement) if (['auto', 'scroll', 'hidden'].includes(getComputedStyle(at).overflowX) && at.getBoundingClientRect().right <= innerWidth + 1) return at.tagName === 'MAIN' || at === document.body;
   return true;
 }).slice(0, 5).map((e) => `${e.tagName} ${e.textContent?.slice(0, 20)} ${Math.round(e.getBoundingClientRect().right)}`)]);
+/** JPG와 PNG 파일의 크기 */
+export function sizeOf(b: Buffer): {width: number; height: number} {
+  if (b.readUInt32BE(0) === 0x89504e47) return {width: b.readUInt32BE(16), height: b.readUInt32BE(20)};
+  for (let i = 2; i < b.length; i += 2 + b.readUInt16BE(i + 2)) if (b[i] === 0xff && [0xc0, 0xc1, 0xc2].includes(b[i + 1]!)) return {width: b.readUInt16BE(i + 7), height: b.readUInt16BE(i + 5)};
+  throw new Error('크기를 읽지 못했습니다');
+}

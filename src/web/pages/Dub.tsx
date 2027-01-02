@@ -4,6 +4,7 @@ import {NAME, readerName, SPEAK, usdText, usdToSpeak} from '../../models.ts';
 import type {Voice} from '../../schema.ts';
 import {act, client, server, useSettings} from '../api.ts';
 import {Listen, VOICES} from '../listen.tsx';
+import {Later, useUsual} from '../later.tsx';
 import {part, useDraft} from '../parts.tsx';
 import {useCurrent, type Line, type Tools} from '../project.tsx';
 import {HERE} from '../site.ts';
@@ -28,9 +29,9 @@ export async function startDub(t: Tools) {
 /* ───────── 더빙 탭 ───────── */
 
 export function Dub({line, at}: {line: Line; at: number}) {
-  const t = useCurrent(), {view, job, voice} = t.data, own = t.project.voice, name = useVoiceName()(own), takes = voice.lines.find((v) => v.line_id === line.id), any = view.lines.some((l) => l.voice !== 'none'), [choosing, setChoosing] = useState(false);
-  if (t.running === 'dub' && job?.ahead != null) return <div className={part.scroll}><Notice icon="clock" title={`앞에 ${job.ahead}명이 있습니다`}>서버는 더빙과 영상 만들기를 한 번에 하나씩 합니다. 차례가 되면 저절로 시작합니다. 창을 닫아도 차례는 그대로입니다.</Notice></div>;
-  if (t.running === 'dub') return <div className={part.scroll}><Notice title={own.mine ? `“${name}” 목소리로 더빙하는 중입니다` : `${name}로 더빙하는 중입니다`}>음성 길이에 맞춰 장면의 길이가 정해집니다.<div className={part.progress}><i style={{width: `${job?.step === '더빙' && job.total ? (job.done / job.total) * 100 : 0}%`}} /></div>{job?.step === '더빙' ? `문장 ${job.done}/${job.total} 완료` : `${job?.step} 중`}</Notice></div>;
+  const t = useCurrent(), usual = useUsual(), {view, job, voice} = t.data, own = t.project.voice, name = useVoiceName()(own), takes = voice.lines.find((v) => v.line_id === line.id), any = view.lines.some((l) => l.voice !== 'none'), [choosing, setChoosing] = useState(false);
+  if (t.running === 'dub' && job?.ahead != null) return <div className={part.scroll}><Notice icon="clock" title={`앞에 ${job.ahead}명이 있습니다`}>서버는 더빙과 영상 만들기를 한 번에 하나씩 합니다. 차례가 되면 저절로 시작합니다. 창을 닫아도 차례는 그대로입니다.</Notice><Later /></div>;
+  if (t.running === 'dub') return <div className={part.scroll}><Notice title={own.mine ? `“${name}” 목소리로 더빙하는 중입니다` : `${name}로 더빙하는 중입니다`}>음성 길이에 맞춰 장면의 길이가 정해집니다.<div className={part.progress}><i style={{width: `${job?.step === '더빙' && job.total ? (job.done / job.total) * 100 : 0}%`}} /></div>{job?.step === '더빙' ? `문장 ${job.done}/${job.total} 완료` : `${job?.step} 중`}</Notice>{/* 읽을 문장의 수를 안 뒤에 */ job?.step === '더빙' && <p className={ui.s} style={{marginTop: 10}}>{usual}.</p>}<Later /></div>;
   if (!any || choosing) return (
     <div className={part.scroll}>
       {any && <><h3>목소리 변경</h3><p className={ui.s} style={{margin: '2px 0 10px'}}>목소리를 바꾸면 대본 전체를 다시 읽습니다. 음성 길이에 맞춰 장면 길이도 다시 정해집니다.</p></>}

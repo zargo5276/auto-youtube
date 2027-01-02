@@ -3,7 +3,7 @@ import {FPS} from '../../video/input.ts';
 import {act, server} from '../api.ts';
 import {openScene, toCheck} from '../board.tsx';
 import {ProjectFrame} from '../frame.tsx';
-import {useKeys} from '../keys.tsx';
+import {usePlayKeys} from '../keys.tsx';
 import {nextRate, stage, useFilm, useStage} from '../player.tsx';
 import {useCurrent, type SceneChange} from '../project.tsx';
 import {FilmStrip} from '../timeline.tsx';
@@ -33,7 +33,7 @@ export function Play() {
     t.go('edit');
   };
   const seek = (n: number) => { const s = scenes[n]; if (s) control.seek(s.from / FPS); };
-  useKeys({Space: control.toggle, ArrowLeft: () => seek(at - 1), ArrowRight: () => seek(at + 1), KeyX: mark, Escape: () => t.go('edit')});
+  usePlayKeys(control, {ArrowLeft: () => seek(at - 1), ArrowRight: () => seek(at + 1), KeyX: mark, Escape: () => t.go('edit')});
   return (
     <ProjectFrame action={<Button look="primary" icon="check" disabled={t.running !== null} onClick={finish}>미리보기 완료</Button>} strip={<FilmStrip {...{props, control, fonts}} full at={row.id} onPick={(id) => seek(board.findIndex((b) => b.id === id))} />}>
       <section data-sheet="" className={stage.stage} aria-label="전체 미리보기">

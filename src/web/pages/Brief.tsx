@@ -8,8 +8,11 @@ import {EmptyStrip, ProjectFrame} from '../frame.tsx';
 import {MonitorSlot} from '../monitor.tsx';
 import {Bones, part} from '../parts.tsx';
 import {useCurrent} from '../project.tsx';
+import {takeItem} from '../want.ts';
 import {Button, cx, Icon, IconButton, Notice, Spinner, toast, ui} from '../ui.tsx';
 import css from './Brief.module.css';
+import {isOwn} from './Alike.tsx';
+import {Caution} from './Caution.tsx';
 import {Warn} from './editing.tsx';
 import {BriefSample} from './Sample.tsx';
 
@@ -28,6 +31,7 @@ export function Brief() {
         <div className={part.work}><div className={css.items}>
           <div className={part.row}><h2 className={part.title}>{topic}</h2><Button size="small" onClick={() => t.go('topic')}>다른 주제</Button></div>
           <p className={ui.m}>{!brief ? (asking ? '이 주제에 맞는 시청자, 관점, 다룰 부분을 추천하고 있습니다. 보통 1분 안에 나옵니다.' : '이 주제로 만들 영상의 세부 항목을 추천받습니다.') : research.from !== null && !view.stale.research ? '잠그지 않은 항목은 조사한 내용에 맞게 추천했습니다.' : '추천값이 채워져 있습니다. 마음에 드는 것은 잠그고, 나머지만 다시 추천받을 수 있습니다.'}</p>
+          {brief && <Caution />}
           {failed && <Notice tone="ask" icon="warn" title={failed.message}>{failed.next}<div style={{marginTop: 8}}><Button size="small" icon="again" disabled={busy} onClick={() => ask(failed.json as {item?: Item; request?: string})}>다시 요청</Button></div></Notice>}
           {brief && view.stale.brief && !asking && !failed && <Notice tone="ask" icon="warn" title="주제나 상세 내용이 바뀌었습니다">아래는 바뀌기 전에 받은 추천입니다.{locked.length > 0 && ` 잠근 항목 ${locked.length}개는 다시 추천받아도 그대로이니, 맞지 않으면 잠금을 풀어 주세요.`}<div style={{marginTop: 8}}><Button size="small" icon="again" disabled={busy || locked.length === ITEMS.length} onClick={() => ask()}>바뀐 내용으로 다시 추천</Button></div></Notice>}
           {brief ? ITEMS.map((item) => <Row key={item} item={item} brief={brief} waiting={asking && !brief[item].locked && (t.busy === 'brief' || t.busy === `brief-${item}` || view.stale.brief)} old={!view.stale.brief && brief.old.includes(item)} note={view.conflicts.find((c) => c.item === item)?.note} onAsk={() => ask({item})} />)
@@ -66,6 +70,8 @@ function Row({item, brief, waiting, old, note, onAsk}: {item: Item; brief: Saved
   const leave = useRef(() => {});
   leave.current = () => { const own = latest.current?.trim(), {brief: now} = t.now().project; latest.current = null; if (own && now) t.leaveBrief({[item]: added(now, own)} as BriefPatch); };
   useEffect(() => { const now = () => leave.current(); addEventListener('pagehide', now); return () => { removeEventListener('pagehide', now); now(); t.report(key, 'saved'); }; }, []);
+  // 구성 화면에서 “관점 직접 적기”를 누르고 왔다
+  useEffect(() => { if (!at.locked && takeItem(item)) write(''); }, []);
   const onKey = (e: KeyboardEvent) => { if (e.nativeEvent.isComposing) return; if (e.key === 'Enter') { e.preventDefault(); void keep(); } if (e.key === 'Escape') write(null); };
   const own = list ? '직접 추가' : '직접 적기';
   return (
@@ -74,6 +80,7 @@ function Row({item, brief, waiting, old, note, onAsk}: {item: Item; brief: Saved
       <div className={cx(waiting && css.waiting)}>
         {text !== null && <div className={part.row} style={{marginBottom: 8}}><input className={ui.input} autoFocus maxLength={LIMITS.brief} aria-label={`${name} ${own}`} placeholder={list ? '추가할 부분' : '직접 적기'} value={text} onChange={(e) => write(e.target.value)} onKeyDown={onKey} onBlur={keep} /><Button onMouseDown={(e) => e.preventDefault()} onClick={keep}>{list ? '추가' : '확인'}</Button></div>}
         {isList(item) ? <List item={item} brief={brief} set={set} /> : <Options item={item} brief={brief} set={set} />}
+        {item === 'angle' && text === null && !isOwn(brief.angle) && <p className={css.why}>이 이야기를 왜 하나요? 내 생각을 한 줄로 적으면 다른 영상과 달라집니다. <Button size="small" icon="pen" disabled={waiting} onClick={() => write('')}>내 생각 적기</Button></p>}
         {old && <Warn><b>앞의 주제에서 정한 항목입니다.</b> {at.locked ? '잠겨 있어 새 주제에 맞게 바꾸지 않았습니다. 맞지 않으면 잠금을 풀고 다시 추천받아 주세요.' : '새 주제에 맞는 추천을 받지 못했습니다. 다시 추천받거나 직접 적어 주세요.'} <Button size="small" onClick={() => t.keepOld(item)}>그대로 쓰기</Button></Warn>}
         {note && <Warn><b>조사한 사실과 다릅니다.</b> {note} 잠근 항목이라 고치지 않았습니다.</Warn>}
       </div>

@@ -49,8 +49,8 @@
   --backdrop:rgba(0,0,0,.6); --shade:rgba(0,0,0,.4); --lift:rgba(0,0,0,.12); --rim:rgba(0,0,0,.6); --tile:#666C77; --round:rgba(255,255,255,.94);
   /* Google이 정한 로그인 버튼의 색 */
   --google:#FFF; --google-line:#747775; --google-ink:#1F1F1F; --google-hov:#F8F9FA;
-  /* 글꼴. 로그인 전 화면은 작은 글꼴로 바꿔 쓴다 */
-  --text:Pretendard,"Malgun Gothic",sans-serif; --disp:"Studio Display",Pretendard,"Malgun Gothic",sans-serif;
+  /* 글꼴. Studio Text는 쓰는 조각만 받는 Pretendard다(fonts/studio.css). 로그인 전 화면은 더 작은 글꼴로 바꿔 쓴다. 영상의 미리보기는 완성 영상과 같은 온전한 Pretendard를 따로 부른다 */
+  --text:"Studio Text","Studio Wait","Malgun Gothic",sans-serif; --disp:"Studio Display","Studio Text","Studio Wait","Malgun Gothic",sans-serif;
   /* 아래 타임라인의 높이. 화면이 재서 넣고(frame.tsx), 알림이 그 위에 뜬다 */
   --strip:0px;
   /* 움직임은 셋이다: 선이 그어진다, 훑는다, 밝아진다. 나타날 때, 사라질 때, 자리를 옮길 때. 길이는 반응, 창과 선택, 화면 이동, 색연필 */

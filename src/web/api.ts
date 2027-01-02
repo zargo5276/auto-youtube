@@ -96,11 +96,12 @@ export async function setProject(p: string, change: (old: ProjectData) => Projec
 }
 
 /** 파일은 바이트 그대로 보낸다. 받으면 자료의 번호가 온다 */
-export async function upload(p: string, file: File, allowed: boolean, credit = '', /** 밖의 AI로 만들어 온 것 */ ai?: {tool: string; scene: string}): Promise<string | undefined> {
+export async function upload(p: string, file: File, allowed: boolean, credit = '', /** 밖의 AI로 만들어 온 것 */ ai?: {tool: string; scene: string}, /** 끊으면 서버가 형식을 바꾸던 것도 멈춘다 */ signal?: AbortSignal): Promise<string | undefined> {
   try {
-    const res = await get(`/api/projects/${p}/files?${new URLSearchParams({name: file.name.slice(0, 200), allowed: allowed ? '1' : '0', credit, ...ai})}`, {method: 'PUT', headers: {'x-app': '1'}, body: file});
+    const res = await get(`/api/projects/${p}/files?${new URLSearchParams({name: file.name.slice(0, 200), allowed: allowed ? '1' : '0', credit, ...ai})}`, {method: 'PUT', headers: {'x-app': '1'}, body: file, signal});
     return ((await res.json()) as {id: string}).id;
   } catch (e) {
+    if (signal?.aborted) return;
     if (!(e instanceof ApiError)) throw e;
     alarm(`${file.name}: ${e.message}. ${e.next}`);
   }

@@ -5,6 +5,7 @@
 로그인 화면의 글을 고쳐 tests/first-font.test.ts가 빠진 글자를 알리면 다시 돌린다.
 제목은 IBM Plex Sans KR, 나머지는 Pretendard다. 두 이름은 고친 글꼴에 쓸 수 없어(SIL OFL 1.1의 예약 이름) Studio First, Studio First Display로 바꾼다.
 작업실의 제목은 이용자가 쓴 글이기도 해서 한글 전체가 있어야 한다. 자주 쓰는 2,350자와 나머지를 두 파일로 나누고, tokens.css의 unicode-range로 나머지는 쓸 때만 받게 한다.
+작업실의 본문도 같은 방법으로 나눈다(Studio Text). 영상의 글꼴은 완성 영상과 같아야 해 자르지 않은 Pretendard를 미리보기가 열릴 때 받는다.
 작업실의 글꼴까지 다시 만들려면 뒤에 all을 붙인다. 글꼴의 판을 바꿀 때만 필요하다.
 """
 import pathlib
@@ -77,19 +78,44 @@ if __name__ == '__main__':
             cut(TTFont(ROOT / 'src/video/fonts' / f'Pretendard-{name}.woff2'), codes, HERE / f'{short}-{name}.woff2', 'Pretendard', family)
         cut(plex(), codes, HERE / f'{short}-Display.woff2', 'IBM Plex Sans KR', f'{family} Display')
     if 'all' in sys.argv:
-        have = sorted(plex().getBestCmap())
-        hangul = [c for c in have if 0xAC00 <= c <= 0xD7A3]
-        # 완성형(KS X 1001)에 드는 글자는 두 바이트로 적힌다
-        often = [c for c in hangul if len(chr(c).encode('euc_kr', 'ignore')) == 2]
-        cut(plex(), [c for c in have if not 0xAC00 <= c <= 0xD7A3] + often, HERE / 'display.woff2', 'IBM Plex Sans KR', 'Studio Display')
-        cut(plex(), sorted(set(hangul) - set(often)), HERE / 'display-rest.woff2', 'IBM Plex Sans KR', 'Studio Display')
-        rest, line = sorted(set(hangul) - set(often)), []
-        for c in rest:
-            if line and c == line[-1][1] + 1:
-                line[-1][1] = c
-            else:
-                line.append([c, c])
-        print('unicode-range:' + ','.join('U+%X' % a if a == b else 'U+%X-%X' % (a, b) for a, b in line))
+        def halves(codes):
+            """자주 쓰는 글자와 나머지. 완성형(KS X 1001)에 드는 한글은 두 바이트로 적힌다"""
+            hangul = [c for c in codes if 0xAC00 <= c <= 0xD7A3]
+            often = {c for c in hangul if len(chr(c).encode('euc_kr', 'ignore')) == 2}
+            # 옛 한글 자모와 조합용 글자, 그림 글자는 화면에서 드물다
+            rare = {c for c in codes if 0x1100 <= c <= 0x11FF or 0x3131 + 51 < c <= 0x318E or 0xA960 <= c <= 0xABFF or 0xD7B0 <= c <= 0xD7FF or c >= 0xE000}
+            rest = (set(hangul) - often) | rare
+            return sorted(set(codes) - rest), sorted(rest)
+
+        def ranges(codes):
+            line = []
+            for c in codes:
+                if line and c == line[-1][1] + 1:
+                    line[-1][1] = c
+                else:
+                    line.append([c, c])
+            return ','.join('U+%X' % a if a == b else 'U+%X-%X' % (a, b) for a, b in line)
+
+        faces = []
+
+        def face(family, weight, file, only=''):
+            faces.append('@font-face{font-family:"%s";font-weight:%s;font-display:swap;src:url(./%s.woff2) format("woff2")%s}' % (family, weight, file, only and ';unicode-range:' + only))
+
+        often, rest = halves(sorted(plex().getBestCmap()))
+        cut(plex(), often, HERE / 'display.woff2', 'IBM Plex Sans KR', 'Studio Display')
+        cut(plex(), rest, HERE / 'display-rest.woff2', 'IBM Plex Sans KR', 'Studio Display')
+        face('Studio Display', '700', 'display')
+        face('Studio Display', '700', 'display-rest', ranges(rest))
+        for name, weight in [('Regular', '400'), ('SemiBold', '600 700')]:
+            def whole():
+                return TTFont(ROOT / 'src/video/fonts' / f'Pretendard-{name}.woff2')
+            often, rest = halves(sorted(whole().getBestCmap()))
+            cut(whole(), often, HERE / f'text-{name}.woff2', 'Pretendard', 'Studio Text')
+            cut(whole(), rest, HERE / f'text-rest-{name}.woff2', 'Pretendard', 'Studio Text')
+            face('Studio Text', weight, f'text-{name}')
+            face('Studio Text', weight, f'text-rest-{name}', ranges(rest))
+        with open(HERE / 'studio.css', 'w', encoding='utf8', newline='') as f:
+            f.write('/* 작업실의 제목(Studio Display)과 본문(Studio Text). 로그인한 뒤에만 받는다. 드물게 쓰는 글자는 둘째 파일에 있고, 그 글자가 나올 때만 받는다. fonts/make.py all이 만든다 */\n' + '\n'.join(faces) + '\n')
     for f in sorted(HERE.glob('*.woff2')):
         print(f.name, f.stat().st_size)
     for short, _, letters in SETS:

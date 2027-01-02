@@ -9,7 +9,7 @@ import {infoOf} from './links.ts';
 import css from './login.module.css';
 import mark from './mark.svg';
 import {isPhone} from './media.ts';
-import {askSigned, isSigned, useMe, watchSigned} from './site.ts';
+import {askSigned, isSigned, SITE, useMe, watchSigned} from './site.ts';
 import {Button, cx, Notice, Spinner, ui} from './ui.tsx';
 
 /** 로그인하려는 것이 보이면 작업실과 온전한 글꼴을 미리 받는다. 첫 화면에서는 받지 않는다 */
@@ -19,15 +19,18 @@ function warm() {
   if (warmed) return;
   warmed = true;
   loadApp().catch(() => {});
-  for (const weight of [400, 600, 700]) document.fonts.load(`${weight} 14px Pretendard`, '가').catch(() => {});
+  for (const weight of [400, 600]) document.fonts.load(`${weight} 14px "Studio Text"`, '가').catch(() => {});
 }
 
 /** 이용 요금, 도움말, 약관 같은 글 화면. 그 주소를 열 때만 받는다 */
 const Info = lazy(() => import('./info/Info.tsx').then((m) => ({default: m.Info}), () => ({default: Missing})));
 const Welcome = lazy(() => import('./welcome.tsx').then((m) => ({default: m.Welcome}), () => ({default: Missing})));
+const Shared = lazy(() => import('./shared.tsx').then((m) => ({default: m.Shared}), () => ({default: Missing})));
 /** 글 화면의 주소면 작업실이나 첫 화면 대신 그것을 그린다. 로그인했는지는 묻지 않는다 */
 export function Gate({children}: {children: ReactNode}) {
-  const info = infoOf(useLocation()[0]);
+  const [path] = useLocation(), info = infoOf(path), token = SITE && /^\/s\/([\w-]{32})$/.exec(path)?.[1];
+  // 보기만 하는 영상. 로그인과 상관없이 같은 화면이고, 작업실의 자료는 받지 않는다
+  if (token) return <Suspense fallback={null}><Shared token={token} /></Suspense>;
   return info ? <Suspense fallback={null}><Info at={info} /></Suspense> : children;
 }
 

@@ -78,7 +78,7 @@ const app = createApp({
   jobs: fs.existsSync(`${process.env.TEMP}/slow.txt`) ? {research: forever} : {},
 });
 const server = serve({serverOptions: SERVER, fetch: app.fetch, hostname: '127.0.0.1', port}, () => {
-  tidy(login?.drop);
+  tidy(login?.drop, login?.members);
   console.log('ready');
 });
 // 윈도에서는 끄라는 신호(SIGTERM)를 보낼 수 없어, 신호를 받은 뒤에 하는 일을 글로 시킨다

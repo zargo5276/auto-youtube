@@ -6,6 +6,10 @@ read-Regular.woff2, read-SemiBold.woff2, read-Display.woff2
   위와 같은 방법으로 이용 요금, 도움말, 약관 같은 글 화면의 글자만 남긴 글꼴. 이름은 Studio Read, Studio Read Display이고 담긴 글자는 read.txt에 있다.
   원본과 조건은 위의 Pretendard, 아래의 IBM Plex Sans KR과 같다.
 
+text-Regular.woff2, text-SemiBold.woff2, text-rest-Regular.woff2, text-rest-SemiBold.woff2
+  로그인한 뒤의 화면에 쓰는 글꼴. 위의 Pretendard를 자주 쓰는 글자(text-*)와 나머지(text-rest-*)로 나눠, 나머지는 그 글자가 나올 때만 받는다. 이름은 Studio Text다.
+  영상에 쓰는 Pretendard는 나누지 않고 그대로 둔다. 자막의 줄이 글꼴의 폭으로 나뉜다.
+
 first-Display.woff2, display.woff2, display-rest.woff2
   IBM Plex Sans KR Bold(https://github.com/IBM/plex)로 만든 제목 글꼴. 조건은 OFL-IBMPlexSansKR.txt와 같다. 원본은 IBMPlexSansKR-Bold.woff2다.
   예약 이름 "Plex"를 쓸 수 없어 Studio First Display(로그인 전 화면에 쓰는 글자)와 Studio Display(자주 쓰는 글자와 나머지, 둘로 나눔)로 이름을 바꿨다.

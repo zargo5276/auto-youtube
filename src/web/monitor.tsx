@@ -2,7 +2,7 @@ import {createContext, use, useId, useState, type ReactNode} from 'react';
 import {createPortal} from 'react-dom';
 import {filled} from './board.tsx';
 import css from './frame.module.css';
-import {useKeys} from './keys.tsx';
+import {usePlayKeys} from './keys.tsx';
 import {useFilm, useStage} from './player.tsx';
 import {useCurrent} from './project.tsx';
 import {FilmStrip} from './timeline.tsx';
@@ -29,7 +29,7 @@ function Monitored({at, onPick}: Omit<StripUse, 'plan'>) {
     if (row) control.seek(row.start);
     if (onPick) onPick(id); else setOpen(true);
   };
-  useKeys({Space: toggle});
+  usePlayKeys({...control, toggle});
   const small = open && <section className={cx(css.monitor, props.orientation === 'portrait' && css.upright)} data-sheet="" aria-label="작은 미리보기"><div><b>미리보기</b><IconButton icon="x" label="미리보기 닫기" onClick={close} /></div>{stage}</section>;
   return (
     <>

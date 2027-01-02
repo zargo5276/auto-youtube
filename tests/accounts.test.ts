@@ -103,7 +103,7 @@ before(async () => {
 });
 after(async () => { open.resolve(); await ai.close(); await voices.close(); await wait(50); fs.rmSync(dir, {recursive: true, force: true, maxRetries: 5}); });
 
-const MEDIA = () => [`/api/media/${P}/film/mp4`, `/api/media/${P}/film/mp4?save=1`, `/api/media/${P}/film/srt`, `/api/media/${P}/film/credits`, `/api/media/${P}/asset/${ids.photo}`, `/api/media/${P}/thumb/${ids.photo}`, `/api/media/${P}/voice/${ids.line}`, `/api/media/${P}/voice/${ids.line}?take=t1`, `/api/media/${P}/sound/s1`, `/api/media/${P}/image/${IMAGE}`, `/api/media/${P}/idea/${THUMB}`, `/api/my-voices/${V}/sound`, `/api/templates/${T}/image/${IMAGE}`];
+const MEDIA = () => [`/api/media/${P}/film/mp4`, `/api/media/${P}/film/mp4?save=1`, `/api/media/${P}/film/srt`, `/api/media/${P}/film/credits`, `/api/media/${P}/asset/${ids.photo}`, `/api/media/${P}/thumb/${ids.photo}`, `/api/media/${P}/view/${ids.photo}`, `/api/media/${P}/poster`, `/api/media/${P}/voice/${ids.line}`, `/api/media/${P}/voice/${ids.line}?take=t1`, `/api/media/${P}/sound/s1`, `/api/media/${P}/image/${IMAGE}`, `/api/media/${P}/idea/${THUMB}`, `/api/my-voices/${V}/sound`, `/api/templates/${T}/image/${IMAGE}`];
 
 test('A의 것은 A에게 열린다. 아래의 시험이 헛것이 아닌지 먼저 본다', async () => {
   for (const url of MEDIA()) {

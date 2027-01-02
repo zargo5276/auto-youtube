@@ -118,3 +118,25 @@ test('위키미디어: TIFF와 SVG도 큰 그림의 주소로 바꾼다', async 
     '/thumb/a/ab/T.tif/lossy-page1-1920px-T.tif.jpg', '/thumb/a/ab/T.tif/lossless-page1-1920px-T.tif.png', '/thumb/a/ab/T.svg/1920px-T.svg.png', '/thumb/a/ab/500px-T.webp/1920px-500px-T.webp.png',
   ]);
 });
+
+test('큰 자리에 먼저 보일 그림은 960 안으로 줄여 한 번만 만들고, 원본이 바뀌면 다시 만든다. 만들지 못하면 작은 그림이다', async () => {
+  await make(['-i', path.join(SAMPLE, 'launch.jpg'), '-vf', 'scale=2400:1350', '-frames:v', '1'], 'large.jpg');
+  const m = await item((await put('large.jpg')).body.id), p = path.join(app.data, 'projects', id), view = path.join(p, 'thumbs', `view-${path.parse(m.thumb).name}.jpg`), get = async (x = m.id) => { const r = await fetch(`${app.url}/api/media/${id}/view/${x}`); return {status: r.status, bytes: Buffer.from(await r.arrayBuffer())}; };
+  assert.equal(fs.existsSync(view), false, '보기 전에는 만들지 않는다');
+  const [one, two] = await Promise.all([get(), get()]), {streams: [s]} = await probe(view);
+  assert.deepEqual([one.status, one.bytes.equals(two.bytes), s.width, s.height], [200, true, 960, 540]);
+  const made = fs.statSync(view).mtimeMs;
+  await get();
+  assert.equal(fs.statSync(view).mtimeMs, made);
+  const later = new Date(Date.now() + 5000);
+  fs.utimesSync(path.join(p, 'assets', m.file), later, later);
+  await get();
+  assert.notEqual(fs.statSync(view).mtimeMs, made);
+  assert.equal((await get('none')).status, 404);
+  fs.writeFileSync(path.join(p, 'assets', m.file), 'not a picture');
+  const end = new Date(Date.now() + 9000);
+  fs.utimesSync(path.join(p, 'assets', m.file), end, end);
+  assert.deepEqual((await get()).bytes, fs.readFileSync(path.join(p, 'thumbs', m.thumb)));
+  assert.equal(fs.readdirSync(path.join(p, 'thumbs')).some((f) => f.includes('.part')), false);
+  assert.equal((await fetch(`${app.url}/api/media/${id}/poster`)).status, 404, '완성한 영상이 없다');
+});

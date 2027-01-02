@@ -1,8 +1,14 @@
 import {RenderInternals} from '@remotion/renderer';
+import fs from 'node:fs';
 import {quietEnv} from './env.ts';
 
 /** 비밀 값을 물려주지 않는다. macOS에서는 Remotion이 폴더를 하나 알려 줘야 해서, 그곳에서는 이것을 비워 둔다 */
 const APART = () => (process.platform === 'darwin' ? {} : {env: quietEnv(), extendEnv: false});
+
+/** 받는 색 형식. 리눅스의 Chrome은 밝기를 0~255로 적어 yuvj420p로 나온다. 파일에 그렇게 적혀 있어 재생기는 같은 색으로 보인다 */
+export const COLORS = ['yuv420p', 'yuvj420p'];
+/** 메모리가 모자라면 서버가 아니라 이 프로그램이 먼저 꺼지게 한다. 리눅스에서만 있는 파일이고, 막힌 곳이면 그대로 둔다 */
+const firstToGo = (pid: number | undefined) => { if (process.platform === 'linux' && pid) try { fs.writeFileSync(`/proc/${pid}/oom_score_adj`, '1000'); } catch { /* 이미 끝났거나 막혀 있다 */ } };
 
 /** 정한 시간 안에 끝나지 않아 껐다. 올린 파일이 일부러 오래 걸리게 만들어졌을 수 있다 */
 export class TooSlow extends Error {}
@@ -10,6 +16,7 @@ export class TooSlow extends Error {}
 export async function ff(bin: 'ffmpeg' | 'ffprobe', args: string[], {signal, seconds}: {signal?: AbortSignal; seconds?: number} = {}) {
   signal?.throwIfAborted();
   const task = RenderInternals.callFf({bin, args, indent: false, logLevel: 'error', binariesDirectory: null, cancelSignal: undefined, options: APART()}), kill = () => void task.kill('SIGKILL');
+  firstToGo(task.pid);
   let slow = false;
   const late = seconds === undefined ? null : setTimeout(() => { slow = true; kill(); }, seconds * 1000);
   signal?.addEventListener('abort', kill, {once: true});
@@ -49,6 +56,7 @@ export async function normalize(from: string, to: string) {
 export async function ffStream(args: string[], {signal, seconds}: {signal: AbortSignal; seconds: number}, each: (chunk: Buffer) => void) {
   signal.throwIfAborted();
   const task = RenderInternals.callFf({bin: 'ffmpeg', args, indent: false, logLevel: 'error', binariesDirectory: null, cancelSignal: undefined, options: {...APART(), buffer: false, stdin: 'ignore'}}), kill = () => void task.kill('SIGKILL');
+  firstToGo(task.pid);
   let errors = '', slow = false;
   const late = setTimeout(() => { slow = true; kill(); }, seconds * 1000), tooSlow = () => new TooSlow(`ffmpeg: ${seconds}초가 지나 껐습니다`);
   task.stderr!.on('data', (b: Buffer) => { errors = (errors + b.toString()).slice(-4000); });

@@ -9,7 +9,7 @@ import {morphFrom, rearrange} from '../morph.ts';
 import {EXAMPLE, END, film, plain, poster} from '../example.ts';
 import {isCalm} from '../media.ts';
 import {part} from '../parts.tsx';
-import {Scrub} from '../picture.tsx';
+import {lightUrl, Scrub} from '../picture.tsx';
 import {HERE, SITE} from '../site.ts';
 import {tourPage, useCopyExample} from '../tour.tsx';
 import {Button, clock, cx, dayText, Dialog, formatName, Icon, IconButton, Notice, Segmented, toast, ui} from '../ui.tsx';
@@ -185,8 +185,8 @@ function Latest({id, label, href, link, tall, frames, film, time, children, ...o
 /** 가장 최근의 영상. 그림 아래에 장면을 차례로 놓아 무엇을 만들었는지 바로 보인다 */
 function Hero({video: v, onManage}: {video: Video; onManage: () => void}) {
   const [, go] = useLocation(), {data} = useProject(v.id), count = data?.view.board.length ?? 0, done = v.status === 'done', some = framesOf(data, 14), made = data?.film?.made;
-  // 큰 자리에는 원본을 쓰고, 훑어보는 나머지는 작은 그림으로 바로 바꾼다
-  const frames = some.length ? some.map(({row, media: m}, i) => ({big: i === 0 && m.kind !== 'clip' && m.file ? `/api/media/${v.id}/asset/${m.id}` : thumbOf(v.id, m.id), small: thumbOf(v.id, m.id), say: row.text, start: row.start, seconds: row.seconds})) : [{big: thumbOf(v.id, v.thumb!), small: thumbOf(v.id, v.thumb!), say: '', start: 0, seconds: 1}];
+  // 큰 자리에는 원본 대신 중간 크기를 쓰고, 훑어보는 나머지는 작은 그림으로 바로 바꾼다
+  const frames = some.length ? some.map(({row, media: m}, i) => ({big: i === 0 ? lightUrl(v.id, m) : thumbOf(v.id, m.id), small: thumbOf(v.id, m.id), say: row.text, start: row.start, seconds: row.seconds})) : [{big: thumbOf(v.id, v.thumb!), small: thumbOf(v.id, v.thumb!), say: '', start: 0, seconds: 1}];
   return (
     <Latest id={v.id} label="최근에 작업한 영상" href={pageOf(v)} link="최근에 작업한 영상 열기" tall={v.format !== 'long'} frames={frames} film={made && `/api/media/${v.id}/film/mp4?v=${encodeURIComponent(made)}`} time={clock(v.seconds)} {...opening(v)}>{(say) => <>
       <Tag video={v} />

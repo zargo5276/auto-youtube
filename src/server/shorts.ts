@@ -197,7 +197,7 @@ export async function makeShorts(id: string, plan: ShortsPlan) {
   // 판정은 같은 구간의 앞 문장까지 보고 한 것이다. 앞이 바뀌거나 잘렸으면 옮기지 않고 어느 문장인지 적어 둔다
   const facts = lines.flatMap((l, i) => (changed.has(l.id) ? [] : factOf(from[i]!, script.lines, research.materials, reviews.facts) ?? [])), recheck = facts.filter((f) => printFact(lines.find((l) => l.id === f.line_id)!, lines, research.materials) !== f.from).map((f) => f.line_id);
   const next: Project = {
-    ...project, id: copy, created: when, updated: when, title: (plan.title?.trim() || project.title).slice(0, 100), original: null, suggestions: [], ideas: [], format: 'short', target_seconds: LENGTHS.short.reduce((a, b) => (Math.abs(b - seconds) < Math.abs(a - seconds) ? b : a)), publish: null, chapters: null,
+    ...project, id: copy, created: when, updated: when, title: (plan.title?.trim() || project.title).slice(0, 100), original: null, suggestions: [], ideas: [], format: 'short', target_seconds: LENGTHS.short.reduce((a, b) => (Math.abs(b - seconds) < Math.abs(a - seconds) ? b : a)), publish: null, chapters: null, thumbnail: null,
     origin: {project: id, title: project.title, at: when, lines: from.map(({id: l, text}, i) => ({id: l, no: at.first + i + 1, text})), recheck, people: [...new Set([...(project.origin?.people ?? []), ...scenes.scenes.flatMap((s) => s.people)])]},
     // 바뀐 문장이 없고 원본을 확정했으면 이미 확인한 대본이다
     confirmed: {script: changed.size || !view.confirmed ? null : {at: when, from: printScript(lines)}, asks: view.asked ? {at: when, from: printAsks(quiet)} : null, watched: null},

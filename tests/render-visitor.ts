@@ -11,11 +11,13 @@ import {open} from './browser.ts';
 import {ready, type Ready} from './ready.ts';
 import {removeFolder, startApp} from './start-app.ts';
 
-/** 서버 모드에서 진짜 브라우저가 영상을 끝까지 그린다. 같은 영상을 이 PC의 방식(숨긴 브라우저)으로도 만들어 견준다. 구간은 4초로 줄이고 밖으로 나가는 길은 막는다 */
+/** 서버 모드에서 진짜 브라우저가 영상을 끝까지 그린다. 같은 영상을 이 PC의 방식(숨긴 브라우저)으로도 만들어 견준다. 구간은 4초로 줄이고 밖으로 나가는 길은 막는다. WITH_SCRATCH=1이면 만드는 동안의 파일을 임시 디스크(SCRATCH_DIR)에 둔다 */
 const PORT = 24452, URL_ = `http://localhost:${PORT}`, PASSWORD = '하얀 고래가 계단을 오른다 7';
 let r: Ready, app: Awaited<ReturnType<typeof startApp>>, screen: Awaited<ReturnType<typeof open>>, page: Page, id = '', local = '', slow = 12_000;
 const set = (mode: object = {}) => fs.writeFileSync(path.join(r.dir, 'film.json'), JSON.stringify({part: 4, ...mode}));
-const folder = () => path.join(app.data, 'projects', id, 'render');
+const kept = () => path.join(app.data, 'projects', id, 'render'), SCRATCH = process.env.WITH_SCRATCH === '1';
+/** 구간이 있는 폴더 */
+const folder = () => (SCRATCH ? path.join(r.dir, 'work', 'owner', id) : kept());
 const made = () => (fs.existsSync(folder()) ? fs.readdirSync(folder()).filter((f) => /^[0-9a-f]{16}\.mp4$/.test(f)) : []);
 /** 로그인한 화면의 눈으로 읽는다 */
 const get = (on: Page = page) => on.evaluate(async (at) => (await fetch(at)).json(), `/api/projects/${id}`) as Promise<any>;
@@ -42,7 +44,7 @@ before(async () => {
   fs.rmSync(path.join(r.app.data, 'projects', id, 'render'), {recursive: true});
   fs.rmSync(path.join(r.app.data, 'projects', id, 'job.json'));
   set({away: 12});
-  app = await startApp(r.dir, PORT, {SERVER_MODE: '1', SITE_URL: URL_, LOGIN_HASH: await makeHash(PASSWORD), LOGIN_SECRET: randomBytes(32).toString('base64url')});
+  app = await startApp(r.dir, PORT, {...(SCRATCH && {SCRATCH_DIR: path.join(r.dir, 'work')}), SERVER_MODE: '1', SITE_URL: URL_, LOGIN_HASH: await makeHash(PASSWORD), LOGIN_SECRET: randomBytes(32).toString('base64url')});
   screen = await open(URL_, ['--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE localhost']);
   // 탭을 여러 개 열 수 있게 묶음을 따로 만든다
   page = await (await screen.browser.newContext({viewport: {width: 1440, height: 900}, extraHTTPHeaders: {'x-real-ip': '203.0.113.9'}, reducedMotion: 'reduce'})).newPage();
@@ -147,7 +149,7 @@ test('새로 고치면 같은 구간부터 잇고, 창을 닫으면 쉬다가 �
 });
 
 test('이 PC의 방식으로 만든 것과 화면과 소리가 같다', async () => {
-  const film = path.join(folder(), 'film.mp4'), probe = async (file: string) => JSON.parse((await ff('ffprobe', ['-v', 'error', '-count_frames', '-show_entries', 'stream=codec_type,codec_name,width,height,r_frame_rate,nb_read_frames', '-of', 'json', file])).stdout).streams;
+  const film = path.join(kept(), 'film.mp4'), probe = async (file: string) => JSON.parse((await ff('ffprobe', ['-v', 'error', '-count_frames', '-show_entries', 'stream=codec_type,codec_name,width,height,r_frame_rate,nb_read_frames', '-of', 'json', file])).stdout).streams;
   const streams = await probe(film);
   assert.deepEqual(streams, await probe(local));
   // 이어 붙인 곳까지 처음부터 끝까지 풀어 본다. 깨진 곳이 있으면 여기서 말한다
@@ -162,4 +164,24 @@ test('이 PC의 방식으로 만든 것과 화면과 소리가 같다', async ()
   assert.equal(await sound(film), await sound(local));
   console.log('콘솔', JSON.stringify([...new Set(screen.wrong)]));
   if (process.env.SHOTS) fs.copyFileSync(film, path.join(process.env.SHOTS, 'visitor.mp4'));
+});
+
+test('임시 디스크를 쓰면 자료 폴더에는 완성본만 남고, 임시 디스크가 비어도 받고 다시 만들 수 있다', {skip: !SCRATCH}, async () => {
+  assert.deepEqual(fs.readdirSync(kept()).sort(), ['film.json', 'film.mp4', 'film.srt', 'kept.json']);
+  assert.equal(fs.existsSync(path.join(kept(), '../완성본')), false);
+  assert.ok(made().length >= 2 && fs.existsSync(path.join(folder(), '완성본')));
+  const size = (dir: string): number => fs.readdirSync(dir, {withFileTypes: true}).reduce((n, f) => n + (f.isDirectory() ? size(path.join(dir, f.name)) : fs.statSync(path.join(dir, f.name)).size), 0);
+  console.log(`완성본 ${(size(kept()) / 1e6).toFixed(1)}MB, 임시 디스크 ${(size(folder()) / 1e6).toFixed(1)}MB`);
+  // 서버가 다시 켜지며 임시 디스크가 비었다
+  fs.rmSync(path.join(r.dir, 'work'), {recursive: true, force: true});
+  const before = fs.statSync(path.join(kept(), 'film.mp4')).mtimeMs, zip = await page.evaluate(async (at) => { const res = await fetch(at); return [res.status, (await res.arrayBuffer()).byteLength]; }, `/api/media/${id}/keep.zip`);
+  assert.equal(zip[0], 200);
+  assert.ok(zip[1]! > fs.statSync(path.join(kept(), 'film.mp4')).size);
+  fs.rmSync(path.join(r.dir, 'work'), {recursive: true, force: true});
+  await watchPage(page);
+  await page.evaluate(async (at) => { const res = await fetch(at, {method: 'POST', headers: {'content-type': 'application/json', 'x-app': '1'}, body: '{"kind":"render"}'}); if (!res.ok) throw new Error(await res.text()); }, `/api/projects/${id}/job`);
+  await page.reload();
+  const p = await until(async () => { const x = await get(); return x.job.state !== 'running' && x; }, '처음부터 다시', 300_000);
+  assert.deepEqual([p.job.state, p.film.problems], ['done', []], JSON.stringify(p.job.error));
+  assert.ok(fs.statSync(path.join(kept(), 'film.mp4')).mtimeMs > before && made().length >= 2);
 });

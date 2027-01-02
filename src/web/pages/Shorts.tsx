@@ -6,7 +6,7 @@ import {songIn} from '../../sound.ts';
 import {LIMITS} from '../../look.ts';
 import {act, client, read, server} from '../api.ts';
 import {ProjectFrame} from '../frame.tsx';
-import {useKeys} from '../keys.tsx';
+import {usePlayKeys} from '../keys.tsx';
 import {AiNote, part, Radio} from '../parts.tsx';
 import {stage, useFilm, useStage} from '../player.tsx';
 import {useCurrent, type Line} from '../project.tsx';
@@ -72,7 +72,7 @@ export function Shorts() {
   };
   /** 고른 구간만 재생한다 */
   const play = () => { if (control.playing) control.pause(); else if (span) { const at = control.now(); control.play(at > span.start + 0.05 && at < span.end - 0.2 ? at : span.start, span.end); } else control.toggle(); };
-  useKeys({Space: play, Escape: () => t.go('done')});
+  usePlayKeys({...control, toggle: play}, { Escape: () => t.go('done')});
 
   return (
     <ProjectFrame action={<Button look="primary" icon="port" disabled={off || !span || span.count < 2 || stop || picking !== null} onClick={make}>{busy === 'make' ? '저장하는 중' : '이 구간으로 만들기'}</Button>}

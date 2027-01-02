@@ -97,5 +97,8 @@ textarea.input{display:block;resize:none;line-height:1.55}
 @keyframes toast{from{opacity:0;transform:translateY(12px)}}
 
 /* 템플릿 미리보기 */
+/* 재생기가 그림을 받기 전에 같은 자리를 덮는 그림 */
+.hold{position:relative;width:100%;height:100%}
+.first{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;pointer-events:none}
 .sample{position:relative;overflow:hidden;background:var(--screen);aspect-ratio:16/9}
 .tall{aspect-ratio:9/16}

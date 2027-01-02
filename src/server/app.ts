@@ -10,6 +10,7 @@ import {spawn} from 'node:child_process';
 import {matchedRoutes} from 'hono/route';
 import {randomBytes, timingSafeEqual} from 'node:crypto';
 import fs from 'node:fs';
+import net from 'node:net';
 import path from 'node:path';
 import type {ReadableStream as NodeStream} from 'node:stream/web';
 import {z} from 'zod';
@@ -20,6 +21,7 @@ import {KEYS, SPEAKERS} from '../models.ts';
 import {isPage, OPEN} from '../pages.ts';
 import {AiChoice, AiCustom, Asks, BriefPatch, Edit, EffectPatch, ImageName, JobKind, JobOptions, Look, LookPatch, MakeAsk, MusicPatch, MyVoice, MyVoiceId, NewProject, ProjectId, ProjectPatch, SceneLookPatch, ScenePatch, Script, SettingsPatch, SoundInfo, SoundPatch, Template, ToolName} from '../schema.ts';
 import {EFFECT_IDS} from '../sound.ts';
+import {alikeTo} from './alike.ts';
 import {askId, confirmAsks, moveOld, runFind, runRefine, saveAsks} from './asks.ts';
 import {aiSetup, checkKey, chooseAi, KeyPut, removeKey, setCustom, setKey} from './ai-settings.ts';
 import {account, BY_VISITOR, inAccount, OWNER} from './account.ts';
@@ -30,10 +32,10 @@ import {
 } from './files.ts';
 import {backupStream} from './backup.ts';
 import {assertCanFilm, assertSure, attachment, filmFile, fileTitle, isCounted, PASS, ROOM, runFilm} from './film.ts';
-import {assertIdle, assertNoJob, CLOSING, isClosing, listen, news, startJob, stopJob, tell, whileWriting, type News, type Runner} from './jobs.ts';
+import {assertIdle, assertNoJob, CLOSING, holdSending, isClosing, listen, news, startJob, stopJob, tell, whileWriting, type News, type Runner} from './jobs.ts';
 import {assertZip, keepFilm, keptOf, zipOf} from './keep.ts';
-import {LONGEST, type Login, type Who} from './login.ts';
-import {addFile, addFromUrl, addImage, sendFile} from './media.ts';
+import {groupOf, LONGEST, type Login, type Who} from './login.ts';
+import {lightOf, addFile, addFromUrl, addImage, sendFile} from './media.ts';
 import {mapOf} from './map.ts';
 import {soundFile, voiceLoudness} from './mix.ts';
 import {WATCH} from '../youtube.ts';
@@ -41,9 +43,12 @@ import {addProof, addSound, dropSound, lostSounds, patchSound} from './sounds.ts
 import {patchScenes, putMedia, searchFor} from './pick.ts';
 import {planOf, planOfHelp, planOfSource, withPermit} from './quote.ts';
 import {makeShorts, shortsOf, suggestEnds, suggestShorts} from './shorts.ts';
+import {outflow} from './outflow.ts';
+import {closeShare, dropShares, isOpenShare, isShared, openShare, shareable, sharedFilm, sharedPage, shareOf} from './share.ts';
 import {home, stateOf} from './state.ts';
 import {canRead, copyExample, EXAMPLE, EXAMPLE_ID, hasExample, isExample} from './example.ts';
 import {isLeaving, removeAccount, whileAnswering} from './goodbye.ts';
+import {isHealthy} from './health.ts';
 import {assertFile, assertTurns, filmLeft, holdCopy, holdRoom, holdVideo, limitsNow, storageNow, TRASH_DAYS} from './limits.ts';
 import {faultOf, type Line} from './log.ts';
 import {noticeOf} from './notice.ts';
@@ -69,7 +74,7 @@ import {CHUNK, ownerOf, receivePart, receiving, taskOf} from './rooms.ts';
 import {Done, mostSeen} from './seen.ts';
 import {Beat, beat, finishPart, leaveSeat} from './visitor.ts';
 import {chaptersIn, creditsOf, creditText, NO_SOUNDS, partsOf, readAsks, timelineOf, useNow, viewOf} from './view.ts';
-import {assertNotReading, hasVoiceModel, pickTake, retake, retune, runDub, sample, sayTry, toSay, tryMine, voiceFile, wavesOf} from './voice.ts';
+import {assertCanDub, assertNotReading, hasVoiceModel, pickTake, retake, retune, runDub, sample, sayTry, toSay, tryMine, voiceFile, wavesOf} from './voice.ts';
 
 /** 시험에서는 켜져 있는 앱의 build/를 바꾸지 않게 다른 폴더를 쓴다 */
 export const DIST = process.env.DIST_DIR || path.join(ROOT, 'build');
@@ -127,7 +132,7 @@ function protect(c: Context) {
 type Env = {Variables: {/** 서버 모드에서 로그인한 사람 */ who: Who; /** 요청 번호 */ id: string; /** 기록에 적을 거절의 까닭 */ refused: string}};
 /** 서버 모드에서만 있다. pass는 숨은 화면이 쓰는 암호다 */
 export type SiteDoor = {url: URL | null; port: number; login: Login; /** 누가 운영하는가. 없으면 모두 정하지 않은 것이다 */ about?: About; /** open은 누구나, invited는 초대한 이메일만, closed는 가입이 없다 */ signup?: 'open' | 'invited' | 'closed'; /** 빠져서 가입을 열지 못한 환경 값의 이름. 운영자에게만 보인다 */ missing?: string[]; /** 요청과 오류를 한 줄씩 적는다 */ log?: (line: Line) => void};
-/** 상태 확인. 켜져 있다는 것 말고는 아무것도 알리지 않는다 */
+/** 상태 확인. 켜져 있고 자료를 저장할 수 있는가(health.ts) 말고는 아무것도 알리지 않는다 */
 const HEALTH = '/health', LOGIN = '/api/login', ACCOUNT = '/api/account', ABOUT = '/api/about', WELCOME = '/api/welcome', GOOGLE = '/api/login/google', PARTS = '/api/auth';
 /** Google에서 돌아오는 주소. auth.ts의 것과 같다. 로그인 부품을 쓰지 않을 때 읽지 않게 여기에도 적는다 */
 const BACK = '/api/auth/callback/google';
@@ -136,6 +141,20 @@ const same = (a: string, b: string) => { const [x, y] = [Buffer.from(a), Buffer.
 /** 숨은 화면이 여는 것. 이 밖의 주소는 암호가 맞아도 열지 않는다 */
 const forFilm = (method: string, at: string) => /^\/api\/render\/[0-9a-f]+$/.test(at) ? ['GET', 'PUT'].includes(method) : method === 'GET' && (at.startsWith('/api/media/') || !at.startsWith('/api'));
 
+/** 접속한 주소의 묶음. 프록시가 적어 준 것만 믿는다(login.ts의 whoOf) */
+const fromOf = (c: Context) => { const ip = c.req.header('x-real-ip')?.trim(); return ip && net.isIP(ip) ? groupOf(ip) : null; };
+/** 로그인하지 않은 사람이 받는 예시 영상의 양을 센다. 로그인한 사람에게는 걸지 않는다 */
+async function metered(c: Context, login: Login) {
+  const at = c.req.path;
+  if (!c.res.body || c.res.status >= 400 || !at.startsWith('/api/media/') || await login.who(c)) return;
+  const made = c.res;
+  let counted: Response;
+  try { counted = outflow(fromOf(c), at, at.endsWith('/film/mp4'), () => made); } catch (e) { await made.body?.cancel(); throw e; }
+  // 비우지 않고 바꾸면 앞의 머리말이 한 번 더 붙는다
+  c.res = undefined;
+  c.res = counted;
+}
+
 /** 나이와 약관을 확인하기 전에도 되는 것: 확인, 그만두기(계정 삭제). 판이 바뀌어 다시 확인받는 사람은 자기 자료도 받아 갈 수 있다 */
 const beforeConfirm = (method: string, at: string, again: boolean) => at === WELCOME || (at === ACCOUNT && method === 'DELETE') || (again && at === '/api/backup.tar' && method === 'GET');
 
@@ -143,7 +162,7 @@ const beforeConfirm = (method: string, at: string, again: boolean) => at === WEL
 function siteGate({url, port, login}: SiteDoor, pass: string): MiddlewareHandler<Env> {
   return async (c, next) => {
     const {method} = c.req, at = c.req.path, host = c.req.header('host') ?? '', reading = ['GET', 'HEAD'].includes(method);
-    if (at === HEALTH && reading) return c.text('ok');
+    if (at === HEALTH && reading) { const state = await isHealthy(); return c.text(state, state === 'storage' ? 503 : 200, {'cache-control': 'no-store'}); }
     if (host === `127.0.0.1:${port}`) {
       // 이 프로그램이 켠 숨은 화면. 주소만으로는 믿지 않는다. 앞에 있는 프록시도 이 주소로 보낼 수 있다
       if (!same(getCookie(c, PASS) ?? '', pass) || !forFilm(method, at) || (!reading && c.req.header('x-app') !== '1')) throw shut();
@@ -167,8 +186,8 @@ function siteGate({url, port, login}: SiteDoor, pass: string): MiddlewareHandler
     // 로그인 부품의 다른 주소는 열지 않는다. 로그인했어도 없는 주소다
     if (!back && (at === PARTS || at.startsWith(`${PARTS}/`))) throw new AppError('not_found', '없는 주소입니다', '화면을 새로 고쳐 주세요.');
     // 화면의 파일에는 이용자의 것이 없다. /api로 시작하는 것은 로그인하는 주소만 빼고 모두 로그인해야 한다
-    const shown = isExample(at);
-    if (at.startsWith('/api') && !shown && at !== LOGIN && at !== ABOUT && !back && !(at === GOOGLE && login.start)) {
+    const shown = isExample(at), /** 운영자가 공유를 켠 영상. 누구인지 묻지도 정하지도 않는다 */ shared = isShared(method, at);
+    if (at.startsWith('/api') && !shown && !shared && at !== LOGIN && at !== ABOUT && !back && !(at === GOOGLE && login.start)) {
       const who = await login.who(c);
       if (!who) throw new AppError('signed_out', '로그인이 필요합니다', login.start ? 'Google로 로그인해 주세요.' : '비밀번호를 입력해 로그인해 주세요.');
       if (isLeaving(who.account) && at !== ACCOUNT) throw new AppError('busy', '계정을 삭제하는 중입니다', '끝나면 첫 화면으로 돌아갑니다.');
@@ -183,6 +202,9 @@ function siteGate({url, port, login}: SiteDoor, pass: string): MiddlewareHandler
     // 누구인지는 로그인 기록에서만 정한다. 로그인하지 않은 요청에는 사람을 정하지 않아, 자료를 열려고 하면 멈춘다
     if (back) c.res = await back(c);
     else if (!shown || !(await openedExample(c, next))) await (who ? inAccount(who.account, () => (reading ? next() : whileAnswering(who.account, next))) : next());
+    if (shown) await metered(c, login);
+    // 머리말만 물은 것(HEAD)에는 내용을 읽지 않는다
+    if (method === 'HEAD' && (shown || shared)) await c.res.body?.cancel();
     protect(c);
     if (who) c.header(WHO, print('who', who.account.id));
     if (!Object.hasOwn(OPEN, at) || c.res.status !== 200) c.header('x-robots-tag', 'noindex, nofollow');
@@ -199,7 +221,7 @@ function siteGate({url, port, login}: SiteDoor, pass: string): MiddlewareHandler
 function shapeOfPath(c: Context) {
   const at = c.req.path;
   if ([BACK, '/robots.txt', '/sitemap.xml', '/render.html'].includes(at)) return at;
-  if (!at.startsWith('/api')) return isPage(at, true) ? at.replace(/^\/p\/.*/, '/p/:p') : isFile(at) ? '(화면의 파일)' : '(없는 주소)';
+  if (!at.startsWith('/api')) return isPage(at, true) ? at.replace(/^\/(p|s)\/.*/, '/$1/:$1') : isFile(at) ? '(화면의 파일)' : '(없는 주소)';
   return matchedRoutes(c).find((r) => !r.path.includes('*'))?.path ?? '(없는 주소)';
 }
 /** 잦고 뜻이 없는 것은 적지 않는다: 상태 확인, 화면의 파일, 영상을 그리며 주고받는 조각 */
@@ -387,6 +409,15 @@ function api({ports, jobs, site, openFolder = site ? noFolder : openInExplorer}:
       return c.json(made);
     })
     .post('/projects/:p/open', inPath, (c) => { openFolder(projectDir(c.req.valid('param').p)); return c.json({ok: true}); })
+    /** 최근 영상과 겹치는 이야기 순서와 시작 방식. 구성 화면에서만 묻는다 */
+    .get('/projects/:p/alike', inPath, (c) => c.json({alike: alikeTo(c.req.valid('param').p)}))
+    /** 보기 전용 공유. 서버 모드의 운영자만 켜고 끈다 */
+    .get('/projects/:p/share', inPath, (c) => { door(); const {p} = c.req.valid('param'); return c.json({share: shareOf(p), /** 켜기 전에 보여 줄 출처 */ credits: shareable(p)}); })
+    .put('/projects/:p/share', inPath, (c) => { const {p} = c.req.valid('param'); door(); assertNoJob(p); return c.json({share: openShare(p)}); })
+    .delete('/projects/:p/share', inPath, (c) => { door(); closeShare(c.req.valid('param').p); return c.json({share: null}); })
+    // 보는 사람의 주소. 끈 뒤에 남아 있지 않게 어디에도 저장하지 못하게 한다
+    .get('/shared/:token', (c) => { door(); return c.json(sharedPage(c.req.param('token'))); })
+    .get('/shared/:token/film', (c) => { door(); const token = c.req.param('token'), file = sharedFilm(token); return outflow(fromOf(c), token, true, () => sendFile(file, c.req.header('range'), {'cache-control': 'no-store', 'content-disposition': 'inline'})); })
     // 폴더의 자리는 받지 않는다. 영상의 번호로만 찾는다
     .post('/projects/:p/keep', inPath, body(z.strictObject({open: z.boolean()})), async (c) => {
       const {p} = c.req.valid('param');
@@ -399,6 +430,8 @@ function api({ports, jobs, site, openFolder = site ? noFolder : openInExplorer}:
     .post('/projects/:p/trash', inPath, (c) => {
       const {p} = c.req.valid('param');
       assertIdle(p);
+      // 옮기다 멈춰도 공유가 열린 채 남지 않게 먼저 끈다
+      if (account().id === OWNER.id) dropShares(p);
       trashProject(p);
       tell(p);
       return c.json({ok: true});
@@ -424,7 +457,7 @@ function api({ports, jobs, site, openFolder = site ? noFolder : openInExplorer}:
       readProject(p);
       if (!work) throw new AppError('not_ready', '아직 만들지 않은 기능입니다', '다음 버전에서 사용할 수 있습니다.');
       if (kind === 'render') assertCanFilm(p);
-      if (kind === 'dub') assertNotReading(p);
+      if (kind === 'dub') { assertNotReading(p); assertCanDub(p); }
       // 금액을 묻기 전에 본다. 음성 회사가 읽는 것은 서버의 일이 거의 없어 횟수에 넣지 않는다
       if ((kind === 'render' && !isCounted(p)) || (kind === 'dub' && !readProject(p).voice.mine)) assertTurns();
       if (['find', 'dub', 'compare'].includes(kind)) (await holdRoom())();
@@ -707,7 +740,8 @@ function api({ports, jobs, site, openFolder = site ? noFolder : openInExplorer}:
       const {p} = c.req.valid('param');
       assertNoJob(p);
       // 읽는 주소지만 폴더에 파일을 쓴다. 계정을 지우거나 영상을 옮기는 일이 끝나기를 기다리게 한다
-      const {size, body} = await whileWriting(p, async () => { const {folder, names} = await keepFilm(p); return zipOf(folder, names, fileTitle(p)); });
+      const sent = holdSending(p), {size, body} = await whileWriting(p, async () => { const {folder, names} = await keepFilm(p); return zipOf(folder, names, fileTitle(p), sent); }).catch((e: unknown) => { sent(); throw e; });
+      if (c.req.method === 'HEAD') { await body.cancel(); return c.body(null, 200, {'content-type': 'application/zip', 'content-length': String(size)}); }
       mark('download');
       return c.body(body, 200, {'content-type': 'application/zip', 'content-length': String(size), 'content-disposition': attachment(p, '.zip')});
     })
@@ -734,6 +768,19 @@ function api({ports, jobs, site, openFolder = site ? noFolder : openInExplorer}:
       const {p, id} = c.req.valid('param'), file = soundFile(projectDir(p), readPart(p, 'sounds').sounds, id);
       if (!file) throw new AppError('not_found', '소리 파일을 찾을 수 없습니다', '다시 넣어 주세요.');
       return sendFile(file, c.req.header('range'));
+    })
+    // 큰 자리에 먼저 보일 그림. 아래의 kind보다 먼저 둔다
+    .get('/media/:p/view/:id', inside({id: Id}), async (c) => {
+      const {p, id} = c.req.valid('param'), m = readPart(p, 'media').media.find((x) => x.id === id);
+      if (!m?.thumb) throw new AppError('not_found', '파일을 찾을 수 없습니다', '화면을 새로 고쳐 주세요.');
+      const big = m.file && !m.drawn && p !== EXAMPLE_ID ? await lightOf(p, path.join(projectDir(p), 'assets', m.file), path.parse(m.thumb).name) : null;
+      return sendFile(big ?? path.join(projectDir(p), 'thumbs', m.thumb), c.req.header('range'));
+    })
+    // 완성 영상의 첫 장면
+    .get('/media/:p/poster', inPath, query(z.object({v: z.string().optional()})), async (c) => {
+      const {p} = c.req.valid('param'), file = filmFile(p, 'mp4'), made = p === EXAMPLE_ID ? null : await lightOf(p, file, 'film');
+      if (!made) throw new AppError('not_found', '파일을 찾을 수 없습니다', '화면을 새로 고쳐 주세요.');
+      return sendFile(made, c.req.header('range'));
     })
     .get('/media/:p/:kind/:id', inside({kind: z.enum(['asset', 'thumb', 'voice']), id: Id}), query(z.object({take: Id.optional(), v: z.string().optional()})), (c) => {
       const {p, kind, id} = c.req.valid('param'), range = c.req.header('range');
@@ -885,7 +932,7 @@ export function createApp(options: AppOptions) {
       const at = c.req.path;
       if (at === '/render.html' || isFile(at)) return next();
       if (at === '/' && c.req.method === 'GET') count('home');
-      return c.html(cards.get(at) ?? cards.get('')!, isPage(at, true) ? 200 : 404, {'cache-control': 'no-cache'});
+      return c.html(cards.get(at) ?? cards.get('')!, isPage(at, true) && (!at.startsWith('/s/') || isOpenShare(at)) ? 200 : 404, {'cache-control': 'no-cache'});
     });
   }
   // 이름에 내용의 지문이 들어 있어 바뀌면 이름도 바뀐다. 이용자의 것이 없는 이 파일들만 오래, 누구나 나눠 쓰게 둔다

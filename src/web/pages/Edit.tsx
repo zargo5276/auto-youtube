@@ -11,7 +11,7 @@ import {useTemplates, type Template} from '../api.ts';
 import {groupsOf, NextAction, Unsearched} from '../board.tsx';
 import {templateImages, videoImages} from '../film.tsx';
 import {ProjectFrame} from '../frame.tsx';
-import {useKeys} from '../keys.tsx';
+import {usePlayKeys} from '../keys.tsx';
 import {part} from '../parts.tsx';
 import {stage, useFilm, useStage} from '../player.tsx';
 import {changeFrom, useCurrent} from '../project.tsx';
@@ -55,7 +55,7 @@ export function Edit() {
     setSound: async (change) => { saves.current++; const ok = await t.editLook(change); saves.current--; clear(); return ok; },
     setScenes: async (rows) => { saves.current++; await t.editLook(typeof rows === 'function' ? (now) => changeFrom(now, {scenes: rows(now)}) : changeFrom(data, {scenes: rows})); saves.current--; clear(); },
   };
-  useKeys({Space: control.toggle, ArrowLeft: () => open(at - 1), ArrowRight: () => open(at + 1)});
+  usePlayKeys(control, {ArrowLeft: () => open(at - 1), ArrowRight: () => open(at + 1)});
   const own = data.scenes.scenes.filter(isOwn).length, scoped = menu === 'caption' || menu === 'view' || menu === 'sound', group = groupsOf(data).find((g) => g.rows.some((r) => r.row.id === row.id));
   const about: Record<Menu, string> = {template: edit.template?.name ?? '직접 정한 모양', caption: `${spotName(look.caption.place[side], side)}, ${look.caption.back.kind === 'none' ? '배경 없음' : BACKS[look.caption.back.kind]}`, view: `${MOVES[look.move]}, ${TRANSITIONS[look.transition.scene.kind]}`, sound: [edit.music.length ? '음악 있음' : '음악 없음', edit.effects.length && `효과음 ${edit.effects.length}개`].filter(Boolean).join(', '), ask: '말로 바꾸기'};
   const hold = {onPointerDown: () => setPlain(true), onPointerUp: () => setPlain(false), onPointerLeave: () => setPlain(false), onPointerCancel: () => setPlain(false), onBlur: () => setPlain(false), onKeyDown: (k: KeyboardEvent) => { if (k.key === ' ' || k.key === 'Enter') { k.preventDefault(); k.stopPropagation(); setPlain(true); } }, onKeyUp: () => setPlain(false)};

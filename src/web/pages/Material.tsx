@@ -5,7 +5,7 @@ import type {Try} from '../../video/rows.ts';
 import {act, server, upload} from '../api.ts';
 import {canPlay, Extend, groupsOf, mediaOf, NextAction, LeftToCheck, readAgain, toCheck, type Row, type Scene} from '../board.tsx';
 import {ProjectFrame} from '../frame.tsx';
-import {useKeys} from '../keys.tsx';
+import {usePlayKeys} from '../keys.tsx';
 import {AiMark, KINDS, part, RELATIONS, SOURCES, Thumb, useDraft, usePlaces} from '../parts.tsx';
 import {LiveClip, Loop} from '../picture.tsx';
 import {stage, useFilm, useStage, type Draft} from '../player.tsx';
@@ -49,8 +49,8 @@ export function Material() {
     if (row.why) toast('모든 장면을 확인했습니다');
     t.go('scenes');
   };
-  useKeys({
-    ArrowLeft: () => open(at - 1), ArrowRight: () => open(at + 1), Enter: () => void keep(), Escape: () => t.go('scenes'), Space: control.toggle,
+  usePlayKeys(control, {
+    ArrowLeft: () => open(at - 1), ArrowRight: () => open(at + 1), Enter: () => void keep(), Escape: () => t.go('scenes'),
     ...Object.fromEntries(choices.slice(0, 9).map(({m}, i) => [`Digit${i + 1}`, () => void pick(m)])),
   });
   const others = left.length - (row.why ? 1 : 0), before = board[at - 1], after = board[at + 1];
@@ -249,11 +249,13 @@ function Search(p: Picking) {
 /* ───────── 내 파일 ───────── */
 
 function Mine(p: Picking) {
-  const t = useCurrent(), [file, setFile] = useState<File | null>(null), [credit, setCredit] = useState(''), [mine, setMine] = useState(false), [busy, setBusy] = useState(false), input = useRef<HTMLInputElement>(null);
+  const t = useCurrent(), [file, setFile] = useState<File | null>(null), [credit, setCredit] = useState(''), [mine, setMine] = useState(false), [busy, setBusy] = useState(false), input = useRef<HTMLInputElement>(null), sending = useRef<AbortController | null>(null);
   const use = async () => {
     if (!file) return;
+    sending.current = new AbortController();
     setBusy(true);
-    const id = await upload(t.id, file, true, credit.trim());
+    const id = await upload(t.id, file, true, credit.trim(), undefined, sending.current.signal);
+    sending.current = null;
     await t.refresh();
     if (id) await t.pickMedia(p.row.id, id);
     setBusy(false);
@@ -266,7 +268,7 @@ function Mine(p: Picking) {
       <input ref={input} type="file" hidden accept="image/jpeg,image/png,video/mp4,video/quicktime,video/webm" onChange={(e) => setFile(e.target.files?.[0] ?? null)} />
       <label className={part.field}><b>출처</b><input className={ui.input} placeholder="예: 직접 촬영" value={credit} maxLength={120} onChange={(e) => setCredit(e.target.value)} /></label>
       <label className={part.checkbox} style={{marginTop: 10}}><input type="checkbox" checked={mine} onChange={(e) => setMine(e.target.checked)} /><span>직접 만들었거나 사용 허락을 받은 자료입니다</span></label>
-      <div className={part.row} style={{marginTop: 12}}><Button look="primary" icon="check" disabled={!file || !mine || busy || p.locked} onClick={use}>이 장면에 사용</Button>{busy && <Spinner />}</div>
+      <div className={part.row} style={{marginTop: 12}}><Button look="primary" icon="check" disabled={!file || !mine || busy || p.locked} onClick={use}>이 장면에 사용</Button>{busy && <><Spinner />{/* 보내는 동안만. 장면에 넣기 시작한 뒤에는 금방 끝난다 */}<Button onClick={() => { if (sending.current) { sending.current.abort(); toast('파일 추가를 취소했습니다'); } }}>취소</Button></>}</div>
     </>
   );
 }

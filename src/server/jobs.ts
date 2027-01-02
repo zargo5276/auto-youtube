@@ -4,6 +4,7 @@ import {AppError, FULL, isFull, listProjects, readJob, writeJob} from './files.t
 import {inHeavy} from './heavy.ts';
 import {spendTurn} from './limits.ts';
 import {count} from './stats.ts';
+import {recordTime, usualTime} from './times.ts';
 
 /** 오래 걸리는 일은 한 사람에게 하나만 돈다. 이 PC에서 혼자 켜면 전체에서 하나다. 여러 사람의 무거운 일이 겹치지 않게 세우는 줄은 heavy.ts에 있다 */
 
@@ -14,6 +15,8 @@ export type Work = {
   signal: AbortSignal;
   step(name: string, done?: number, total?: number): void;
   log(text: string): void;
+  /** 이번에 할 양(영상의 초, 문장의 수, 장면의 수). 알려 주면 그만큼의 예상 시간을 보인다. 알리지 않는 작업은 전체를 하나로 본다 */
+  size?(n: number): void;
   /** 차례를 기다리는 동안 앞에 있는 사람의 수. 차례가 오면 null */
   wait(ahead: number | null): void;
   /** 여기서 멈추면 다음에는 이 일부터 한다 */
@@ -22,13 +25,14 @@ export type Work = {
 export type Runner = (work: Work) => Promise<void>;
 
 /** 사람마다 지금 도는 일 */
-const current = new Map<string, {project: string; job: Job; stop: AbortController; end: Promise<void>}>();
+const current = new Map<string, {project: string; job: Job; stop: AbortController; end: Promise<void>; usual: Usual}>();
 const mine = () => current.get(account().id);
 
 /* ───────── 알림 ───────── */
 
 /** 지금 도는 일과, 지난 알림 뒤에 바뀐 영상의 번호 */
-export type News = {job: (Job & {project: string}) | null; changed: string[]};
+export type Usual = [low: number, high: number] | null;
+export type News = {job: (Job & {project: string; /** 보통 걸리는 초의 폭. 기록이 모자라면 null */ usual: Usual}) | null; changed: string[]};
 /** 사람마다 하나. 듣는 화면도, 모아 둔 번호도, 쉬는 시간도 따로라 남의 것이 섞일 자리가 없다 */
 type Board = {listeners: Set<(news: News) => void>; changed: Set<string>; resting: NodeJS.Timeout | null; late: boolean};
 const boards = new Map<string, Board>();
@@ -37,7 +41,7 @@ const boardOf = ({id}: Account) => { let b = boards.get(id); if (!b) boards.set(
 /** 1초 뒤에 모아 보내는 것은 누구의 요청에서 불렸는지 알 수 없다. 그래서 받을 사람을 직접 적는다 */
 export function news(who: Account): News {
   const now = current.get(who.id);
-  return {job: now ? {...now.job, project: now.project} : null, changed: [...boardOf(who).changed]};
+  return {job: now ? {...now.job, project: now.project, usual: now.usual} : null, changed: [...boardOf(who).changed]};
 }
 
 /** 바뀐 것을 그 사람에게 알린다. 1초에 한 번까지만 보내고, 그 사이에 바뀐 것은 모아서 보낸다 */
@@ -91,14 +95,24 @@ export async function whileWriting<T>(project: string, work: () => Promise<T>): 
 }
 export const isWriting = () => writing.size > 0;
 const hasJob = (project: string) => mine()?.project === project;
-/** 작업이 돌거나 파일을 쓰는 중인 영상인가 */
-export const isBusy = (project: string) => hasJob(project) || writing.has(own(project));
+/** 모아 둔 파일을 이용자에게 보내는 중인 영상과 그 수 */
+const sending = new Map<string, number>();
+/** 보내는 동안 저절로 하는 청소가 그 파일을 지우지 않게 한다. 돌려준 것을 다 보냈거나 끊겼을 때 부른다. 여러 번 불러도 한 번만 센다 */
+export function holdSending(project: string): () => void {
+  const key = own(project);
+  let held = true;
+  sending.set(key, (sending.get(key) ?? 0) + 1);
+  return () => { if (!held) return; held = false; const left = sending.get(key)! - 1; if (left) sending.set(key, left); else sending.delete(key); };
+}
+const isWorking = (project: string) => hasJob(project) || writing.has(own(project));
+/** 저절로 하는 청소가 건드리면 안 되는 영상인가: 작업이 돌거나, 파일을 쓰거나, 보내는 중이다 */
+export const isBusy = (project: string) => isWorking(project) || sending.has(own(project));
 export function assertNoJob(project: string) {
   if (hasJob(project)) throw busy();
 }
 /** 폴더를 옮기거나 통째로 바꾸기 전에 부른다 */
 export function assertIdle(project: string) {
-  if (isBusy(project)) throw busy();
+  if (isWorking(project)) throw busy();
 }
 export const busy = () => new AppError('busy', '이 영상의 작업이 진행 중입니다', '작업이 끝나거나 중지한 뒤 다시 시도해 주세요.');
 
@@ -114,18 +128,26 @@ export function startJob(project: string, kind: JobKind, run: Runner, options: J
     inAccount(who, () => writeJob(project, job));
     tell(project, who);
   };
+  const SIZED: readonly JobKind[] = ['dub', 'find', 'render'], begun = Date.now(), old = readJob(project);
+  /** 멈춘 것을 이어서 하면 앞에서 한 만큼 빨리 끝난다. 그 시간은 기록하지 않는다 */
+  const again = old?.kind === kind && old.state !== 'done';
+  let size = SIZED.includes(kind) ? 0 : 1, waited = 0, waiting = 0;
+  const usual = () => usualTime(kind, size);
   writeJob(project, job);
   const work: Work = {
     project, options, signal: stop.signal,
     step(name, done = 0, total = 0) { Object.assign(job, {step: name, done, total}); save(); },
     resume(next, rest) { job.resume = {kind: next, options: rest}; save(); },
-    wait(ahead) { job.ahead = ahead; save(); },
+    wait(ahead) { if (ahead === null) waited += Date.now() - waiting; else if (job.ahead === null) waiting = Date.now(); job.ahead = ahead; save(); },
+    size(n) { size = n; const now = current.get(who.id); if (now?.job === job) now.usual = usual(); },
     log(text) { job.log = [...job.log, {at: at(), text}].slice(-50); save(); },
   };
   const finish = (change: Partial<Job>) => {
     Object.assign(job, {ahead: null}, change);
     current.delete(who.id);
     save();
+    // 시간을 적지 못해도 작업은 끝난 것이다
+    if (change.state === 'done' && !again) try { inAccount(who, () => recordTime(kind, size, (Date.now() - begun - waited) / 1000)); } catch (e) { console.error(e); }
     if (change.state === 'failed') count(`failed.${kind}`);
   };
   const end = Promise.resolve().then(() => run(work)).then(
@@ -140,7 +162,7 @@ export function startJob(project: string, kind: JobKind, run: Runner, options: J
     },
     // 도는 사이에 폴더가 없어지면 마지막 기록을 쓸 수 없다
   ).catch((e: unknown) => console.error(e));
-  current.set(who.id, {project, job, stop, end});
+  current.set(who.id, {project, job, stop, end, usual: usual()});
   tell(project, who);
 }
 

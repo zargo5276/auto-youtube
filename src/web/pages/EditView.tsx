@@ -8,7 +8,7 @@ import {fitsTransition, shownMark} from '../../video/timeline.ts';
 import {uploadImage} from '../api.ts';
 import {groupsOf, mediaOf} from '../board.tsx';
 import {isCalm} from '../media.ts';
-import {nudge} from '../timeline.tsx';
+import {useNudge} from '../timeline.tsx';
 import {Button, Segmented, ui} from '../ui.tsx';
 import css from './Edit.module.css';
 import {ImagePick, Kept, Line, OwnTag, percents, Range, Section, Toggle, ToWhole, type Editing} from './editing.tsx';
@@ -79,8 +79,10 @@ function Logo({e, set, show}: {e: Editing; set: (change: Partial<Look>) => void;
 
 function One({e}: {e: Editing}) {
   const {t, at, row, scene, look, props: {timeline: {scenes}}, control} = e, {data} = t, now = scenes[at]!, head = headOf(data, row), first = data.scenes.scenes.find((s) => s.id === head.id), line = data.script.lines.find((l) => l.id === row.line_id), {picked} = mediaOf(data, row);
+  /** 저장을 기다리는 시점. 미리보기와 숫자가 함께 바뀐다 */
+  const [moved, setMoved] = useState<number | null>(null), nudge = useNudge((d) => { e.show(d && {scenes: [d]}); setMoved(d?.shift ?? null); });
   if (!scene || !first || !line) return <p className={ui.s}>대사를 바꾼 장면입니다. 자료 단계에서 먼저 장면을 다시 나눠 주세요.</p>;
-  const shown = resolve(data.view.board.flatMap((b) => data.scenes.scenes.find((s) => s.id === b.id) ?? []), look, turnsOf(data.script.lines)).find((s) => s.id === row.id)!.transition, fits = LENGTHS.filter((n) => fitsTransition(n, now.frames)), shift = Math.round((now.from - now.said.from) / FPS * 100) / 100;
+  const shown = resolve(data.view.board.flatMap((b) => data.scenes.scenes.find((s) => s.id === b.id) ?? []), look, turnsOf(data.script.lines)).find((s) => s.id === row.id)!.transition, fits = LENGTHS.filter((n) => fitsTransition(n, now.frames)), shift = moved ?? Math.round((now.from - now.said.from) / FPS * 100) / 100;
   const cut = (transition: Transition) => e.setScenes([{id: row.id, transition}]);
   return (
     <>
@@ -96,7 +98,7 @@ function One({e}: {e: Editing}) {
         <div className={css.buttons}><Button size="small" icon="play" onClick={() => control.play(now.from / FPS - 1.2, now.from / FPS + shown.seconds + 1)}>전환 미리보기</Button></div>
       </Section>}
       {at > 0 && !row.continues && <Section title="화면이 바뀌는 시점" side={scene.shift !== 0 && <Button look="ghost" size="small" icon="undo" disabled={e.off} onClick={() => e.setScenes([{id: row.id, shift: 0}])}>대사에 맞추기</Button>}>
-        <div className={css.step}><Button size="small" disabled={e.off} onClick={() => e.setScenes([{id: row.id, shift: nudge(scenes, at, -0.1)}])}>0.1초 먼저</Button><b>{shiftText(shift)}</b><Button size="small" disabled={e.off} onClick={() => e.setScenes([{id: row.id, shift: nudge(scenes, at, 0.1)}])}>0.1초 늦게</Button></div>
+        <div className={css.step}><Button size="small" disabled={e.off} onClick={() => nudge.edge(scenes, at, -1, true)}>0.1초 먼저</Button><b>{shiftText(shift)}</b><Button size="small" disabled={e.off} onClick={() => nudge.edge(scenes, at, 1, true)}>0.1초 늦게</Button></div>
         <p className={ui.s}>타임라인의 장면 경계를 끌어도 됩니다. 가까운 낱말에 맞춰지고, Alt 키를 누르면 0.1초씩 움직입니다.</p>
       </Section>}
       <Section title="대사 뒤 간격" side={line.gap !== null && <Button look="ghost" size="small" icon="undo" disabled={e.off} onClick={() => t.editLook({gaps: [{id: line.id, gap: null}]})}>영상 전체 값으로</Button>}>

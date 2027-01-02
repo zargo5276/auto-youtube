@@ -99,7 +99,7 @@ export const LONG = 30 * 24 * HOUR, SHORT = 12 * HOUR;
 
 /** 가입할 때의 확인(legal.ts). again은 확인한 뒤에 판이 바뀌어 다시 확인받아야 하는 것 */
 export type Confirmed = 'yes' | 'again' | 'no';
-export type Member = {account: Account; /** 가입한 때 */ joined: number; confirmed: boolean};
+export type Member = {account: Account; /** 가입한 때 */ joined: number; confirmed: boolean; /** 나이와 약관을 한 번도 확인하지 않았으면 마지막으로 로그인한 때. 판이 바뀌어 다시 확인받는 사람은 null */ unsure?: number | null};
 /** 로그인하는 방법 하나. 비밀번호면 enter가, Google이면 start와 back이 있다 */
 export type Login = {
   /** 로그인했으면 누구인지. 아니면 null */ who: (c: Context) => Promise<Who | null>;

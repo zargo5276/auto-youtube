@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import {account, DATA, isAccountId, isOwner, SERVER_MODE} from './account.ts';
 import {AppError, KEEP, listProjects, listTrash, sizeOf, storage} from './files.ts';
+import {dropScratch, isApart, SCRATCH, scratch, sweepScratch} from './scratch.ts';
 import {countToday, record} from './usage.ts';
 
 /**
@@ -10,6 +11,8 @@ import {countToday, record} from './usage.ts';
  */
 const MB = 1024 * 1024;
 export const MEMBER = {/** 영상의 수. 휴지통에 있는 것도 센다 */ videos: 3, /** 자료와 음성의 크기. 완성 영상은 빼고 센다 */ bytes: 100 * MB, /** 올리는 파일 하나 */ file: 50 * MB, /** 하루에 서버가 대신 하는 큰 일: 전체 더빙, 영상 만들기, 올린 영상 바꾸기와 분석 */ turns: 10, /** 완성 영상을 두는 날 */ filmDays: 30};
+/** 로그인하지 않은 사람에게 보내는 영상(공유한 영상과 예시 영상). outflow.ts가 센다 */
+export const PUBLIC = {/** 한 주소에서 함께 여는 연결. 한 교실이나 사무실은 같은 주소로 들어오므로 넉넉히 둔다 */ each: 30, /** 서버 전체가 하루에 보내는 양 */ day: 20 * 1024 ** 3};
 /** 휴지통에 두는 날. 서버에서만 저절로 비운다. 이 PC에서는 스스로 지우지 않는다 */
 export const TRASH_DAYS = 30;
 /** 서버의 디스크에 이만큼도 남지 않으면 새로 올리기를 모두 멈춘다 */
@@ -51,12 +54,26 @@ export function assertDisk(size: number) {
   if (SERVER_MODE && spare() - size < disk.spare) throw new AppError('limit', '서버의 저장 공간이 부족해 새로 넣을 수 없습니다', '만들어 둔 영상은 그대로 있습니다. 잠시 뒤 다시 시도하거나 운영자에게 알려 주세요.');
 }
 /** 영상을 만드는 동안 쓸 자리를 잡아 둔다. 몇 분을 그린 뒤에 모자란 것을 알게 되지 않도록 먼저 본다. set은 남은 크기를 고치고, 0이면 푼다 */
-export function holdDisk(size: number): (left: number) => void {
+/** 임시 디스크를 쓸 때 거기에 쓸 크기 */
+const lent = new Map<symbol, number>();
+/** size는 만드는 동안 쓸 크기, final은 그 가운데 자료 폴더에 남는 완성본의 크기다. 임시 디스크를 쓰면 두 곳을 따로 본다 */
+export function holdDisk(size: number, final = size, isBusy: (id: string) => boolean = () => true): (left: number, final?: number) => void {
   if (!SERVER_MODE) return () => {};
+  if (isApart()) {
+    const key = Symbol(), left = () => scratch.free() - [...lent.values()].reduce((a, b) => a + b, 0) - size;
+    if (spare() - final < disk.spare) throw new AppError('limit', `서버의 저장 공간이 부족해 영상을 만들 수 없습니다. 필요한 양 ${mb(final)}`, '필요 없는 영상을 완전히 삭제하거나 운영자에게 알려 주세요.');
+    if (left() < disk.spare) sweepScratch(isBusy, () => left() < disk.spare);
+    if (left() < disk.spare) throw new AppError('limit', `서버의 임시 저장 공간이 부족해 영상을 만들 수 없습니다. 필요한 양 ${mb(size)}`, '다른 영상이 만들어지는 중일 수 있습니다. 잠시 뒤 다시 시도하거나 운영자에게 알려 주세요.');
+    lent.set(key, size);
+    promised.set(key, final);
+    return (now, end = now) => { if (now > 0) { lent.set(key, now); promised.set(key, end); } else { lent.delete(key); promised.delete(key); } };
+  }
+  // 임시 폴더를 따로 적었어도 같은 디스크면 완성본을 옮기는 동안 둘이 함께 있다
+  if (SCRATCH) size += final;
   if (spare() - size < disk.spare) throw new AppError('limit', `서버의 저장 공간이 부족해 영상을 만들 수 없습니다. 필요한 양 ${mb(size)}`, '만들어 둔 구간은 그대로 있습니다. 필요 없는 영상을 완전히 삭제하거나 운영자에게 알려 주세요.');
   const key = Symbol();
   promised.set(key, size);
-  return (left) => { if (left > 0) promised.set(key, left); else promised.delete(key); };
+  return (left, end = left) => { if (left > 0) promised.set(key, left + (SCRATCH ? end : 0)); else promised.delete(key); };
 }
 /** 사람마다 마지막으로 재는 것 */
 const sizing = new Map<string, Promise<unknown>>();
@@ -126,6 +143,7 @@ export function dropOldFilms(now: number, isBusy: (id: string) => boolean) {
     if (isBusy(id)) continue;
     const dir = path.join(account().dir, 'projects', id), made = madeAt(path.join(dir, 'render'));
     if (made === undefined || now - made < MEMBER.filmDays * 86_400_000) continue;
-    for (const name of ['render', KEEP]) fs.rmSync(path.join(dir, name), {recursive: true, force: true});
+    for (const name of ['render', KEEP, 'thumbs/view-film.jpg']) fs.rmSync(path.join(dir, name), {recursive: true, force: true});
+    dropScratch(id);
   }
 }

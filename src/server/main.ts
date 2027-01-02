@@ -34,7 +34,7 @@ async function openSite(site: Site): Promise<never> {
   const app = createApp({ports: [port], site: {url, port, login, ...door, log}});
   const server = serve({serverOptions: SERVER, fetch: app.fetch, hostname: '0.0.0.0', port}, () => {
     stopIfRestoring();
-    tidy(login.drop);
+    tidy(login.drop, login.members);
     if (google?.open && !google.ready) console.log(`SIGNUP_OPEN이 켜져 있지만 새 가입을 열지 않았습니다. 빠진 값: ${door.missing.join(', ')}. 이미 가입한 사람과 초대한 이메일은 그대로 들어옵니다.`);
     else if (google?.open) console.log('누구나 가입할 수 있게 열려 있습니다(SIGNUP_OPEN=1). 허락한 이메일만 받으려면 그 값을 지우고 다시 켜 주세요.');
     console.log(url ? `서버를 켰습니다. ${url.origin}` : '서버를 켰지만 사이트의 주소가 없어 바깥에서 열 수 없습니다. 주소를 만든 뒤 다시 켜 주세요.');

@@ -5,7 +5,7 @@ import {FPS, isTold, SIZE, type Asset, type Orientation} from '../video/input.ts
 import {checkedFrame, type FrameLayout, type TextBox} from '../video/layout.ts';
 import {SAFE, type Channel} from '../video/template.ts';
 import {fitClip, runsOf, type Timeline} from '../video/timeline.ts';
-import {ff, measureLoudness, TARGET} from './ffmpeg.ts';
+import {COLORS, ff, measureLoudness, TARGET} from './ffmpeg.ts';
 import {sha256, type Loaded} from './files.ts';
 import {allowed, needOf} from './view.ts';
 
@@ -93,7 +93,7 @@ export async function checkFile(file: string, orientation: Orientation, frames: 
   const info = JSON.parse(stdout) as {format: {duration: string}; streams: {codec_type: string; width?: number; height?: number; r_frame_rate?: string; pix_fmt?: string; color_space?: string}[]};
   const video = info.streams.find((s) => s.codec_type === 'video'), length = Number(info.format.duration);
   if (video?.width !== want.width || video.height !== want.height) out.push({check: '해상도', where, message: `${video?.width}×${video?.height}입니다. ${want.width}×${want.height}이어야 합니다`});
-  if (video?.r_frame_rate !== `${FPS}/1` || !video.pix_fmt?.startsWith('yuv420p') || video.color_space !== 'bt709') out.push({check: '형식', where, message: `${video?.r_frame_rate}, ${video?.pix_fmt}, ${video?.color_space}`});
+  if (video?.r_frame_rate !== `${FPS}/1` || !COLORS.includes(video.pix_fmt ?? '') || video.color_space !== 'bt709') out.push({check: '형식', where, message: `${video?.r_frame_rate}, ${video?.pix_fmt}, ${video?.color_space}`});
   if (!(Math.abs(length - seconds) <= LENGTH_GAP)) out.push({check: '길이', where, message: `${length}초입니다. 편집표는 ${seconds.toFixed(2)}초입니다`});
   const measured = {seconds: length, size: `${video?.width}x${video?.height}`, color: video?.color_space, lufs: NaN, peak: NaN, longestSilence: NaN};
   if (!info.streams.some((s) => s.codec_type === 'audio')) return {problems: [...out, {check: '소리', where, message: '소리가 없습니다'}], measured};

@@ -142,6 +142,7 @@ export async function pickScenes(work: Work, ids: string[], sources: Source[], d
   for (const scene of todo) { if (drawnNow + plans.size >= most) break; const plan = scene.method === 'draw' ? planDrawn(scene.draw, readPart(project, 'research')) : null; if (plan) plans.set(scene.id, plan); }
   const seen = new Map<string, Candidate[]>(todo.map((s) => [s.id, []])), starts = new Map<string, number>(), clips = new Set<string>(), unsearched = new Set<string>();
   let done = 0, resting = 0;
+  if (!desk) work.size?.(todo.length);
   const step = () => work.step(resting ? 'Pixabay 대기' : '자료 검색', board.length - todo.length + done, board.length);
   step();
 

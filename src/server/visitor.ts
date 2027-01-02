@@ -3,7 +3,7 @@ import type {FilmProps} from '../video/Film.tsx';
 import {FPS, SIZE} from '../video/input.ts';
 import {account} from './account.ts';
 import {AppError, FULL} from './files.ts';
-import {ff} from './ffmpeg.ts';
+import {COLORS, ff} from './ffmpeg.ts';
 import {closeRoom, openRoom, sealPart, type Part, type Seen} from './rooms.ts';
 import {cleanSeen} from './seen.ts';
 
@@ -129,6 +129,6 @@ export async function finishPart(key: string, {layout, captions}: Seen) {
 async function checkPart(file: string, {orientation}: FilmProps, {first, last}: Part) {
   const {stdout} = await ff('ffprobe', ['-v', 'error', '-protocol_whitelist', 'file', '-f', 'mp4', '-count_packets', '-show_entries', 'stream=codec_name,width,height,r_frame_rate,nb_read_packets,pix_fmt', '-of', 'json', file], {seconds: 60});
   const {streams} = JSON.parse(stdout) as {streams: Record<string, unknown>[]}, [v] = streams, want = SIZE[orientation];
-  const got = [streams.length, v?.codec_name, v?.width, v?.height, v?.r_frame_rate, Number(v?.nb_read_packets), String(v?.pix_fmt).startsWith('yuv420p')], right = [1, 'h264', want.width, want.height, `${FPS}/1`, last - first + 1, true];
+  const got = [streams.length, v?.codec_name, v?.width, v?.height, v?.r_frame_rate, Number(v?.nb_read_packets), COLORS.includes(String(v?.pix_fmt))], right = [1, 'h264', want.width, want.height, `${FPS}/1`, last - first + 1, true];
   if (got.join() !== right.join()) throw new Error(`접속한 브라우저: 구간이 ${got.join()}입니다. ${right.join()}이어야 합니다`);
 }

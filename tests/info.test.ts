@@ -4,6 +4,7 @@ import path from 'node:path';
 import {test} from 'node:test';
 import {isPage, OPEN} from '../src/pages.ts';
 import {ROOT} from '../src/server/files.ts';
+import {UNSURE_DAYS} from '../src/server/goodbye.ts';
 import {MEMBER, TRASH_DAYS} from '../src/server/limits.ts';
 import {LONG, SHORT} from '../src/server/login.ts';
 import {ALLOWED, PRICE_PAGES, PRICED} from '../src/web/numbers.ts';
@@ -14,7 +15,7 @@ const open = (f: string) => fs.readFileSync(path.join(ROOT, f), 'utf8').replaceA
 
 test('글로 알리는 한도는 서버가 막는 값과 같다', () => {
   const HOUR = 3_600_000, MB = 1024 * 1024;
-  assert.deepEqual({...ALLOWED}, {videos: MEMBER.videos, megabytes: MEMBER.bytes / MB, file: MEMBER.file / MB, turns: MEMBER.turns, film_days: MEMBER.filmDays, trash_days: TRASH_DAYS, stay_hours: SHORT / HOUR, keep_days: LONG / HOUR / 24});
+  assert.deepEqual({...ALLOWED}, {videos: MEMBER.videos, megabytes: MEMBER.bytes / MB, file: MEMBER.file / MB, turns: MEMBER.turns, film_days: MEMBER.filmDays, trash_days: TRASH_DAYS, unsure_days: UNSURE_DAYS, stay_hours: SHORT / HOUR, keep_days: LONG / HOUR / 24});
 });
 
 test('바뀐 점에는 올린 버전이 모두 있고 날짜가 CHANGELOG와 같다', () => {

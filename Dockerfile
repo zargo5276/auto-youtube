@@ -23,7 +23,8 @@ RUN curl -fsSL --retry 3 -o /tmp/model.tar.bz2 "https://github.com/k2-fsa/sherpa
 FROM node:26-trixie-slim
 # 영상을 만드는 숨은 브라우저. 설치나 H.264 압축이 안 되면 이 한 줄만 msedge로 바꾼다. 까닭은 docs/17 2장
 ARG BROWSER=chrome
-ENV NODE_ENV=production SERVER_MODE=1 DATA_DIR=/data MODELS_DIR=/models FILM_BROWSER=${BROWSER} TZ=Asia/Seoul LANG=C.UTF-8
+# 영상을 만드는 동안의 큰 파일은 볼륨이 아니라 상자의 임시 디스크(SCRATCH_DIR)에 둔다
+ENV NODE_ENV=production SERVER_MODE=1 DATA_DIR=/data SCRATCH_DIR=/tmp/studio-work MODELS_DIR=/models FILM_BROWSER=${BROWSER} TZ=Asia/Seoul LANG=C.UTF-8
 WORKDIR /app
 RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates tini tzdata fonts-noto-cjk fonts-noto-color-emoji && rm -rf /var/lib/apt/lists/*
 COPY package.json package-lock.json ./

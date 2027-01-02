@@ -2,6 +2,14 @@
 .head{display:flex;gap:12px;align-items:center;padding:18px 24px 6px}
 .about{padding:0 24px 10px}
 .notice{padding:0 24px 12px}
+.angle{display:flex;align-items:center;gap:20px;padding:2px 24px 14px}
+.angle p{max-width:76ch;text-wrap:pretty}
+.angle button{flex:none}
+/* 막는 일이 아니라 권하는 말이라 다른 안내와 같은 바탕에 노랑 표시만 한다 */
+.alike{display:flex;align-items:center;justify-content:space-between;gap:12px 24px;margin:0 24px 14px;padding:12px 14px;border-radius:6px;background:var(--note)}
+.alike p+p{margin-top:4px}
+.alike b{margin-right:8px;padding:0 .08em;color:var(--mark-ink);background:linear-gradient(var(--mark),var(--mark)) 0 62%/100% 58% no-repeat;box-decoration-break:clone;-webkit-box-decoration-break:clone}
+.alike button{flex:none}
 .row{display:grid;grid-template-columns:20px 104px minmax(0,1fr) minmax(300px,1.25fr);gap:16px;padding:14px 24px;border-top:1px solid var(--line);align-items:start;background:var(--work)}
 .columns{padding:7px 24px;font-size:13px;color:var(--sub);background:var(--pane);position:sticky;top:0;z-index:2}
 .dragged{opacity:.4}

@@ -7,6 +7,7 @@ import {AiNote, Bare, Bones, part, Planned, plannedText, Radio, Todo} from '../p
 import {useCurrent, type SentSection} from '../project.tsx';
 import {ReferenceBox} from '../reference.tsx';
 import {Button, clock, cx, Icon, IconButton, Notice, Segmented, Spinner, toast, ui} from '../ui.tsx';
+import {Alike, MyAngle} from './Alike.tsx';
 import {Lacking, Rewrite} from './Directions.tsx';
 import {OutlineSample} from './Sample.tsx';
 import css from './Outline.module.css';
@@ -53,6 +54,8 @@ export function Outline() {
           {research.status === 'need_material' && <div className={css.notice}><Lacking what="구성이나 대본을" /></div>}
           {view.stale.outline && <div className={css.notice}><Notice tone="ask" icon="warn" title={t.project.brief ? '방향이나 세부 항목이 바뀌었습니다' : '다른 방향을 골랐습니다'}>이 구성은 {t.project.brief ? '바뀌기 전의 내용으로' : '앞에서 고른 방향으로'} 만들었습니다. 이야기 방향 화면에서 구성을 다시 만들 수 있습니다.</Notice></div>}
           {t.project.brief && !script.lines.length && research.status === 'ok' && script.missing.length > 0 && <div className={css.notice}><Notice tone="ask" icon="warn" title="구성에 넣지 못한 내용이 있습니다">{script.missing.join(' ')}</Notice></div>}
+          <Alike />
+          <MyAngle />
           {script.lines.length > 0 && <div className={css.notice}><Notice tone="ask" icon="warn" title="이미 작성한 대본이 있습니다">여기서 바꾼 순서, 이름, 길이는 대본을 다시 작성해야 반영됩니다. 다시 작성하면 더빙도 처음부터 다시 정합니다.</Notice></div>}
           {Math.abs(total - t.project.target_seconds) > t.project.target_seconds * 0.15 && <p className={cx(ui.s, css.about)}>구간 길이의 합은 {clock(total)}이고 처음에 고른 길이는 {clock(t.project.target_seconds)}입니다. 대본의 길이는 처음에 고른 길이에 맞춥니다.</p>}
           {sections.length > 0 && <div className={cx(css.row, css.columns)}><span /><span>예상 시각</span><span>내용</span><span>화면</span></div>}

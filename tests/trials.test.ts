@@ -9,12 +9,22 @@ import {removeFolder} from './start-app.ts';
 let r: Ready;
 before(async () => { r = await ready(24437, {lines: 6, find: true}); });
 after(async () => { await r?.app.kill(); if (r) removeFolder(r.dir); });
+/**
+ * 이 장면이 처음에 쓰는 자료를 검색에는 나오지 않는 올린 사진으로 바꿔 둔다. 앱은 후보를 섞어 보여 주고 가짜 웹의 사진은 되풀이되어,
+ * 그대로 두면 새로 찾은 것이 우연히 처음과 같을 때가 있다
+ */
+const useOwn = async (id: string, scene: string) => {
+  const file = fs.readFileSync(path.join(import.meta.dirname, '../src/web/sample/launch.jpg')), {id: media} = await (await fetch(`${r.app.url}/api/projects/${id}/files?${new URLSearchParams({name: '올린 사진', allowed: '1'})}`, {method: 'PUT', headers: {'x-app': '1'}, body: new Uint8Array(Buffer.concat([file, Buffer.from(scene)]))})).json() as {id: string};
+  r.change(id, 'scenes', (d) => { Object.assign(d.scenes.find((s: any) => s.id === scene), {pick: media, first_pick: media, mark: null}); });
+};
 const ask = (scope: string, target: string | null, raw: string) => ({scope, target, raw, exclude: '', must: false, use: 'refined', edited: null});
 const write = async (id: string, asks: object[]) => { const p = await r.get(id); await r.ok('PUT', `/projects/${id}/asks`, {from: p.view.prints.asks, asks}); await r.job(id, 'refine'); };
 const picks = (p: any) => Object.fromEntries(p.scenes.scenes.map((s: any) => [s.id, s.pick])), scenesFile = (id: string) => fs.readFileSync(r.file(id, 'scenes'), 'utf8');
 
 test('걸리는 장면이 모두 보이고, 고른 장면만 바뀌고, 한 번에 되돌아간다', async () => {
-  const id = await r.make(), first = await r.get(id), {scenes} = first.scenes, section = first.script.sections.find((s: any) => first.script.lines.some((l: any) => l.section_id === s.id)).id;
+  const id = await r.make(), lines = (await r.get(id)).script.lines, one = lines[0].section_id;
+  await useOwn(id, (await r.get(id)).scenes.scenes.filter((s: any) => lines.find((l: any) => l.id === s.line_id).section_id === one)[1].id);
+  const first = await r.get(id), {scenes} = first.scenes, section = first.script.sections.find((s: any) => first.script.lines.some((l: any) => l.section_id === s.id)).id;
   const inside = scenes.filter((s: any) => first.script.lines.find((l: any) => l.id === s.line_id).section_id === section).map((s: any) => s.id);
   assert.ok(inside.length >= 2);
   // 첫 장면은 직접 고른 것이다
@@ -36,7 +46,7 @@ test('걸리는 장면이 모두 보이고, 고른 장면만 바뀌고, 한 번�
   assert.deepEqual(found.map((x: any) => x.id).toSorted(), target.toSorted(), '고른 장면만 찾는다');
   for (const x of found) assert.ok(!Object.entries(other).some(([s, m]) => s !== x.id && m === x.draft.pick), '다른 장면이 쓰는 자료를 새로 고르지 않는다');
 
-  const chosen = found.filter((x: any) => x.draft.pick !== other[x.id]).slice(0, 1).map((x: any) => x.id);
+  const chosen = found.filter((x: any) => x.draft.pick && x.draft.pick !== other[x.id]).slice(0, 1).map((x: any) => x.id);
   assert.equal(chosen.length, 1);
   assert.equal((await r.app.call('POST', `/projects/${id}/trials/apply`, {scenes: [inside[0]]})).status, 409, '새 자료를 찾지 않은 장면은 바꾸지 못한다');
   assert.deepEqual(await r.ok('POST', `/projects/${id}/trials/apply`, {scenes: chosen}), {count: 1});
@@ -60,7 +70,9 @@ test('걸리는 장면이 모두 보이고, 고른 장면만 바뀌고, 한 번�
 });
 
 test('비교한 뒤에 장면이나 요청이 바뀌면 아무것도 바꾸지 않고 알린다. 멈춰도 찾은 것은 남는다', async () => {
-  const id = await r.make(), {scenes} = (await r.get(id)).scenes;
+  const id = await r.make();
+  await useOwn(id, (await r.get(id)).scenes.scenes[0].id);
+  const {scenes} = (await r.get(id)).scenes;
   await write(id, [ask('video', null, '사진 위주로')]);
   let p = await r.job(id, 'compare');
   assert.equal(p.trials.rows.length, scenes.length, '영상 전체 요청은 모든 장면에 걸린다');

@@ -70,7 +70,7 @@ export function log(line: Line) {
 
 /** 서버를 켤 때 한 번. 곳곳에서 적던 글과 오류(console)도 오류의 글을 뺀 꼴로 바꿔 적는다. 적는 쪽도 이용자의 글이나 AI의 답을 넘기지 않는다 */
 export function openLog() {
-  const say = (kind: string) => (...all: unknown[]) => log({kind, ...Object.assign({}, ...all.filter((x) => x instanceof Error).map(faultOf)), say: all.filter((x) => typeof x === 'string').join(' ').split('\n')[0]!.slice(0, 300).replace(EMAIL, '(이메일)').replace(/\b(users|projects|trash)([\\/])[\w-]+/g, '$1$2:x') || undefined});
+  const say = (kind: string) => (...all: unknown[]) => log({kind, ...Object.assign({}, ...all.filter((x) => x instanceof Error).map(faultOf)), say: all.filter((x) => typeof x === 'string').join(' ').split('\n')[0]!.slice(0, 300).replace(EMAIL, '(이메일)').replace(/\b(users|projects|trash|shares)([\\/])[\w-]+/g, '$1$2:x') || undefined});
   console.error = console.warn = say('error');
   console.log = say('info');
   setInterval(() => { if (keep.now() - since >= keep.every) { settle(); since = keep.now(); } }, keep.every).unref();

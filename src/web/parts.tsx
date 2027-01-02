@@ -158,17 +158,21 @@ export function SourceDialog({onClose}: {onClose: () => void}) {
 
 /** 내 사진과 영상 클립 */
 export function FileDialog({onClose, onAdded}: {onClose: () => void; /** 넣은 첫 파일의 번호 */ onAdded?: (id: string) => void}) {
-  const {id, refresh} = useCurrent(), [files, setFiles] = useState<File[]>([]), [allowed, setAllowed] = useState(false), [busy, setBusy] = useState(false);
+  const {id, refresh} = useCurrent(), [files, setFiles] = useState<File[]>([]), [allowed, setAllowed] = useState(false), [busy, setBusy] = useState(false), sending = useRef<AbortController | null>(null);
+  /** 창을 닫으면 보내던 것과 서버가 바꾸던 것을 멈춘다. 이미 들어간 파일은 남는다 */
+  const close = () => { sending.current?.abort(); onClose(); };
   const add = async () => {
+    const stop = sending.current = new AbortController();
     setBusy(true);
     const made: string[] = [];
-    for (const file of files) { const added = await upload(id, file, allowed); if (added) made.push(added); }
+    for (const file of files) { if (stop.signal.aborted) break; const added = await upload(id, file, allowed, '', undefined, stop.signal); if (added) made.push(added); }
     setBusy(false);
     await refresh();
+    if (stop.signal.aborted) { toast(made.length ? `파일 추가를 취소했습니다. 먼저 들어간 ${made.length}개는 남아 있습니다` : '파일 추가를 취소했습니다'); return; }
     if (made[0]) { onAdded?.(made[0]); toast(`내 파일 ${made.length}개를 추가했습니다`); onClose(); }
   };
   return (
-    <Dialog title="내 파일 추가" onClose={onClose} foot={<><Button look="primary" icon="check" disabled={busy || !files.length || !allowed} onClick={add}>추가</Button><Button onClick={onClose}>취소</Button>{busy && <Spinner />}</>}>
+    <Dialog title="내 파일 추가" onClose={close} foot={<><Button look="primary" icon="check" disabled={busy || !files.length || !allowed} onClick={add}>추가</Button><Button onClick={close}>취소</Button>{busy && <><Spinner told /><span className={ui.s}>파일을 넣고 있습니다. 영상은 형식을 바꾸느라 몇 분 걸릴 수 있습니다</span></>}</>}>
       <p>JPG, PNG 사진이나 MP4, MOV, WebM 영상 클립을 넣을 수 있습니다. 파일 하나는 500MB까지입니다.</p>
       <input type="file" multiple accept="image/jpeg,image/png,video/mp4,video/quicktime,video/webm" aria-label="파일 선택" style={{margin: '14px 0', width: '100%'}} onChange={(e) => setFiles([...(e.target.files ?? [])])} />
       <label className={css.checkbox}><input type="checkbox" checked={allowed} onChange={(e) => setAllowed(e.target.checked)} /><span>직접 찍었거나 사용 허락을 받은 자료입니다</span></label>

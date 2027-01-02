@@ -4,11 +4,12 @@ import path from 'node:path';
 import {Readable} from 'node:stream';
 import {crc32} from 'node:zlib';
 import {own} from './account.ts';
-import {AppError, FULL, isFull, KEEP, KEPT, projectDir, readFilm, readProject, rename, safeName, writeJson} from './files.ts';
+import {AppError, FULL, isFull, KEEP, KEPT, projectDir, readFilm, readProject, rename, safeName, SERVER_MODE, writeJson} from './files.ts';
 import {z} from 'zod';
 import {chapterText} from '../chapters.ts';
 import {VOICE_NOTE, voiceIn} from '../my-voice.ts';
 import type {FilmFile} from '../schema.ts';
+import {scratchOf} from './scratch.ts';
 import {chaptersIn, creditsOf, creditText, factOf, partsOf, timelineOf, viewOf} from './view.ts';
 import {voiceFile} from './voice.ts';
 
@@ -90,7 +91,9 @@ const typeOf = (file: string) => { const s = fs.statSync(file, {throwIfNoEntry: 
  * 완성한 뒤에 내용을 고쳤으면 완성할 때 모아 둔 것을 그대로 두고, 모아 둔 것이 없으면 영상과 함께 남아 있는 것(영상, 자막, 출처)만 모은다
  */
 async function gather(id: string, film: FilmFile): Promise<{folder: string; names: string[]}> {
-  const dir = projectDir(id), folder = path.join(dir, KEEP), at = (name: string) => path.join(folder, name), saved = readKept(dir), now = viewOf(partsOf(readProject(id))), same = film.from === now.film.from || film.from === now.film_was;
+  const dir = projectDir(id), /** 모아 둔 것은 언제든 다시 모을 수 있어 임시 디스크를 쓰면 거기에 둔다 */ folder = path.join(scratchOf(id) ?? dir, KEEP), at = (name: string) => path.join(folder, name), saved = readKept(dir), now = viewOf(partsOf(readProject(id))), same = film.from === now.film.from || film.from === now.film_was;
+  // 임시 디스크를 쓰기 전에 모아 둔 사본은 볼륨만 차지한다. 이 PC에서는 이용자가 편집하는 폴더라 그대로 둔다
+  if (SERVER_MODE && folder !== path.join(dir, KEEP)) fs.rmSync(path.join(dir, KEEP), {recursive: true, force: true});
   if (!same && isOf(saved, film)) {
     const names = saved.files.map((f) => f.name).filter((name) => typeOf(at(name)) === 'file');
     if (names.length) return {folder, names};
@@ -155,7 +158,7 @@ export function assertZip(folder: string, names: string[]) {
   if (names.reduce((n, name) => n + fs.statSync(path.join(folder, name)).size + 1000, 0) > LARGEST) throw new AppError('not_ready', '파일이 4GB를 넘어 하나로 묶을 수 없습니다', '저장 폴더 열기를 눌러 폴더째 복사해 주세요.');
 }
 /** 사진과 영상은 이미 압축된 것이라 다시 누르지 않고 묶기만 한다. 그래서 따로 부품이 필요 없다 */
-export async function zipOf(folder: string, names: string[], root: string) {
+export async function zipOf(folder: string, names: string[], root: string, /** 다 보냈거나 끊겼을 때 한 번 */ done: () => void = () => {}) {
   const day = (t: Date) => ((t.getFullYear() - 1980) << 9) | ((t.getMonth() + 1) << 5) | t.getDate(), time = (t: Date) => (t.getHours() << 11) | (t.getMinutes() << 5) | (t.getSeconds() >> 1);
   const files: {file: string; size: number; head: Buffer; entry: Buffer}[] = [];
   let at = 0;
@@ -178,5 +181,7 @@ export async function zipOf(folder: string, names: string[], root: string) {
     for (const {file, head} of files) { yield head; yield* fs.createReadStream(file, {highWaterMark: 1 << 20}); }
     yield list; yield end;
   }
-  return {size: at + list.length + end.length, body: Readable.toWeb(Readable.from(bytes())) as unknown as globalThis.ReadableStream};
+  const body = Readable.from(bytes());
+  body.once('close', done);
+  return {size: at + list.length + end.length, body: Readable.toWeb(body) as unknown as globalThis.ReadableStream};
 }

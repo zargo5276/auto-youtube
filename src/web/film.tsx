@@ -17,12 +17,14 @@ type Font = Look['caption']['font'];
 /** 영상의 틀(Film)을 화면 안에서 그대로 그린다. 완성 영상과 같은 코드다 */
 
 const BASE = ['600 10px Pretendard', '700 10px Pretendard'], ready = new Set<Font>();
+/** 덮는 그림(ui.first)이 먼저 오게 한다. 큰 글꼴과 함께 받으면 느린 인터넷에서 몇 초 늦게 보인다. 오래 기다리지는 않는다 */
+const covered = () => Promise.race([Promise.all([...document.querySelectorAll<HTMLImageElement>(`img.${ui.first}`)].map((x) => x.decode().catch(() => {}))), new Promise((done) => setTimeout(done, 2500))]);
 /** 자막은 글꼴로 폭을 재서 줄을 나눈다. 글꼴을 읽기 전에 그리면 줄이 다르게 나뉜다 */
-export function useFonts(font: Font = 'pretendard') {
+export function useFonts(font: Font = 'pretendard', /** 아직 쓰지 않는다. 글꼴 셋이 2MB가 넘어 쓸 때 받는다 */ later = false) {
   const [, redraw] = useState(0), {weight, family} = FONTS[font];
   useEffect(() => {
-    if (!ready.has(font)) void Promise.all([...BASE, `${weight} 10px "${family}"`].map((f) => document.fonts.load(f, '가a'))).then(() => { ready.add(font); redraw((n) => n + 1); });
-  }, [font]);
+    if (!later && !ready.has(font)) void covered().then(() => Promise.all([...BASE, `${weight} 10px "${family}"`].map((f) => document.fonts.load(f, '가a')))).then(() => { ready.add(font); redraw((n) => n + 1); });
+  }, [font, later]);
   return ready.has(font);
 }
 
@@ -58,18 +60,37 @@ const sampleProps = ({look, images, orientation}: SampleProps, timeline: FilmPro
 export function SamplePlayer({look, images, orientation}: SampleProps) {
   const fonts = useFonts(look.caption.font), props = useMemo(() => sampleProps({look, images, orientation}, sampleOf(look)), [look, images, orientation]);
   const still = matchMedia('(prefers-reduced-motion:reduce)').matches;
-  if (!fonts) return null;
-  return <Player {...film} {...sizeOf(orientation)} inputProps={props} durationInFrames={props.timeline.frames} initialFrame={SAMPLE_AT[1]! + 60} autoPlay={!still} loop initiallyMuted acknowledgeRemotionLicense style={{width: '100%', height: '100%'}} />;
+  const [box, came] = useCame(fonts);
+  return <div ref={box} className={ui.hold}>{fonts && <Player {...film} {...sizeOf(orientation)} inputProps={props} durationInFrames={props.timeline.frames} initialFrame={SAMPLE_AT[1]! + 60} autoPlay={!still} loop initiallyMuted acknowledgeRemotionLicense style={{width: '100%', height: '100%'}} />}{!came && <img className={ui.first} src={launch} alt="" />}</div>;
+}
+/** 재생기 안의 그림이 처음 나왔는가. 그때까지 같은 장면의 작은 그림을 위에 덮어 검은 화면이 보이지 않게 한다. on은 재생기를 그렸는가 */
+export function useCame(on: unknown) {
+  const ref = useRef<HTMLDivElement>(null), [came, setCame] = useState(false);
+  useEffect(() => {
+    if (!on || came) return;
+    // 받지 못하는 그림이 있어도 덮은 그림이 남지 않는다
+    let until = Infinity;
+    const look = setInterval(() => {
+      const box = ref.current;
+      // 작은 미리보기를 닫아 둔 것처럼 재생기를 아직 놓지 않은 화면도 있다
+      if (!box) return;
+      until = Math.min(until, Date.now() + 15_000);
+      const all = [...box.querySelectorAll<HTMLImageElement | HTMLVideoElement>('.__remotion-player img, .__remotion-player video')];
+      if (Date.now() > until || (box.querySelector('.__remotion-player') && all.every((x) => ('readyState' in x ? x.readyState >= 2 : x.complete)))) setCame(true);
+    }, 50);
+    return () => clearInterval(look);
+  }, [on, came]);
+  return [ref, came] as const;
 }
 
 /** 멈춘 한 장. 템플릿의 모양만 보인다 */
 export function Sample({look, images, orientation = 'landscape', caption, className}: Omit<SampleProps, 'orientation'> & {orientation?: Orientation; caption: string; className?: string}) {
   const props = useMemo(() => sampleProps({look, images, orientation}, buildTimeline([{id: '01', text: caption, start: 0, seconds: 3}], 3, [{id: '01a', line_id: '01', text: caption, pick: 'still', look: null, motion: 'none', transition: {kind: 'cut', seconds: 0.5}, shift: 0, start: 0, focus: null, insert: null, caption: {text: null, split: null, breaks: [null, null]}}])), [look, images, orientation, caption]);
-  return <Shot props={props} frame={45} className={className} />;
+  return <Shot props={props} frame={45} className={className} under={launch} />;
 }
 
 /** 영상의 한 장을 작게 그린다. 여럿을 늘어놓아도 가볍게, 화면 가까이 왔을 때만 그린다 */
-export function Shot({props, frame, className}: {props: FilmProps; frame: number; className?: string}) {
+export function Shot({props, frame, className, under}: {props: FilmProps; frame: number; className?: string; /** 그리기 전에 먼저 보일 그림. 다 그리면 그 아래에 가려진다 */ under?: string}) {
   const fonts = useFonts(props.channel.caption.font.id), box = useRef<HTMLDivElement>(null), [near, setNear] = useState(false);
   useEffect(() => {
     const eye = new IntersectionObserver(([e]) => setNear(e!.isIntersecting), {rootMargin: '300px'});
@@ -78,7 +99,8 @@ export function Shot({props, frame, className}: {props: FilmProps; frame: number
   }, []);
   return (
     <div ref={box} data-film aria-hidden="true" className={cx(ui.sample, props.orientation === 'portrait' && ui.tall, className)}>
-      {fonts && near && <Thumbnail {...film} {...sizeOf(props.orientation)} inputProps={props} durationInFrames={Math.max(1, props.timeline.frames)} frameToDisplay={Math.min(props.timeline.frames - 1, frame)} style={{width: '100%', height: '100%'}} />}
+      {under && <img className={ui.first} src={under} alt="" />}
+      {fonts && near && <Thumbnail {...film} {...sizeOf(props.orientation)} inputProps={props} durationInFrames={Math.max(1, props.timeline.frames)} frameToDisplay={Math.min(props.timeline.frames - 1, frame)} style={{width: '100%', height: '100%', position: 'relative'}} />}
     </div>
   );
 }

@@ -9,10 +9,12 @@ import type {AiMade, Media} from '../schema.ts';
 import {download} from './connect/download.ts';
 import type {Found} from './connect/found.ts';
 import {clipsOfNasa} from './connect/nasa.ts';
-import {ff, TooSlow} from './ffmpeg.ts';
-import {AppError, editPart, isFull, projectDir, readPart, readProject, sha256} from './files.ts';
+import {COLORS, ff, TooSlow} from './ffmpeg.ts';
+import {AppError, editPart, isFull, projectDir, readPart, readProject, SERVER_MODE, sha256} from './files.ts';
 import {heavyGuard, inHeavy} from './heavy.ts';
 import {assertTurns, spendTurn} from './limits.ts';
+import {freeMemory} from './memory.ts';
+import {restReader} from './reader.ts';
 
 /** 자료 표(media.json)와 그림 파일 */
 
@@ -57,8 +59,36 @@ export async function addFound(project: string, found: Found[], signal: AbortSig
 /** 없어진 추천 주제의 작은 그림을 지운다. 다른 추천이나 자료가 같은 그림을 쓰면 둔다 */
 export function dropThumbs(project: string, names: (string | null)[]) {
   const dir = path.join(projectDir(project), 'thumbs'), used = new Set([...readProject(project).ideas, ...readPart(project, 'media').media].map((x) => x.thumb));
-  for (const name of names) if (name && !used.has(name)) fs.rmSync(path.join(dir, name), {force: true});
+  for (const name of names) if (name && !used.has(name)) for (const file of [name, `view-${path.parse(name).name}.jpg`]) fs.rmSync(path.join(dir, file), {force: true});
 }
+/* ───────── 먼저 보일 그림 ───────── */
+
+/** 만드는 중인 것. 같은 그림을 두 번 만들지 않고, 함께 부르면 하나씩 만든다 */
+const lights = new Map<string, Promise<string | null>>();
+let lightTurn: Promise<unknown> = Promise.resolve();
+/**
+ * 큰 자리에 원본보다 먼저 보일 가로세로 960 이하의 그림. 원본은 1MB쯤이라 느린 인터넷에서 몇 초 동안 빈 자리가 보인다. 처음 볼 때 한 번 만들어 thumbs에 두고, 원본이 바뀌면 다시 만든다.
+ * 영상에는 쓰지 않는다. 만들지 못하면 null이고, 부르는 쪽이 작은 그림을 쓴다
+ */
+export function lightOf(project: string, source: string, name: string): Promise<string | null> {
+  const out = path.join(projectDir(project), 'thumbs', `view-${name}.jpg`), made = fs.statSync(out, {throwIfNoEntry: false}), from = fs.statSync(source, {throwIfNoEntry: false});
+  if (!from) return Promise.resolve(null);
+  if (made && made.mtimeMs >= from.mtimeMs) return Promise.resolve(out);
+  const going = lights.get(out);
+  if (going) return going;
+  const part = out.replace(/\.jpg$/, '.part.jpg');
+  const work = lightTurn.then(async () => {
+    try {
+      await ff('ffmpeg', ['-y', '-v', 'error', '-threads', '1', '-i', source, '-frames:v', '1', '-vf', "scale=w='min(960,iw)':h='min(960,ih)':force_original_aspect_ratio=decrease:force_divisible_by=2", '-q:v', '5', part], {seconds: limits.probe});
+      fs.renameSync(part, out);
+      return out;
+    } catch (e) { console.error(e); fs.rmSync(part, {force: true}); return null; }
+  }).finally(() => lights.delete(out));
+  lightTurn = work;
+  lights.set(out, work);
+  return work;
+}
+
 /** 작은 그림을 받아 thumbs에 둔다. 받지 못하면 null */
 export async function saveThumb(project: string, url: string, signal?: AbortSignal) {
   try {
@@ -106,7 +136,7 @@ export async function receive(project: string, id: string, signal: AbortSignal, 
     }
   } catch (e) {
     signal.throwIfAborted();
-    if (isFull(e) || (once && e instanceof AppError && ['busy', 'limit'].includes(e.code))) throw e;
+    if (isFull(e) || (once && e instanceof AppError && ['busy', 'limit', 'not_ready'].includes(e.code))) throw e;
     if (!(e instanceof AppError)) console.error(`자료를 받지 못했습니다: ${(e as Error).name}`);
   }
   return null;
@@ -137,17 +167,16 @@ export async function addFile(project: string, body: ReadableStream<Uint8Array>,
     let size = 0, head: Buffer | null = Buffer.alloc(0);
     const free = heavyGuard();
     // 앞부분만 보고 받을 수 없는 것을 먼저 거절한다. 영상은 형식을 바꿔야 할 수 있어 이 사람의 무거운 일이 있으면 받지 않는다
-    const peek = (chunk: Buffer) => {
+    const peek = async (chunk: Buffer) => {
       if (!head || (head = Buffer.concat([head, chunk.subarray(0, 16)])).length < 12) return;
       const kind = kindOf(head);
       head = null;
       if (!kind) throw notOurs();
-      if (kind === 'mp4' || kind === 'webm') free();
+      if (kind === 'mp4' || kind === 'webm') await free();
     };
     const limit = new Transform({transform(chunk: Buffer, _, next) {
       size += chunk.length;
-      try { peek(chunk); } catch (e) { return next(e as Error); }
-      next(size > BIGGEST ? new AppError('bad_file', '파일이 너무 큽니다', '500MB보다 작은 파일을 넣어 주세요.') : null, chunk);
+      peek(chunk).then(() => next(size > BIGGEST ? new AppError('bad_file', '파일이 너무 큽니다', '500MB보다 작은 파일을 넣어 주세요.') : null, chunk), next);
     }});
     await pipeline(Readable.fromWeb(body), limit, fs.createWriteStream(part), {signal});
     return await keepFile(project, part, {...about, page_url: null}, {signal, once: true});
@@ -207,34 +236,63 @@ export async function measure(file: string, signal?: AbortSignal) {
 }
 
 /** 브라우저와 예비 방식이 모두 재생하는 것. HEVC는 PC에 따라 다르고, ProRes와 10비트는 열리지 않는다 */
-const PLAYS = ['h264', 'vp8', 'vp9', 'av1'], COLORS = ['yuv420p', 'yuvj420p'];
-type Looked = {streams?: {codec_name?: string; pix_fmt?: string; side_data_list?: {rotation?: number}[]}[]; frames?: {side_data_list?: {side_data_type?: string}[]}[]};
+const PLAYS = ['h264', 'vp8', 'vp9', 'av1'];
+type Looked = {streams?: {codec_name?: string; pix_fmt?: string; width?: number; height?: number; side_data_list?: {rotation?: number}[]}[]; frames?: {side_data_list?: {side_data_type?: string}[]}[]};
+/** 색의 모양마다 한 장이 차지하는 크기. 모르는 것은 가장 크게 본다 */
+export const frameBytes = (w: number, h: number, pix: string) => w * h * (/420|nv12|p010/.test(pix) ? 1.5 : /422/.test(pix) ? 2 : /gray/.test(pix) ? 1 : 4) * (/^(yuvj?4[0-4]\d|nv12|gray|gbr|rgb24|bgr24)p?$/.test(pix) ? 1 : 2);
 async function look(file: string, signal?: AbortSignal) {
-  const {stdout} = await ff('ffprobe', ['-v', 'error', '-select_streams', 'v:0', '-read_intervals', '%+#1', '-show_frames', '-show_entries', 'stream=codec_name,pix_fmt:stream_side_data=rotation:frame=width:frame_side_data=side_data_type', '-of', 'json', file], {signal, seconds: limits.probe});
+  const {stdout} = await ff('ffprobe', ['-v', 'error', '-select_streams', 'v:0', '-read_intervals', '%+#1', '-show_frames', '-show_entries', 'stream=codec_name,pix_fmt,width,height:stream_side_data=rotation:frame=width:frame_side_data=side_data_type', '-of', 'json', file], {signal, seconds: limits.probe});
   const {streams, frames} = JSON.parse(stdout) as Looked, s = streams?.[0];
-  return {plays: PLAYS.includes(s?.codec_name ?? '') && COLORS.includes(s?.pix_fmt ?? ''), turned: Boolean(s?.side_data_list?.some((d) => d.rotation) || frames?.[0]?.side_data_list?.some((d) => d.side_data_type?.includes('displaymatrix')))};
+  return {/** 화면 한 장을 풀었을 때의 크기(바이트) */ frame: frameBytes(s?.width ?? 0, s?.height ?? 0, s?.pix_fmt ?? ''), plays: PLAYS.includes(s?.codec_name ?? '') && COLORS.includes(s?.pix_fmt ?? ''), turned: Boolean(s?.side_data_list?.some((d) => d.rotation) || frames?.[0]?.side_data_list?.some((d) => d.side_data_type?.includes('displaymatrix')))};
 }
 /** 만들기 전에 다시 본다. 이 확인이 없던 때에 넣은 파일이 있을 수 있다 */
 export const canPlay = (file: string) => look(file).then((x) => x.plays, () => false);
 
+/* 영상을 바꾸는 두 가지 방법. 메모리는 풀어낸 화면 한 장의 크기에 따라 늘어난다. 값은 잰 것에 여유를 더했다 (docs/34 8장) */
+type Way = {read: string[]; write: string[]; need: (frame: number) => number};
+const MB = 1024 * 1024;
+/** 코어를 모두 쓴다. 이 PC에서만 쓴다 */
+const FAST: Way = {read: [], write: [], need: (frame) => 600 * MB + 14 * frame};
+/** 한 장씩 풀고, 한 장을 둘로 나눠 압축하고, 앞을 조금만 내다본다. 메모리는 40% 안팎이고 시간은 두 배쯤 든다 */
+const LEAN: Way = {read: ['-threads', '1'], write: ['-threads', '2', '-filter_threads', '1', '-x264-params', 'sliced-threads=1:sync-lookahead=0:rc-lookahead=5'], need: (frame) => 220 * MB + 7 * frame};
+/** 검사에서 바꾸는 자리 */
+export const memory = {free: () => freeMemory()};
+/** 시작하기 전에 쓸 방법을 정한다. 서버에서 모자라면 거절한다. 시작하면 서버까지 꺼질 수 있다. 이 PC는 모자라면 디스크를 빌려 써서 느려질 뿐이라 거절하지 않는다 */
+async function wayFor(frame: number): Promise<Way> {
+  if (!SERVER_MODE) return memory.free() >= FAST.need(frame) ? FAST : LEAN;
+  const need = LEAN.need(frame), mb = (n: number) => `${Math.round(n / MB)}MB`;
+  // 쉬고 있는 음성 일꾼이 쥔 메모리를 먼저 돌려받는다
+  if (memory.free() < need) await restReader();
+  const free = memory.free();
+  if (free < need) throw new AppError('not_ready', `서버의 메모리가 부족해 이 영상의 형식을 바꿀 수 없습니다. 지금 ${mb(free)}, 필요한 양 ${mb(need)}`, 'H.264로 저장한 MP4 파일은 바꾸지 않고 바로 쓸 수 있습니다. 화면이 큰 영상이면 1920×1080으로 줄여 다시 넣거나, 1분쯤 뒤에 다시 시도해 주세요.');
+  return LEAN;
+}
+/** 여러 파일을 함께 넣어도 바꾸기는 하나씩 한다. 서버에서는 무거운 일의 줄이 이미 그렇게 하고, 이 PC에서는 여기서 기다린다 */
+let converting: Promise<unknown> = Promise.resolve();
+function oneByOne<T>(work: () => Promise<T>, signal?: AbortSignal): Promise<T> {
+  const go = () => { signal?.throwIfAborted(); return work(); }, mine = converting.then(go, go);
+  converting = mine.catch(() => {});
+  return mine;
+}
+
 /** 어디서 그려도 똑같이 보이게 다듬는다. 돌려 찍었다는 표시는 그림에 적용하고(그리는 쪽마다 다르게 읽는다), 재생할 수 없는 영상은 H.264로 바꾼다. 다듬을 것이 없으면 그대로 둔다 */
 async function settle(project: string, file: string, kind: Kind, {signal, once}: Care = {}) {
-  const clip = kind === 'mp4' || kind === 'webm', {plays, turned} = await look(file, signal).catch(() => { signal?.throwIfAborted(); throw notOurs(); });
+  const clip = kind === 'mp4' || kind === 'webm', {plays, turned, frame} = await look(file, signal).catch(() => { signal?.throwIfAborted(); throw notOurs(); });
   if (!turned && (plays || !clip)) return {file, kind, ...(await measure(file, signal))};
   const to: Kind = clip ? 'mp4' : kind, out = `${file}.new.${to}`;
   try {
     // ffmpeg는 읽을 때 돌리라는 표시를 스스로 적용한다
-    const turn = () => ff('ffmpeg', ['-y', '-v', 'error', '-i', file, ...(clip ? ['-map', '0:v:0', '-an', '-vf', "scale=w='min(iw,1920)':h='min(ih,1920)':force_original_aspect_ratio=decrease:force_divisible_by=2", '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '18', '-pix_fmt', 'yuv420p', '-movflags', '+faststart'] : ['-frames:v', '1', '-q:v', '2']), out], {signal, seconds: limits.convert});
+    const turn = (way: Way) => ff('ffmpeg', ['-y', '-v', 'error', ...(clip ? way.read : []), '-i', file, ...(clip ? ['-map', '0:v:0', '-an', '-vf', "scale=w='min(iw,1920)':h='min(ih,1920)':force_original_aspect_ratio=decrease:force_divisible_by=2", '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '18', ...way.write, '-pix_fmt', 'yuv420p', '-movflags', '+faststart'] : ['-frames:v', '1', '-q:v', '2']), out], {signal, seconds: limits.convert});
     // 돈을 내고 만든 것은 한도를 넘었어도 바꿔서 저장한다
     if (clip && once) assertTurns();
-    await (clip ? inHeavy(() => { if (once) spendTurn('convert', project); return turn(); }, {signal, once}) : turn());
+    await (clip ? inHeavy(() => oneByOne(async () => { const way = await wayFor(frame); if (once) spendTurn('convert', project); await turn(way); }, signal), {signal, once}) : turn(FAST));
     const size = await measure(out, signal);
     fs.rmSync(file);
     return {file: out, kind: to, ...size};
   } catch (e) {
     fs.rmSync(out, {force: true});
     signal?.throwIfAborted();
-    if (isFull(e) || (e instanceof AppError && ['busy', 'limit'].includes(e.code))) throw e;
+    if (isFull(e) || (e instanceof AppError && ['busy', 'limit', 'not_ready'].includes(e.code))) throw e;
     if (e instanceof TooSlow) throw new AppError('bad_file', '이 영상을 바꾸는 데 너무 오래 걸려 멈췄습니다', '짧게 자르거나, H.264로 저장한 MP4 파일로 다시 넣어 주세요.');
     throw clip ? new AppError('bad_file', '이 영상을 재생할 수 있는 형식으로 바꾸지 못했습니다', 'H.264로 저장한 MP4 파일로 다시 넣어 주세요.') : notOurs();
   }
