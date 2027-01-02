@@ -11,6 +11,7 @@ import {useCurrent} from '../project.tsx';
 import {Button, cx, Icon, IconButton, Notice, Spinner, toast, ui} from '../ui.tsx';
 import css from './Brief.module.css';
 import {Warn} from './editing.tsx';
+import {BriefSample} from './Sample.tsx';
 
 type Saved = NonNullable<ProjectData['project']['brief']>;
 type Told = {changed: Item[]; missed: Item[]; locked: Item[]; dropped: {item: Item; why: string}[]; say: string | null};
@@ -25,13 +26,13 @@ export function Brief() {
     <ProjectFrame plan={<EmptyStrip seconds={target_seconds} count={Math.round(target_seconds / averageSeconds(t.project))} />}>
       <div className={css.two}>
         <div className={part.work}><div className={css.items}>
-          <div className={part.row}><h1>{topic}</h1><Button size="small" onClick={() => t.go('topic')}>다른 주제</Button></div>
+          <div className={part.row}><h2 className={part.title}>{topic}</h2><Button size="small" onClick={() => t.go('topic')}>다른 주제</Button></div>
           <p className={ui.m}>{!brief ? (asking ? '이 주제에 맞는 시청자, 관점, 다룰 부분을 추천하고 있습니다. 보통 1분 안에 나옵니다.' : '이 주제로 만들 영상의 세부 항목을 추천받습니다.') : research.from !== null && !view.stale.research ? '잠그지 않은 항목은 조사한 내용에 맞게 추천했습니다.' : '추천값이 채워져 있습니다. 마음에 드는 것은 잠그고, 나머지만 다시 추천받을 수 있습니다.'}</p>
           {failed && <Notice tone="ask" icon="warn" title={failed.message}>{failed.next}<div style={{marginTop: 8}}><Button size="small" icon="again" disabled={busy} onClick={() => ask(failed.json as {item?: Item; request?: string})}>다시 요청</Button></div></Notice>}
           {brief && view.stale.brief && !asking && !failed && <Notice tone="ask" icon="warn" title="주제나 상세 내용이 바뀌었습니다">아래는 바뀌기 전에 받은 추천입니다.{locked.length > 0 && ` 잠근 항목 ${locked.length}개는 다시 추천받아도 그대로이니, 맞지 않으면 잠금을 풀어 주세요.`}<div style={{marginTop: 8}}><Button size="small" icon="again" disabled={busy || locked.length === ITEMS.length} onClick={() => ask()}>바뀐 내용으로 다시 추천</Button></div></Notice>}
           {brief ? ITEMS.map((item) => <Row key={item} item={item} brief={brief} waiting={asking && !brief[item].locked && (t.busy === 'brief' || t.busy === `brief-${item}` || view.stale.brief)} old={!view.stale.brief && brief.old.includes(item)} note={view.conflicts.find((c) => c.item === item)?.note} onAsk={() => ask({item})} />)
             : asking ? ITEMS.map((item) => <section key={item} className={css.item} aria-hidden="true"><h3>{NAMES[item]}</h3><Bones widths={['70%', '45%']} /></section>)
-            : !failed && <div style={{marginTop: 16}}><Button look="primary" disabled={busy} onClick={() => ask()}>세부 항목 추천받기</Button></div>}
+            : !failed && <div style={{marginTop: 16}}><Button look="primary" disabled={busy} onClick={() => ask()}>세부 항목 추천받기</Button><BriefSample /></div>}
         </div></div>
         <Side told={told} locked={locked.length} onAsk={ask} />
       </div>

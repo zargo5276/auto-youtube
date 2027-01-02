@@ -16,6 +16,6 @@ test('화면이 쓰는 색 이름이 tokens.css에 모두 있다', () => {
   const css = files.filter((f) => f.name.endsWith('.css')), tokens = css.find((f) => f.name === 'tokens.css')!.text;
   const made = new Set([...tokens.matchAll(/(--[\w-]+):/g)].map((m) => m[1]!)), used = new Set(css.flatMap((f) => [...f.text.matchAll(/var\((--[\w-]+)/g)].map((m) => m[1]!)));
   // 화면이 그때그때 넣는 값과 한 파일 안에서만 쓰는 크기
-  const local = new Set(['--count', '--at', '--side', '--space', '--clip', '--rest', '--gut', '--film']);
+  const local = new Set(['--count', '--at', '--side', '--space', '--clip', '--rest', '--gut', '--film', '--tall', '--w', '--pad', '--n', '--k', '--L', '--ls', '--gap', '--lt', '--me']);
   assert.deepEqual([...used].filter((n) => !made.has(n) && !local.has(n)), []);
 });

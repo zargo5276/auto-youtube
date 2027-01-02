@@ -37,7 +37,7 @@ export function Compare() {
     <ProjectFrame action={main}>
       <div className={css.two}>
         <div className={part.work}>
-          <div className={css.title}><h1>{going && !job?.total && !rows.length ? '바뀔 장면을 확인하고 있습니다' : rows.length ? `${rows.length}개 장면의 찾을 내용이 달라집니다` : '바뀌는 장면이 없습니다'}</h1><p className={ui.m}>{rows.length ? '선택한 장면만 바뀝니다. 적용하기 전에는 지금 자료가 그대로 있습니다.' : going ? '요청이 걸리는 장면마다 찾을 내용을 다시 정합니다.' : '지금 요청은 이미 반영되어 있거나 해당하는 장면이 없습니다.'}</p></div>
+          <div className={css.title}><h2 className={part.title}>{going && !job?.total && !rows.length ? '바뀔 장면을 확인하고 있습니다' : rows.length ? `${rows.length}개 장면의 찾을 내용이 달라집니다` : '바뀌는 장면이 없습니다'}</h2><p className={ui.m}>{rows.length ? '선택한 장면만 바뀝니다. 적용하기 전에는 지금 자료가 그대로 있습니다.' : going ? '요청이 걸리는 장면마다 찾을 내용을 다시 정합니다.' : '지금 요청은 이미 반영되어 있거나 해당하는 장면이 없습니다.'}</p></div>
           {rows.length > 0 && <table className={css.rows}>
             <thead><tr><th><input type="checkbox" aria-label="모두 선택" disabled={locked} checked={rows.filter(can).every((r) => !(off[r.id] ?? r.own))} onChange={(e) => setOff(Object.fromEntries(rows.map((r) => [r.id, !e.target.checked])))} /></th><th>장면</th><th>지금</th><th>바꾼 뒤</th></tr></thead>
             <tbody>{rows.map((r) => {

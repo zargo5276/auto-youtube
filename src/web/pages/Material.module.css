@@ -1,66 +1,71 @@
-.edit{display:grid;grid-template-columns:276px minmax(0,1fr) 392px}
-.group{font-size:13px}
-.map{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:4px;margin:6px 0 12px}
-.map button{border:0;padding:0;background:none;border-radius:3px;min-width:0;position:relative}
-.map button:hover{box-shadow:0 0 0 2px var(--strong)}
-.map .flag{box-shadow:0 0 0 2.5px var(--ask-line)}
-.map .bad{box-shadow:0 0 0 2.5px var(--bad)}
-.map button[aria-current=true]{box-shadow:0 0 0 3px var(--pri);z-index:2}
-.tall{grid-template-columns:repeat(5,minmax(0,1fr))}
+.edit{display:grid;grid-template-columns:212px minmax(0,1fr) 372px}
+.side{background:var(--sheet);border-right:1px solid var(--black)}
+.all{padding:12px 12px 0;display:grid;gap:10px}
+.group{font:600 13px/1.5 var(--text);letter-spacing:0;color:var(--sub);margin-top:6px}
+.map{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:5px;margin:6px 0 12px}
+.map button{border:0;padding:0;background:var(--black);min-width:0;position:relative}
+/* 확인할 장면은 어둡다 */
+.map .flag>:first-child{opacity:.42}
+.map button:hover>:first-child{opacity:1}
+.map button:hover{outline:2px solid var(--on-dark)}
+.map .bad{outline:2px solid var(--bad)}
+.map button[aria-current=true]{outline:3px solid var(--mark);z-index:2}
+.map button[aria-current=true]>:first-child{opacity:1}
+.map button:focus-visible{outline-offset:3px}
+.tall{grid-template-columns:repeat(4,minmax(0,1fr))}
 .tall button>:first-child{aspect-ratio:9/16}
-.mark{position:absolute;left:3px;top:3px;width:18px;height:18px;border-radius:3px;background:var(--ask-line);color:var(--on-dark);display:grid;place-items:center}
-.mark svg{width:13px;height:13px;stroke-width:2}
-.bad .mark{background:var(--bad)}
+.mark{position:absolute;left:4px;top:4px;color:var(--flag);display:grid;place-items:center}
+.mark svg{width:16px;height:16px;stroke-width:2}
+.bad .mark{color:var(--bad)}
 .many .mark{display:none}
-.many{grid-template-columns:repeat(10,minmax(0,1fr));gap:2px;margin:4px 0 8px}
+.many{grid-template-columns:repeat(8,minmax(0,1fr));gap:2px;margin:4px 0 8px}
 .none{display:grid;place-items:center;width:100%;aspect-ratio:16/9;background:var(--planned);color:var(--planned-ink)}
 
 /* 앞뒤 대사 */
 .lines{padding:0 22px 12px;max-width:900px;margin:0 auto;width:100%;flex:none}
 .lines>button{display:block;width:100%;border:0;background:none;text-align:left;color:var(--on-dark-sub);padding:3px 8px;border-radius:3px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .lines>button span{font-size:13px}
-.lines>button:hover{background:var(--dark-btn);color:var(--on-dark)}
-.lines textarea{width:100%;background:var(--stage2);border:1px solid var(--dark-line);color:var(--on-dark);border-radius:6px;padding:7px 10px;font-size:17px;font-weight:600;resize:none;display:block;margin:3px 0;line-height:1.45;field-sizing:content}
+.lines>button:hover{background:var(--btn);color:var(--on-dark)}
+.lines textarea{width:100%;background:none;border:1px solid transparent;color:var(--on-dark);border-radius:6px;padding:5px 8px;font-size:18px;font-weight:600;resize:none;display:block;margin:3px 0;line-height:1.45;field-sizing:content}
 .lines textarea:hover{border-color:var(--edge)}
-.lines textarea:focus{outline:2px solid var(--link-dark)}
+.lines textarea:focus{outline:2px solid var(--ink)}
 .stale{display:flex;align-items:center;gap:8px;padding:2px 0 6px;flex-wrap:wrap;font-size:13px;color:var(--on-dark-sub)}
 
 /* 후보 */
-.cards{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:10px}
+.cards{display:grid;grid-template-columns:1fr 1fr;gap:16px 14px;margin-top:10px}
 .cards:first-child{margin-top:0}
 .card{position:relative;min-width:0;display:grid;align-content:start}
-.card>button:first-child{border:1px solid var(--paper-line);background:var(--work);border-radius:6px;padding:0;overflow:hidden;text-align:left;min-width:0;position:relative;transition:border-color .1s}
-.card>button:first-child:hover:not(:disabled){border-color:var(--ink)}
-.card>button:first-child[aria-checked=true]{border-color:var(--pri);box-shadow:0 0 0 2px var(--pri)}
+.card>button:first-child{border:0;background:none;padding:0;text-align:left;min-width:0;position:relative}
+.card>button:first-child:disabled{opacity:1}
+.photo{position:relative;display:block}
+.card>button:first-child:hover:not(:disabled) .photo>:first-child{outline:2px solid var(--ink)}
+.card>button:first-child[aria-checked=true] .photo>:first-child{outline:0!important}
 .card button:disabled{cursor:progress}
-.check{display:none;position:absolute;right:6px;top:6px;width:22px;height:22px;border-radius:50%;background:var(--pri);color:var(--on-dark);place-items:center;z-index:2}
-[aria-checked=true]>.check{display:grid}
-.check svg{width:14px;height:14px;stroke-width:2.4}
-.kind{position:absolute;right:5px;bottom:5px}
-.about{padding:7px 9px 8px;display:block;line-height:1.35}
+.kind{position:absolute;right:5px;top:5px;padding:0 6px;border-radius:3px;background:var(--badge);font-size:12px;line-height:20px;font-weight:600;color:var(--on-dark)}
+.about{padding:8px 0 4px;display:block;line-height:1.4}
 .about>*{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .about>span{margin:3px 0;display:flex;gap:4px}
 .about kbd{margin-right:5px}
 .about small{font-size:13px;color:var(--sub)}
-.insert{border:1px solid var(--edge-soft);border-top:0;border-radius:0 0 6px 6px;margin-top:-4px;padding:7px 6px 3px;background:var(--planned);display:flex;gap:5px;justify-content:center;align-items:center;font-size:13px;font-weight:600}
-.insert:hover:not(:disabled){background:var(--btn-press)}
+.insert{border:0;border-radius:4px;justify-self:start;padding:3px 8px;margin-left:-8px;background:none;display:flex;gap:5px;align-items:center;font-size:13px;font-weight:600;min-height:26px}
+.insert:hover:not(:disabled){background:var(--btn-hov)}
 .insert svg{width:14px;height:14px}
 .long{overflow-wrap:anywhere;display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden}
 
 /* 보일 자리 */
-.focus{position:relative;overflow:hidden;border-radius:3px;cursor:crosshair;width:fit-content;max-width:100%;margin:0 auto;background:var(--stage)}
-.focus img{max-width:100%;max-height:210px;pointer-events:none}
+.focus{position:relative;overflow:hidden;cursor:crosshair;width:fit-content;max-width:100%;background:var(--sheet)}
+.focus img{max-width:100%;max-height:230px;display:block;pointer-events:none}
 .focus i{position:absolute;box-shadow:0 0 0 400px var(--backdrop);border:1.5px solid var(--on-dark);pointer-events:none}
-.focus em{position:absolute;width:14px;height:14px;margin:-7px 0 0 -7px;border-radius:50%;background:var(--pri);border:2px solid var(--on-dark);pointer-events:none}
+.focus em{position:absolute;width:20px;height:20px;margin:-10px 0 0 -10px;border-radius:50%;border:3px solid var(--on-dark);box-shadow:0 0 0 1.5px var(--black),inset 0 0 0 1.5px var(--black);pointer-events:none}
 
-.search{border:1.5px solid var(--strong);border-radius:10px;background:var(--work)}
-.search:focus-within{border-color:var(--pri);box-shadow:inset 0 0 0 1px var(--pri),0 0 0 3px var(--glow)}
-.search textarea{width:100%;border:0;outline:0;resize:none;background:none;font-size:16px;padding:14px 16px 8px;display:block}
-.search div{display:flex;gap:10px;align-items:center;padding:8px 10px;border-top:1px solid var(--line)}
-.drop{border:1.5px dashed var(--edge);border-radius:6px;padding:26px 16px;display:grid;justify-items:center;gap:6px;text-align:center;background:var(--work);width:100%;overflow-wrap:anywhere}
+.search{border-bottom:2px solid var(--ink)}
+.search:focus-within{box-shadow:0 2px 0 var(--ink)}
+.search textarea{width:100%;border:0;outline:0;resize:none;background:none;font-size:18px;font-weight:600;padding:4px 0 6px;display:block}
+.search div{display:flex;gap:10px;align-items:center;padding:0 0 10px}
+.drop{border:1px dashed var(--edge);padding:32px 12px;display:grid;justify-items:center;gap:6px;text-align:center;background:var(--work);width:100%;overflow-wrap:anywhere}
 .drop:hover{border-color:var(--pri);background:var(--soft)}
 
 /* 클립의 시작 지점 */
 .length{display:grid;grid-template-columns:92px minmax(0,1fr);gap:10px;align-items:center;margin-bottom:12px}
 .length input{width:100%;accent-color:var(--pri)}
-@media(max-width:1340px){.edit{grid-template-columns:236px minmax(0,1fr) 352px}.lines{padding:0 18px 10px}}
+@media(max-width:1340px){.edit{grid-template-columns:172px minmax(0,1fr) 336px}.lines{padding:0 18px 10px}}

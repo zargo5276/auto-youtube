@@ -48,8 +48,8 @@ test('완성 화면에서 들어가 구간을 제안받고, 앞뒤 문장을 더
   // 어두운 타임라인에서 고른 장면과 초점이 밝은 색이다
   await page.locator('footer button[aria-label^="2번 장면"]').focus();
   await page.keyboard.press('Tab');
-  const ring = await page.locator('footer button[aria-label^="3번 장면"]').evaluate((e) => [getComputedStyle(e).outlineColor, getComputedStyle(document.documentElement).getPropertyValue('--link-dark').toUpperCase()]);
-  assert.deepEqual(ring, ['rgb(127, 220, 205)', '#7FDCCD']);
+  const ring = await page.locator('footer button[aria-label^="3번 장면"]').evaluate((e) => { const s = getComputedStyle(e); return [s.outlineColor, s.outlineStyle]; });
+  assert.deepEqual(ring, ['rgb(255, 255, 255)', 'solid']);
   await screen.shot('01-어두운-초점');
   await button('쇼츠로 바꾸기').click();
   await button('구간 제안받기').waitFor();

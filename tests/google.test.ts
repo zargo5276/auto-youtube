@@ -21,6 +21,7 @@ delete process.env.ENV_FILE;
 fs.mkdirSync(DATA, {recursive: true});
 const {accountOf, inAccount, OWNER} = await import('../src/server/account.ts'), {createApp} = await import('../src/server/app.ts'), {makeGoogleLogin, starts} = await import('../src/server/auth.ts'), {siteOf, SiteError, withFile} = await import('../src/server/site.ts');
 const files = await import('../src/server/files.ts'), {hasVault, seal, unseal, useVault} = await import('../src/server/vault.ts'), {newProject} = await import('../src/server/templates.ts'), {itemsOf, gatherTo} = await import('../src/server/backup.ts'), {tidy} = await import('../src/server/tidy.ts');
+const {LEGAL} = await import('../src/legal.ts'), {missingIn, doorOf} = await import('../src/server/site.ts');
 const {forgetSecrets, quietEnv} = await import('../src/server/env.ts'), {ff} = await import('../src/server/ffmpeg.ts'), film = await import('../src/server/film.ts');
 
 const HOST = 'studio.example', ORIGIN = `https://${HOST}`, PORT = 24447, ID = '1234-fake.apps.googleusercontent.com', secret = () => randomBytes(32).toString('base64url');
@@ -59,15 +60,16 @@ function browser(on = () => app) {
     return res;
   };
   /** Google에 다녀온다 */
-  const go = async (claims: Claims | null, {keep = false, query = {}}: {keep?: boolean; query?: Record<string, string>} = {}) => {
+  const go = async (claims: Claims | null, {keep = false, query = {}, agree = true}: {keep?: boolean; query?: Record<string, string>; /** 들어오자마자 나이와 약관을 확인한다 */ agree?: boolean} = {}) => {
     const first = await ask('/api/login/google', {method: 'POST', body: {keep}});
     assert.equal(first.status, 200, await first.clone().text());
     const url = new URL(((await first.json()) as {url: string}).url), code = randomBytes(8).toString('hex');
     if (claims) codes.set(code, claims);
     const back = `/api/auth/callback/google?${new URLSearchParams({state: url.searchParams.get('state')!, ...(claims ? {code} : {error: 'access_denied'}), ...query})}`, res = await ask(back, {headers: {'sec-fetch-site': 'cross-site', 'sec-fetch-mode': 'navigate', 'sec-fetch-dest': 'document', referer: 'https://accounts.google.com/'}});
+    if (agree && res.headers.get('location') === '/') assert.equal((await ask('/api/welcome', {method: 'POST', body: {age: true, terms: LEGAL.terms, privacy: LEGAL.privacy}})).status, 200);
     return {url, back, res, to: res.headers.get('location')};
   };
-  return {jar, set, ask, go, me: async () => (await (await ask('/api/login')).json()) as {in: boolean; how: string; me: {name: string; email: string; owner: boolean} | null}};
+  return {jar, set, ask, go, me: async () => (await (await ask('/api/login')).json()) as {in: boolean; how: string; me: {name: string; email: string; owner: boolean; confirmed: string} | null}};
 }
 const rows = (sql: string) => { const db = new DatabaseSync(DB, {readOnly: true}); try { return db.prepare(sql).all() as Record<string, unknown>[]; } finally { db.close(); } };
 
@@ -85,7 +87,7 @@ test('허락한 사람은 Google로 가입하고 자기 빈 작업실을 본다.
   assert.deepEqual([url.searchParams.get('redirect_uri'), url.searchParams.get('scope')!.split(' ').sort(), url.searchParams.get('code_challenge_method')], [`${ORIGIN}/api/auth/callback/google`, ['email', 'openid', 'profile'], 'S256']);
   assert.ok(!url.href.includes(env.GOOGLE_CLIENT_SECRET));
   assert.ok(asked.at(-1)!.get('code_verifier'));
-  assert.deepEqual(await a.me(), {in: true, how: 'google', me: {name: 'A의 이름', email: 'a@example.com', owner: false}});
+  assert.deepEqual(await a.me(), {in: true, how: 'google', me: {name: 'A의 이름', email: 'a@example.com', owner: false, confirmed: 'yes'}});
   const home = await a.ask('/api/home'), text = await home.text();
   assert.equal(home.status, 200);
   assert.ok(!text.includes('주인의 비밀 영상'));
@@ -121,7 +123,7 @@ test('이미 있는 자료는 주인 이메일의 것이다. Google이 확인하
   for (const email_verified of [false, undefined, 'true']) assert.equal((await x.go(claimsOf('owner@example.com', {email_verified, sub: 'thief'}))).to, '/?login=not_verified');
   assert.equal((await x.ask('/api/home')).status, 401);
   assert.equal((await x.go(claimsOf('owner@example.com'))).to, '/');
-  assert.deepEqual((await x.me()).me, {name: 'owner의 이름', email: 'owner@example.com', owner: true});
+  assert.deepEqual((await x.me()).me, {name: 'owner의 이름', email: 'owner@example.com', owner: true, confirmed: 'yes'});
   assert.match(await (await x.ask('/api/home')).text(), /주인의 비밀 영상/);
   // 같은 이메일을 적은 다른 Google 계정은 이어 주지 않는다
   const thief = browser();
@@ -182,7 +184,7 @@ test('로그아웃하면 그 기기만, 모든 기기에서 로그아웃하면 �
   // 여는 값을 켜면 누구나 가입한다. 기본은 꺼져 있다
   assert.equal(site.google!.open, false);
   login.close();
-  app = appOf(login = await open({open: true}));
+  app = appOf(login = await open({open: true, ready: true}));
   assert.equal((await browser().go(claimsOf('anyone@example.com'))).to, '/');
   login.close();
   app = appOf(login = await open());
@@ -264,7 +266,7 @@ test('주인은 처음 로그인한 Google 계정 번호로만 정한다. 이메
   t.mock.method(console, 'error', () => {});
   const folder = fs.mkdtempSync(path.join(dir, 'owner-')), file = path.join(folder, 'auth.db'), G = site.google!;
   let owner = 'new-owner@example.com', door: Awaited<ReturnType<typeof open>>, on: typeof app;
-  const start = async (google: object = {}) => { door = await makeGoogleLogin({origin: ORIGIN, secret: site.secret, google: {...G, owner, open: true, ...google}}, file); on = appOf(door); }, again = async (google: object = {}) => { door.close(); await start(google); };
+  const start = async (google: object = {}) => { door = await makeGoogleLogin({origin: ORIGIN, secret: site.secret, google: {...G, owner, open: true, ready: true, ...google}}, file); on = appOf(door); }, again = async (google: object = {}) => { door.close(); await start(google); };
   await start();
   t.after(() => door.close());
   const b = () => browser(() => on), isOwner = async (x: ReturnType<typeof b>) => (await x.me()).me?.owner;
@@ -368,7 +370,7 @@ test('Google 값이 모두 있을 때만 켜고, 하나라도 모자라면 까�
   const no = (change: Record<string, string>, say: RegExp) => assert.throws(() => siteOf({...env, ...change}), (e: Error) => e instanceof SiteError && say.test(e.message) && !Object.values(env).some((x) => x.length > 20 && e.message.includes(x)) && !/@example/i.test(e.message), String(say));
   no({GOOGLE_CLIENT_SECRET: ''}, /GOOGLE_CLIENT_SECRET/); no({GOOGLE_CLIENT_ID: ''}, /GOOGLE_CLIENT_ID/); no({GOOGLE_CLIENT_ID: 'x'}, /모양/); no({OWNER_EMAIL: ''}, /OWNER_EMAIL/); no({OWNER_EMAIL: 'a@example.com,b@example.com'}, /OWNER_EMAIL/);
   no({ALLOWED_EMAILS: 'a@example.com, 아무나'}, /ALLOWED_EMAILS/); no({SIGNUP_OPEN: 'yes'}, /SIGNUP_OPEN/); no({KEYS_SECRET: ''}, /KEYS_SECRET/); no({KEYS_SECRET: 'x'.repeat(50)}, /KEYS_SECRET/); no({LOGIN_SECRET: ''}, /LOGIN_SECRET/); no({LOGIN_SECRET: secret().slice(0, 42)}, /LOGIN_SECRET/); no({LOGIN_SECRET: 'ab12'.repeat(20)}, /LOGIN_SECRET/); no({LOGIN_SECRET: env.KEYS_SECRET}, /같습니다/); no({KEYS_SECRET: ` ${env.LOGIN_SECRET} `}, /같습니다/); no({SITE_URL: ''}, /SITE_URL/);
-  assert.deepEqual(site.google, {id: ID, secret: env.GOOGLE_CLIENT_SECRET, owner: 'owner@example.com', allowed: ['a@example.com', 'b@example.com'], open: false});
+  assert.deepEqual(site.google, {id: ID, secret: env.GOOGLE_CLIENT_SECRET, owner: 'owner@example.com', allowed: ['a@example.com', 'b@example.com'], open: false, ready: false});
   const {makeHash} = await import('../src/server/login.ts'), old = siteOf({...env, GOOGLE_CLIENT_ID: '', GOOGLE_CLIENT_SECRET: '', KEYS_SECRET: '', LOGIN_HASH: await makeHash('초록 기린이 계단을 오른다 9')})!;
   assert.deepEqual([old.google, old.hash !== null], [null, true]);
   // .env에서는 정해 둔 이름만 읽고, 환경 변수가 먼저다
@@ -499,4 +501,98 @@ test('회원은 운영자의 키와 구독을 쓸 수 없다. 서버에서는 �
   const res = await choose(b, {main: {maker: 'gemini_paid', model: 'gemini-3.8-flash'}, light: {maker: 'gemini_paid', model: 'gemini-3.8-flash'}});
   assert.deepEqual([res.status, /API 키가 없습니다/.test(await res.text())], [409, true]);
   assert.equal((await b.ask('/api/settings/keys/gemini_paid/check', {method: 'POST'})).status, 409);
+});
+
+/* ───────── 가입을 열 자격과 가입 확인 (docs/41 7-2, 7-6) ───────── */
+
+const ABOUT = {SITE_NAME: '시험 작업실', OPERATOR_NAME: '시험 운영자', CONTACT_EMAIL: 'help@example.com'};
+test('이름, 운영자, 문의 이메일 가운데 하나라도 없으면 SIGNUP_OPEN이 켜져 있어도 새 가입을 열지 않는다', () => {
+  for (const drop of [[], ['SITE_NAME'], ['OPERATOR_NAME'], ['CONTACT_EMAIL'], Object.keys(ABOUT)]) {
+    const made = siteOf({...env, SIGNUP_OPEN: '1', ...ABOUT, ...Object.fromEntries(drop.map((k) => [k, ' ']))})!;
+    assert.deepEqual([made.google!.open, made.google!.ready, missingIn(made.about), doorOf(made).signup], [true, drop.length === 0, drop, drop.length ? 'invited' : 'open'], drop.join());
+  }
+  assert.equal(doorOf(siteOf({...env, ...ABOUT})!).signup, 'invited', 'SIGNUP_OPEN이 없으면 초대한 사람만 받는다');
+  for (const bad of [{CONTACT_EMAIL: 'not-an-email'}, {SITE_NAME: '<b>'}, {OPERATOR_NAME: 'a\nb'}]) assert.throws(() => siteOf({...env, ...ABOUT, ...bad}), SiteError);
+});
+
+test('가입을 열 자격이 없으면 모르는 사람은 거절하고, 이미 가입한 사람과 초대한 사람, 운영자는 그대로 들어온다', async () => {
+  const before = browser(), late = browser();
+  login.close();
+  app = appOf(login = await open({open: true, ready: true}));
+  assert.equal((await before.go(claimsOf('early@example.com'))).to, '/');
+  login.close();
+  app = appOf(login = await open({open: true, ready: false}));
+  assert.equal((await late.go(claimsOf('late@example.com'))).to, '/?login=not_allowed');
+  assert.equal(rows(`SELECT * FROM "user" WHERE "email" = 'late@example.com'`).length, 0);
+  assert.equal((await before.ask('/api/home')).status, 200, '로그인해 둔 회원이 쫓겨나지 않는다');
+  for (const email of ['early@example.com', 'a@example.com', 'owner@example.com']) assert.equal((await browser().go(claimsOf(email))).to, '/', email);
+  login.close();
+  app = appOf(login = await open());
+});
+
+test('나이와 약관을 확인하기 전에는 작업 API가 모두 막히고, 확인하면 열린다. 판이 바뀌면 다시 묻는다', async () => {
+  const b = browser();
+  // b@example.com이 전에 확인한 것을 지워 처음 들어온 사람으로 본다
+  const edit = (sql: string) => { const db = new DatabaseSync(DB); try { db.exec(sql); } finally { db.close(); } };
+  assert.equal((await b.go(claimsOf('b@example.com'), {agree: false})).to, '/');
+  edit('DELETE FROM "agreement"');
+  const code = async (res: Response) => ((await res.json()) as {error: {code: string}}).error.code;
+  assert.equal((await b.me()).me!.confirmed, 'no');
+  const values: Record<string, string> = {':p': '20270101-aaaa', ':what': 'mp4', ':kind': 'voice', ':name': 'gemini', ':speaker': '0', ':key': 'ab'.repeat(24)}, free: string[] = [];
+  let shut = 0;
+  for (const {method, path: at} of new Map(app.routes.map((r) => [`${r.method} ${r.path}`, r])).values()) {
+    if (!at.startsWith('/api') || method === 'ALL') continue;
+    if (['/api/login', '/api/login/google', '/api/about', '/api/welcome'].includes(at) || (at === '/api/account' && method === 'DELETE')) { free.push(`${method} ${at}`); continue; }
+    const res = await b.ask(at.replace(/:\w+/g, (k) => values[k] ?? '1').replace('*', 'x'), {method, ...(method !== 'GET' && {body: {}})});
+    assert.deepEqual([res.status, await code(res)], [403, 'confirm_first'], `${method} ${at}`);
+    shut++;
+  }
+  assert.ok(shut > 70, `막힌 주소 ${shut}개`);
+  assert.equal(free.length, 8, free.join());
+  const welcome = (body: unknown) => b.ask('/api/welcome', {method: 'POST', body});
+  assert.deepEqual(await (await b.ask('/api/welcome')).json(), {confirmed: 'no', ...LEGAL});
+  for (const bad of [{}, {age: false, terms: LEGAL.terms, privacy: LEGAL.privacy}, {age: true, terms: LEGAL.terms}]) assert.equal((await welcome(bad)).status, 400);
+  assert.equal((await welcome({age: true, terms: '0', privacy: LEGAL.privacy})).status, 409, '보고 있던 판이 지금 것이 아니다');
+  assert.equal((await b.ask('/api/home')).status, 403);
+  assert.equal((await welcome({age: true, terms: LEGAL.terms, privacy: LEGAL.privacy})).status, 200);
+  assert.equal((await b.ask('/api/home')).status, 200);
+  const [row] = rows('SELECT * FROM "agreement"');
+  assert.deepEqual([row!.age, row!.terms, row!.privacy, Number.isNaN(Date.parse(String(row!.at)))], [LEGAL.age, LEGAL.terms, LEGAL.privacy, false]);
+  // 판이 바뀐 것: 전에 확인한 판이 지금과 다르다. 자기 자료는 받아 갈 수 있다
+  for (const change of [`"terms" = 'old'`, `"terms" = '${LEGAL.terms}', "privacy" = 'old'`, `"privacy" = '${LEGAL.privacy}', "age" = ${LEGAL.age - 4}`]) {
+    edit(`UPDATE "agreement" SET ${change}`);
+    assert.equal((await b.me()).me!.confirmed, 'again', change);
+    assert.equal((await b.ask('/api/home')).status, 403);
+  }
+  const mine = await b.ask('/api/backup.tar');
+  assert.equal(mine.status, 200);
+  await mine.arrayBuffer();
+  assert.equal((await welcome({age: true, terms: LEGAL.terms, privacy: LEGAL.privacy})).status, 200);
+  assert.equal(rows('SELECT * FROM "agreement"').length, 2, '앞의 확인도 남는다');
+  // 운영자는 묻지 않는다
+  const boss = browser();
+  await boss.go(claimsOf('owner@example.com'), {agree: false});
+  assert.deepEqual([(await boss.me()).me!.confirmed, (await boss.ask('/api/home')).status], ['yes', 200]);
+  // 그만두면 계정과 확인한 기록이 함께 없어진다
+  assert.equal((await b.ask('/api/account?sure=1', {method: 'DELETE'})).status, 200);
+  assert.deepEqual([rows(`SELECT * FROM "user" WHERE "email" = 'b@example.com'`).length, rows('SELECT * FROM "agreement"').length], [0, 0]);
+});
+
+test('운영 지표는 운영자만 보고, 이름과 이메일, 주제, 번호가 들어 있지 않다', async () => {
+  const a = browser(), boss = browser();
+  await a.go(claimsOf('a@example.com'));
+  const {id} = (await (await a.ask('/api/projects', {method: 'POST', body: {topic: '비밀 주제 XYZ', format: 'long'}})).json()) as {id: string};
+  await boss.go(claimsOf('owner@example.com'));
+  assert.deepEqual([(await a.ask('/api/stats')).status, (await browser().ask('/api/stats')).status], [404, 401]);
+  const res = await boss.ask('/api/stats'), text = await res.text(), got = JSON.parse(text) as {path: {joined: number | null}; rates: Record<string, number | null>; disk: {used: number}};
+  assert.equal(res.status, 200);
+  assert.ok(got.disk.used > 0 && got.disk.used < 1, text);
+  if (rows('SELECT "id" FROM "user"').length < 6) assert.deepEqual([...Object.values(got.rates), ...Object.values(got.path)].filter((x) => x !== null), [], '다섯 명보다 적으면 수와 비율이 없다');
+  for (const x of ['비밀 주제', 'a@example.com', 'A의 이름', '@example', id, ...rows('SELECT "id" FROM "user"').map((r) => String(r.id))]) assert.ok(!text.includes(x), x);
+});
+
+test('자료 폴더가 아직 없는 새 서버도 켜진다', async () => {
+  const fresh = path.join(path.dirname(DB), 'fresh', 'data', 'auth.db'), login = await makeGoogleLogin({origin: ORIGIN, secret: site.secret, google: site.google!}, fresh);
+  login.close();
+  assert.ok(fs.existsSync(fresh));
 });

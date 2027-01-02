@@ -1,6 +1,8 @@
 import {AsyncLocalStorage} from 'node:async_hooks';
 import {randomBytes} from 'node:crypto';
+import fs from 'node:fs';
 import net from 'node:net';
+import path from 'node:path';
 import {DatabaseSync} from 'node:sqlite';
 import {betterAuth} from 'better-auth';
 import {getOAuthState} from 'better-auth/api';
@@ -8,8 +10,9 @@ import {getMigrations} from 'better-auth/db/migration';
 import type {Context} from 'hono';
 import {deleteCookie} from 'hono/cookie';
 import {accountOf, OWNER} from './account.ts';
+import {LEGAL} from '../legal.ts';
 import {AppError} from './files.ts';
-import {groupOf, LONG, rules, SHORT, wideOf, type Login, type Who} from './login.ts';
+import {groupOf, LONG, rules, SHORT, wideOf, type Confirmed, type Login, type Member, type Who} from './login.ts';
 import type {Google} from './site.ts';
 
 /**
@@ -38,8 +41,10 @@ const low = (email: string) => email.trim().toLowerCase();
 
 /** Google에서 돌아와 로그인을 마칠 때까지 들고 가는 것 */
 type Trip = {keep: boolean; /** Google이 준 계정 번호와 이메일 */ sub?: string; email?: string};
-export type GoogleLogin = Login & Required<Pick<Login, 'start' | 'back' | 'drop'>> & {close: () => void};
-export async function makeGoogleLogin({origin, secret, google: {id: clientId, secret: clientSecret, owner, allowed, open}}: {origin: string; secret: string; google: Google}, file: string): Promise<GoogleLogin> {
+export type GoogleLogin = Login & Required<Pick<Login, 'start' | 'back' | 'drop' | 'confirmed' | 'confirm' | 'members'>> & {close: () => void};
+export async function makeGoogleLogin({origin, secret, google: {id: clientId, secret: clientSecret, owner, allowed, open, ready}}: {origin: string; secret: string; google: Google}, file: string): Promise<GoogleLogin> {
+  // 처음 켜는 서버에는 자료 폴더가 아직 없다
+  fs.mkdirSync(path.dirname(file), {recursive: true});
   const db = new DatabaseSync(file), trips = new AsyncLocalStorage<Trip>();
   db.exec('PRAGMA journal_mode = WAL; PRAGMA busy_timeout = 5000; PRAGMA secure_delete = ON');
   /**
@@ -49,10 +54,12 @@ export async function makeGoogleLogin({origin, secret, google: {id: clientId, se
    */
   db.exec('CREATE TABLE IF NOT EXISTS "owner" ("one" INTEGER PRIMARY KEY CHECK ("one" = 1), "sub" TEXT NOT NULL, "email" TEXT NOT NULL)');
   const ofOwner = db.prepare('SELECT "sub", "email" FROM "owner"'), pinned = () => { const row = ofOwner.get() as {sub: string; email: string} | undefined; return row?.email === owner ? row.sub : null; };
+  /** 나이와 이용 조건을 확인한 기록. 판이 바뀌어 다시 확인하면 줄이 늘고 앞의 줄은 그대로 둔다. 그때 확인한 판을 남긴다 */
+  db.exec('CREATE TABLE IF NOT EXISTS "agreement" ("userId" TEXT NOT NULL, "age" INTEGER NOT NULL, "terms" TEXT NOT NULL, "privacy" TEXT NOT NULL, "at" TEXT NOT NULL, PRIMARY KEY ("userId", "age", "terms", "privacy"))');
   const auth = betterAuth({
     baseURL: origin, basePath: '/api/auth', secret, database: db, telemetry: {enabled: false}, trustedOrigins: [origin],
-    // 오류에 받은 답이 통째로 붙어 오기도 한다. 부품이 지은 글만 적는다
-    logger: {level: 'error', log: (_level, message) => console.error(`로그인: ${String(message).split('\n')[0]!.slice(0, 200)}`)},
+    // 오류에 받은 답이 통째로 붙어 오기도 한다. 부품이 지은 글의 앞부분만 적는다
+    logger: {level: 'error', log: (_level, message) => console.error(`로그인: ${String(message).split(/[\n":]/)[0]!.slice(0, 200)}`)},
     onAPIError: {errorURL: '/'},
     rateLimit: {enabled: false},
     socialProviders: {google: {clientId, clientSecret, prompt: 'select_account', disableIdTokenSignIn: true, mapProfileToUser: (p) => ({name: String(p.name ?? '').slice(0, 100), image: undefined})}},
@@ -74,7 +81,8 @@ export async function makeGoogleLogin({origin, secret, google: {id: clientId, se
       } else {
         // 가입한 뒤에 이메일이 바뀌었다. 어느 쪽으로 허락한 것인지 알 수 없다
         if (old && low(old.email) !== email) return {error: 'email_changed'};
-        if (!open && !allowed.includes(email)) return {error: 'not_allowed'};
+        // 서비스의 이름과 연락처가 없는 동안에는 누구나 가입하게 열어 두었어도 새 사람을 받지 않는다. 그 전에 가입한 사람은 그대로 들어온다
+        if (!allowed.includes(email) && !(open && (ready || old))) return {error: 'not_allowed'};
       }
       Object.assign(trip, {sub, email});
       return undefined;
@@ -154,12 +162,20 @@ export async function makeGoogleLogin({origin, secret, google: {id: clientId, se
     return erase();
   }
 
+  const agreed = db.prepare('SELECT max("age" >= ? AND "terms" = ? AND "privacy" = ?) AS now, count(*) AS n FROM "agreement" WHERE "userId" = ?');
+  const confirmedOf = (user: string): Confirmed => { const {now, n} = agreed.get(LEGAL.age, LEGAL.terms, LEGAL.privacy, user) as {now: number | null; n: number}; return now ? 'yes' : n ? 'again' : 'no'; };
+  /** 운영자는 이용 조건을 정하는 쪽이라 확인받지 않는다 */
+  const confirmed = (w: Who): Confirmed => (w.account.id === OWNER.id ? 'yes' : confirmedOf(w.user!));
+  const confirm = (w: Who) => void db.prepare('INSERT OR IGNORE INTO "agreement" ("userId", "age", "terms", "privacy", "at") VALUES (?, ?, ?, ?, ?)').run(w.user!, LEGAL.age, LEGAL.terms, LEGAL.privacy, new Date().toISOString());
+  const members = (): Member[] => (db.prepare('SELECT u."id" AS id, u."createdAt" AS at, a."accountId" AS sub FROM "user" u JOIN "account" a ON a."userId" = u."id" AND a."providerId" = \'google\'').all() as {id: string; at: string; sub: string}[])
+    .filter((u) => u.sub !== pinned()).map((u) => ({account: accountOf(u.id), joined: Date.parse(u.at), confirmed: confirmedOf(u.id) === 'yes'}));
+
   /** 계정을 지운다. 로그인한 기록, Google 계정 번호, 이름과 이메일이 모두 없어진다. 하나라도 지우지 못하면 아무것도 지우지 않고 오류를 낸다 */
   function drop(id: string) {
     cut.set(id, Date.now());
     db.exec('BEGIN IMMEDIATE');
     try {
-      for (const [table, key] of [['session', 'userId'], ['account', 'userId'], ['user', 'id']] as const) db.prepare(`DELETE FROM "${table}" WHERE "${key}" = ?`).run(id);
+      for (const [table, key] of [['session', 'userId'], ['agreement', 'userId'], ['account', 'userId'], ['user', 'id']] as const) db.prepare(`DELETE FROM "${table}" WHERE "${key}" = ?`).run(id);
       db.exec('COMMIT');
     } catch (e) { db.exec('ROLLBACK'); throw e; }
     // 쓰던 기록(-wal)에 옛 글이 남지 않게 표에 합치고 비운다
@@ -192,5 +208,5 @@ export async function makeGoogleLogin({origin, secret, google: {id: clientId, se
     carry(res.headers, c, (x) => (x.startsWith(`${NAME}=`) && !trip.keep ? x.replace(/;\s*(max-age|expires)=[^;]*/gi, '') : x));
     return c.redirect(error === null ? '/' : `/?login=${Object.hasOwn(REFUSALS, error) ? REFUSALS[error] : 'failed'}`, 302);
   }
-  return {who, alive, leave, drop, start, back, close: () => { if (again) clearTimeout(again); db.close(); }};
+  return {who, alive, leave, drop, start, back, confirmed, confirm, members, close: () => { if (again) clearTimeout(again); db.close(); }};
 }

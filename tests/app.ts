@@ -6,9 +6,11 @@ import {DATA} from '../src/server/files.ts';
 import {closeDown} from '../src/server/close.ts';
 import {limits} from '../src/server/film.ts';
 import {makeLogin} from '../src/server/login.ts';
-import {siteOf} from '../src/server/site.ts';
+import {doorOf, siteOf} from '../src/server/site.ts';
+import {log, openLog} from '../src/server/log.ts';
 import {tidy} from '../src/server/tidy.ts';
 import {useVault} from '../src/server/vault.ts';
+import {patience} from '../src/server/visitor.ts';
 import type {Runner} from '../src/server/jobs.ts';
 import {waits} from '../src/server/my-voices.ts';
 import {local} from '../src/server/connect/custom.ts';
@@ -18,7 +20,7 @@ import {useFakeWeb} from './fake-web.ts';
 /**
  * 검사용 서버. 따로 켜고 갑자기 끌 수 있게 프로그램 하나로 둔다. 웹은 가짜다. 폴더에 slow.txt가 있으면 "조사"는 멈출 때까지 도는 시험용 일이다.
  * crash.txt에 적은 수만큼 파일의 이름을 바꾸려는 순간 갑자기 꺼진다. 쓰는 도중에 꺼진 것과 같다.
- * film.json의 part는 영상 구간의 길이(초), free는 빈 메모리(GB)라고 속일 값, stall은 멈춘 것으로 볼 초다 */
+ * film.json의 part는 영상 구간의 길이(초), free는 빈 메모리(GB)라고 속일 값, stall은 멈춘 것으로 볼 초, away는 접속한 브라우저의 연락이 끊겼다고 볼 초다 */
 if (!process.env.DATA_DIR) throw new Error('검사는 임시 데이터 폴더로만 한다');
 const port = Number(process.argv[2]);
 useFakeWeb();
@@ -36,10 +38,11 @@ const forever: Runner = async (work) => {
 };
 // 숨은 브라우저가 밖으로 나가지 못하게 한다. Remotion의 사용 신호도 보내지 않는다
 limits.browser = ['--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1'];
-const film = () => (fs.existsSync(`${process.env.TEMP}/film.json`) ? JSON.parse(fs.readFileSync(`${process.env.TEMP}/film.json`, 'utf8')) : {}) as {part?: number; free?: number; stall?: number};
+const film = () => (fs.existsSync(`${process.env.TEMP}/film.json`) ? JSON.parse(fs.readFileSync(`${process.env.TEMP}/film.json`, 'utf8')) : {}) as {part?: number; free?: number; stall?: number; away?: number};
 limits.part = film().part ?? 60;
 limits.longest = limits.part * 1.5;
 limits.stall = film().stall ?? 120;
+patience.away = film().away ?? patience.away;
 limits.free = () => (film().free ?? 8) * 1024 ** 3;
 // 폴더에 full.txt가 있으면 디스크가 가득 찬 것처럼 쓰기가 실패한다
 const real = {writeFileSync: fs.writeFileSync, writeSync: fs.writeSync, createWriteStream: fs.createWriteStream}, isFull = () => fs.existsSync(`${process.env.TEMP}/full.txt`);
@@ -62,11 +65,15 @@ async function googleDoor() {
     const code = new URLSearchParams(String(init?.body ?? await (input as Request).text())).get('code')!, now = Math.floor(Date.now() / 1000), claims = {iss: 'https://accounts.google.com', aud: google!.id, email_verified: true, hd: 'example.com', iat: now, exp: now + 3600, ...JSON.parse(Buffer.from(code, 'base64url').toString('utf8'))};
     return Response.json({access_token: 'x', expires_in: 3600, token_type: 'Bearer', scope: 'openid email profile', id_token: ['{"alg":"RS256","kid":"k"}', JSON.stringify(claims), 'x'].map((x) => Buffer.from(x).toString('base64url')).join('.')});
   }) as typeof fetch;
-  return (await import('../src/server/auth.ts')).makeGoogleLogin({origin: url!.origin, secret, google: google!}, `${DATA}/auth.db`);
+  const login = await (await import('../src/server/auth.ts')).makeGoogleLogin({origin: url!.origin, secret, google: google!}, `${DATA}/auth.db`);
+  // 가입 확인을 보는 시험(ASK_AGREE=1)이 아니면 로그인하는 대로 확인한 것으로 한다
+  if (process.env.ASK_AGREE === '1') return login;
+  return {...login, who: async (c: Parameters<typeof login.who>[0]) => { const who = await login.who(c); if (who && login.confirmed(who) !== 'yes') login.confirm(who); return who; }};
 }
+if (site) openLog();
 const login = !site ? null : site.google ? await googleDoor() : makeLogin({hash: site.hash, secret: site.secret}, `${DATA}/login.json`);
 const app = createApp({
-  ports: [port], ...(site && {site: {url: site.url, port, login: login!}}),
+  ports: [port], ...(site && {site: {url: site.url, port, login: login!, ...doorOf(site), log}}),
   ...(!site && {openFolder: (dir: string) => fs.appendFileSync(`${DATA}/opened.txt`, `${dir}\n`)}),
   jobs: fs.existsSync(`${process.env.TEMP}/slow.txt`) ? {research: forever} : {},
 });

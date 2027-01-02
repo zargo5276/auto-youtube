@@ -11,6 +11,10 @@ import {allowed, needOf} from './view.ts';
 
 export type Problem = {check: string; where: string; message: string};
 
+/** 글자의 자리에서 찾은 것을 적는 수. 이보다 많으면 어차피 템플릿을 고쳐야 한다 */
+const MOST = 200;
+/** 같은 것이 되풀이되어도 이만큼 살펴보면 그만둔다. 위조한 기록이 서버를 붙들지 못하게 한다 */
+const TRIES = 20 * MOST;
 const LONGEST_SILENCE = 1, LOUDNESS_GAP = 1, LENGTH_GAP = 0.1;
 const pickOf = ({pick, insert}: Timeline['scenes'][number]) => [pick, ...(insert ? [insert.media] : [])];
 const nameOf = (s: Timeline['scenes'][number]) => `장면 ${s.id}`;
@@ -49,11 +53,15 @@ const overlaps = (a: TextBox, b: TextBox) => Math.min(a.right, b.right) - Math.m
 const isNaming = (a: Asset | undefined, text: string, marks: (string | undefined)[]) => marks.includes(text) || a?.kind === 'number' || a?.kind === 'route' || (a?.kind === 'map' && a.said !== undefined);
 /** 합성하면서 잰 글자의 자리를 본다 */
 export function checkLayout(layout: FrameLayout[], timeline: Timeline, assets: Record<string, Asset>, channel: Channel, orientation: Orientation): Problem[] {
-  const out: Problem[] = [], safe = SAFE[orientation], {caption: spot} = channel;
-  for (const scene of timeline.scenes) if (!layout.some((l) => l.frame === checkedFrame(scene))) out.push({check: '글자 자리', where: nameOf(scene), message: '글자의 자리를 재지 못했습니다'});
+  const out: Problem[] = [], safe = SAFE[orientation], {caption: spot} = channel, told = new Set<string>(), measured = new Set(layout.map((l) => l.frame)), marks = timeline.scenes.map((s) => s.mark?.name);
+  let tries = 0;
+  for (const scene of timeline.scenes) if (!measured.has(checkedFrame(scene))) out.push({check: '글자 자리', where: nameOf(scene), message: '글자의 자리를 재지 못했습니다'});
   for (const {frame, texts} of layout) {
+    if (told.size >= MOST || tries >= TRIES) { out.push({check: '글자 자리', where: '전체', message: `찾은 것이 많아 처음 ${told.size}개만 적었습니다`}); break; }
     const scene = timeline.scenes.findLast((s) => s.from <= frame)!, where = `${nameOf(scene)}, ${(frame / FPS).toFixed(1)}초`, add = (check: string, message: string) => {
-      if (!out.some((p) => p.check === check && p.message === message && p.where.startsWith(nameOf(scene)))) out.push({check, where, message});
+      if (told.size >= MOST || ++tries > TRIES) return;
+      const key = JSON.stringify([scene.id, check, message]);
+      if (!told.has(key)) { told.add(key); out.push({check, where, message}); }
     };
     const caption = texts.find((t) => t.role === 'caption');
     // 자막은 옮긴 경계가 아니라 말하는 때를 따른다
@@ -64,10 +72,10 @@ export function checkLayout(layout: FrameLayout[], timeline: Timeline, assets: R
     }
     if (scene.pick && isTold(assets[scene.pick], channel.credit.shown) && !texts.some((t) => t.role === 'credit')) add('출처', '화면에 출처가 없습니다');
     // 겹쳐 넘어가는 동안에는 앞뒤 장면의 글자가 함께 보인다. 자막과 출처만 본다
-    const still = scene.enter && frame < scene.from + scene.enter.frames ? texts.filter((t) => t.role !== 'screen') : texts;
+    const said = caption ? plain(caption.text) : '', isSaid = (text: string) => { const short = plain(text); return short.length > 1 && said.includes(short); }, still = scene.enter && frame < scene.from + scene.enter.frames ? texts.filter((t) => t.role !== 'screen') : texts;
     for (const t of still) {
       if (t.left < safe.left || t.right > safe.right || t.top < safe.top || t.bottom > safe.bottom) add(t.role === 'caption' ? '자막' : '글자 자리', `"${t.text}"가 안전한 자리 밖으로 나갑니다`);
-      if (t.role === 'screen' && caption && !isNaming(assets[scene.pick ?? ''], t.text, timeline.scenes.map((s) => s.mark?.name)) && plain(t.text).length > 1 && plain(caption.text).includes(plain(t.text))) add('같은 말', `화면의 "${t.text}"가 자막에도 있습니다`);
+      if (t.role === 'screen' && caption && !isNaming(assets[scene.pick ?? ''], t.text, marks) && isSaid(t.text)) add('같은 말', `화면의 "${t.text}"가 자막에도 있습니다`);
     }
     still.forEach((a, n) => still.slice(n + 1).forEach((b) => { if (overlaps(a, b)) add('글자 자리', `"${a.text}"와 "${b.text}"가 겹칩니다`); }));
   }

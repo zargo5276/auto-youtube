@@ -1,3 +1,11 @@
-first-Regular.woff2, first-SemiBold.woff2, first-Bold.woff2
+first-Regular.woff2, first-SemiBold.woff2
   Pretendard(https://github.com/orioncactus/pretendard)에서 로그인 전 화면에 쓰는 글자만 남긴 글꼴. 조건은 OFL-Pretendard.txt와 같다.
   예약 이름을 쓸 수 없어 Studio First로 이름을 바꿨다. 만드는 명령은 make.py, 담긴 글자는 first.txt에 있다.
+
+read-Regular.woff2, read-SemiBold.woff2, read-Display.woff2
+  위와 같은 방법으로 이용 요금, 도움말, 약관 같은 글 화면의 글자만 남긴 글꼴. 이름은 Studio Read, Studio Read Display이고 담긴 글자는 read.txt에 있다.
+  원본과 조건은 위의 Pretendard, 아래의 IBM Plex Sans KR과 같다.
+
+first-Display.woff2, display.woff2, display-rest.woff2
+  IBM Plex Sans KR Bold(https://github.com/IBM/plex)로 만든 제목 글꼴. 조건은 OFL-IBMPlexSansKR.txt와 같다. 원본은 IBMPlexSansKR-Bold.woff2다.
+  예약 이름 "Plex"를 쓸 수 없어 Studio First Display(로그인 전 화면에 쓰는 글자)와 Studio Display(자주 쓰는 글자와 나머지, 둘로 나눔)로 이름을 바꿨다.

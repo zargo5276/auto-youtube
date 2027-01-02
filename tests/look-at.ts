@@ -13,7 +13,7 @@ export const faint = (page: Page) => page.evaluate(() => {
     if (!text || !box.width || !box.height || style.visibility === 'hidden' || el.closest('[data-film], :disabled, [aria-disabled=true], [inert], script, style, option')) continue;
     const layers: (readonly number[])[] = [];
     let at: Element | null = el, skip = false;
-    for (; at; at = at.parentElement) { const s = getComputedStyle(at), bg = parse(s.backgroundColor); if (bg[3] > 0) layers.push(bg); if (bg[3] === 1) break; if (Number(s.opacity) < 1 || at.parentElement?.querySelector(':scope > img, :scope > video')) { skip = bg[3] < 1; } }
+    for (; at; at = at.parentElement) { const s = getComputedStyle(at), bg = parse(s.backgroundColor); if (bg[3] > 0) layers.push(bg); if (bg[3] === 1) break; /* 고른 칸의 바탕은 버튼이 아니라 부모의 ::before가 미끄러져 와서 그린다 */ if ((at.getAttribute('aria-pressed') === 'true' || at.hasAttribute('aria-current')) && at.parentElement) { const slid = getComputedStyle(at.parentElement, '::before'), under = parse(slid.backgroundColor); if (slid.content !== 'none' && slid.position === 'absolute' && under[3] === 1) { layers.push(under); break; } } if (Number(s.opacity) < 1 || at.parentElement?.querySelector(':scope > img, :scope > video')) { skip = bg[3] < 1; } }
     if (skip) continue;
     const back = layers.reverse().reduce<readonly number[]>((under, top) => over(top, under), [255, 255, 255]), ink = over(parse(style.color), back), [a, b] = [light(ink), light(back)].sort((x, y) => y - x) as [number, number], ratio = (a + 0.05) / (b + 0.05), size = parseFloat(style.fontSize), big = size >= 24 || (size >= 18.66 && Number(style.fontWeight) >= 700);
     if (ratio < (big ? 3 : 4.5)) found.push(`${ratio.toFixed(2)} ${style.color} ${text.slice(0, 24)}`);

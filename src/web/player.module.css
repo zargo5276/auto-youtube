@@ -1,24 +1,10 @@
-/* 영상을 보는 어두운 구역 */
-.stage{background:var(--stage);color:var(--on-dark);display:flex;flex-direction:column;min-height:0;min-width:0;view-transition-name:center}
-.bar{height:46px;display:flex;align-items:center;gap:10px;padding:0 14px;background:var(--stage2);border-bottom:1px solid var(--caption-line);white-space:nowrap;flex:none}
+/* 영상을 보는 검은 인화지 */
+.stage{display:flex;flex-direction:column;min-height:0;min-width:0;view-transition-name:center}
+.bar{height:56px;display:flex;align-items:center;gap:8px;padding:0 20px;white-space:nowrap;flex:none}
 .bar b{overflow:hidden;text-overflow:ellipsis}
-.stage button{color:var(--on-dark)}
-.stage [class*=button]:not([class*=tag]){background:var(--dark-btn);border-color:var(--dark-edge)}
-.stage [class*=button]:hover:not(:disabled){background:var(--dark-hov)}
-.stage [class*=iconButton]{background:none}
-.stage [class*=iconButton]:disabled{color:var(--dark-off);background:none}
-.stage .flagged{background:var(--ask);color:var(--ask-ink);border-color:var(--ask)}
-.stage .flagged:hover:not(:disabled){background:var(--ask)}
-.stage :focus-visible{outline-color:var(--link-dark)}
-.quiet{font-size:13px;color:var(--on-dark-sub)}
-.fit{flex:1 1 0;min-height:0;container-type:size;display:grid;place-items:center;margin:18px 22px;position:relative}
-.fit>div{position:relative;width:min(100cqw,177.77cqh);aspect-ratio:16/9;border-radius:3px;overflow:hidden;background:var(--caption-line)}
+.quiet{font-size:13px;color:var(--sub)}
+.fit{flex:1 1 0;min-height:0;container-type:size;display:grid;place-items:center;margin:0 20px 16px;position:relative}
+.fit>div{position:relative;width:min(100cqw,177.77cqh);aspect-ratio:16/9;overflow:hidden;background:var(--black)}
 .fit>.portrait{width:auto;height:min(100cqh,177.77cqw);aspect-ratio:9/16}
 .fit video{width:100%;height:100%}
 .mark{display:flex;justify-content:center;padding:0 0 16px}
-@media(max-width:1340px){.fit{margin:12px 18px}}
-/* 어두운 줄에 놓은 나란히 고르기 */
-.bar [class*=segmented]{background:var(--stage)}
-.bar [class*=segmented]::before{background:var(--dark-hov);box-shadow:none}
-.bar [class*=segmented] button{color:var(--on-dark-sub);height:26px}
-.bar [class*=segmented] button:hover,.bar [class*=segmented] button[aria-pressed=true]{color:var(--on-dark);background:none}

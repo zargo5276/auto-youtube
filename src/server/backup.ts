@@ -7,14 +7,17 @@ import {backup, DatabaseSync} from 'node:sqlite';
 import {pathToFileURL} from 'node:url';
 import {account, DATA, OWNER, USERS} from './account.ts';
 import {KEEP, KEPT, KEY_FILE, SEALED} from './files.ts';
+import {LOGS} from './log.ts';
 
 /**
  * 자료 폴더에서 옮기거나 백업할 것. 새로 생긴 자료를 빠뜨리지 않게, 넣을 것이 아니라 뺄 것을 적는다.
- * 비밀(API 키, 로그인 기록)은 언제나 뺀다. 음성 모델, 받아 둔 검색 결과, 만드는 중인 것, 예시 영상은 다시 만들 수 있어 뺀다. 지우는 중인 것도 넣지 않는다.
+ * 비밀(API 키, 로그인 기록)은 언제나 뺀다. 음성 모델, 받아 둔 검색 결과, 만드는 중인 것, 예시 영상은 다시 만들 수 있어 뺀다. 서버의 기록과 되살리기 전의 자료도 뺀다. 지우는 중인 것도 넣지 않는다.
  */
-const SKIP = new Set(['models', 'cache', 'temp', 'bundle', 'check', 'leaving', 'examples', 'login.json', KEY_FILE]);
+/** 되살리기 전에 쓰던 자료를 옮겨 두는 폴더와, 옮기는 동안만 있는 표시 (restore.ts) */
+export const EARLIER = 'before-restore', NOTE = 'restoring.json';
+export const SKIP: ReadonlySet<string> = new Set(['models', 'cache', 'temp', 'bundle', 'check', 'leaving', 'examples', 'login.json', LOGS, EARLIER, NOTE, KEY_FILE]);
 /** 회원의 표. 도는 중에 파일째 베끼면 반쪽이 될 수 있고 로그인한 기록도 들어 있어, 그대로 넣지 않는다 */
-const PEOPLE = 'auth.db';
+export const PEOPLE = 'auth.db';
 /** 화면에서 받는 주인의 백업에서 빼는 것. 자료 폴더에 함께 있는 남의 것이다. 회원의 폴더에는 없다 */
 const OTHERS = [USERS];
 /** 운영자의 백업에만 넣는 회원의 표. 누가 어느 폴더의 주인인지 되찾을 수 있게 이름과 이메일은 두고, 로그인한 기록은 지운다 */
@@ -26,7 +29,7 @@ async function peopleOf(data: string, folder: string) {
   return file;
 }
 /** 잠근 키도 넣지 않는다. 여는 열쇠가 샜을 때 백업까지 함께 새지 않게 한다 */
-const isSecret = (name: string) => name === SEALED || /^\.env|\.env$|\.pem$|secret|credential/i.test(name);
+export const isSecret = (name: string) => name === SEALED || /^\.env|\.env$|\.pem$|secret|credential/i.test(name);
 
 /** 그 사이에 지운 것만 없는 것으로 본다. 읽지 못한 것을 말없이 빼면 백업이 온전한 줄 안다 */
 const ifGone = <T,>(value: T) => (e: NodeJS.ErrnoException): T => { if (e.code === 'ENOENT') return value; throw e; };

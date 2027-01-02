@@ -2,8 +2,8 @@
 .voice{display:grid;grid-template-columns:38px minmax(0,1fr);gap:12px;align-items:center;padding:10px;border-radius:6px;border:1px solid transparent;cursor:pointer}
 .voice:hover{background:var(--row-hov)}
 .voice[aria-checked=true]{background:var(--work);border-color:var(--pri);box-shadow:inset 0 0 0 1px var(--pri)}
-.play{width:38px;height:38px;border-radius:50%;background:var(--play);color:var(--on-dark)}
-.play:hover{background:var(--caption-line)}
+.play{width:38px;height:38px;border-radius:50%;background:var(--pri);color:var(--on-pri)}
+.play:hover{background:var(--black)}
 .play svg{fill:currentColor;stroke:none}
 .adjust{display:grid;grid-template-columns:92px minmax(0,1fr) 54px;gap:10px;align-items:center;padding:6px 0}
 .adjust input{width:100%;accent-color:var(--pri)}

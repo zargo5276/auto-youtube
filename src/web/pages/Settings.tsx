@@ -1,13 +1,15 @@
 import {useEffect, useRef, useState, type FormEvent} from 'react';
-import {act, ApiError, client, read, server, usePlan, useSettings, useUsage, type SettingsData} from '../api.ts';
+import {Link} from 'wouter';
+import {act, ApiError, client, read, server, usePlan, useSettings, useUsage, type Left, type SettingsData} from '../api.ts';
 import {moneyText, NAME, usesClaude} from '../../models.ts';
+import {download} from '../draw.ts';
 import {HomeFrame} from '../frame.tsx';
 import type {Field} from '../../brief.ts';
-import {FieldChips} from '../parts.tsx';
+import {Bones, FieldChips} from '../parts.tsx';
 import {Button, comma, cx, Dialog, Icon, IconButton, Notice, Segmented, sizeText, dayText, Spinner, timeText, toast, tokens, ui} from '../ui.tsx';
 import {Ai, Keys} from './Ai.tsx';
 import css from './Settings.module.css';
-import {LeaveButtons} from '../account.tsx';
+import {LeaveButtons, RemoveAccount} from '../account.tsx';
 import {HERE, SITE, startOver, useMe} from '../site.ts';
 import {PlanMeters} from './PlanMeters.tsx';
 
@@ -16,13 +18,15 @@ const showSection = (id: string) => document.getElementById(id)?.scrollIntoView(
 
 export function Settings() {
   // 다른 화면에서 #save처럼 자리를 정해 들어온 경우. 아래 내용이 채워진 뒤에 옮긴다
-  const ready = useSettings().isSuccess;
+  const settings = useSettings(), usage = useUsage(undefined), plan = usePlan(), /** 늦게 온 칸이 아래를 밀지 않게 처음의 것을 모두 읽은 뒤에 한 번에 보인다 */ [ready, setReady] = useState(false), here = !settings.isPending && !usage.isPending && (SITE || !plan.isPending);
+  // 하나가 늦어도 1.5초 뒤에는 읽은 것부터 보인다
+  useEffect(() => { if (here) return setReady(true); const late = setTimeout(() => setReady(true), 1500); return () => clearTimeout(late); }, [here]);
   useEffect(() => { if (ready && location.hash) showSection(location.hash.slice(1)); }, [ready]);
   return (
     <HomeFrame title="설정">
       <div className={css.page}>
         <nav className={css.side} aria-label="설정 항목">{SECTIONS.map(([id, name, icon]) => <button key={id} type="button" onClick={() => showSection(id)}><Icon name={icon} />{name}</button>)}</nav>
-        <div className={css.work}><div className={css.body}><Ai /><Keys />{!SITE && <Claude />}<Usage /><Interests /><Saving />{SITE && <SignedIn />}</div></div>
+        <div className={css.work}><div className={css.body} aria-busy={!ready}>{!ready ? <Bones widths={['22%', '92%', '86%', '90%', '40%', '18%', '88%', '94%', '82%', '90%']} /> : <><Ai /><Keys />{!SITE && <Claude />}<Usage /><Interests /><Saving />{SITE && <SignedIn />}</>}</div></div>
       </div>
     </HomeFrame>
   );
@@ -30,6 +34,8 @@ export function Settings() {
 
 /* ───────── Claude 구독 ───────── */
 
+/** 휴지통에서 저절로 지워지는 날. 서버가 남은 날을 주면 함께 적는다 */
+const trashText = (t: object, at: number) => { const left = (t as {left?: Left}).left; return `${dayText(left?.until ?? new Date(at).toISOString())} 저절로 삭제${left ? `, ${left.days_left}일 남음` : ''}`; };
 /** 설정을 다시 열 때마다 묻지 않고, 읽은 지 이만큼 지났을 때만 다시 읽는다. 잦으면 조회가 막힐 수 있다 */
 const FRESH = 10 * 60_000;
 
@@ -56,7 +62,7 @@ function Claude() {
       <div className={ui.row}><h2>Claude 구독 사용량</h2><span className={ui.gap} />
         <span className={ui.s}>{plan && (plan.limits ? `${timeText(plan.at)} 기준` : '확인하지 못함')}</span>
         <Button size="small" icon="redo" disabled={reading} onClick={press}>새로고침</Button></div>
-      {plan ? <PlanMeters plan={plan} needed={needed} /> : <p className={css.checking}>{reading && <><Spinner told />Claude에서 사용량을 확인하고 있습니다</>}</p>}
+      {plan ? <PlanMeters plan={plan} needed={needed} /> : <p className={css.checking} style={{minHeight: 104}}>{reading && <><Spinner told />Claude에서 사용량을 확인하고 있습니다</>}</p>}
       {plan?.extra && <div style={{marginTop: 8}}><Notice tone="ask" icon="warn" title="Claude의 추가 사용이 켜져 있습니다">구독 사용량이 다 차도 멈추지 않고 추가 요금이 나갈 수 있습니다. Claude의 설정에 있는 “사용량”에서 끌 수 있습니다.</Notice></div>}
       <p className={css.note}>Claude 앱과 Claude Code에서 쓴 양이 모두 포함된 계정 전체의 값입니다. 다 차면 초기화될 때까지 Claude 구독을 쓰는 작업이 멈춥니다.</p>
     </section>
@@ -86,24 +92,24 @@ function Usage() {
         <Segmented label="사용량 나누기" value={by} onChange={setBy} options={[{value: 'tool', text: '기능별'}, {value: 'video', text: '영상별'}]} />
       </div>
       {by === 'tool' ? (
-        <table className={css.table}>
+        <table className={cx(css.table, css.stack)}>
           <thead><tr><th>하는 일</th><th>도구</th><th>실행 위치</th><th>사용량</th><th>비용</th><th>상태</th><th /></tr></thead>
           <tbody>
-            {(!SITE || claude.calls > 0) && <tr><td><b>기획, 대본, 자료 고르기, 검토</b></td><td>Claude</td><td>인터넷</td><td>호출 {comma(claude.calls)}회<small>{tokens(claude.tokens)}</small></td><td>구독에 포함</td><td className={cx(needed && plan && plan.login !== 'ok' && css.bad)}>{login}</td><td /></tr>}
-            {data.others.map((x) => <tr key={x.maker}><td><b>기획, 대본, 자료 고르기, 검토</b></td><td>{NAME[x.maker]}</td><td>인터넷</td><td>호출 {comma(x.calls)}회<small>{tokens(x.tokens)}</small></td><td>{x.maker === 'gemini' ? '무료' : moneyText(x)}</td><td /><td /></tr>)}
-            {data.speakers.map((x) => <tr key={x.maker}><td><b>내 목소리 더빙</b></td><td>{NAME[x.maker]}</td><td>인터넷</td><td>음성 {comma(x.calls)}개<small>{comma(x.chars)}자</small></td><td>{moneyText(x)}</td><td /><td /></tr>)}
-            {data.web > 0 && <tr><td><b>웹 검색</b></td><td>Tavily</td><td>인터넷</td><td>검색 {comma(data.web)}회</td><td>무료 횟수에 포함</td><td /><td /></tr>}
-            <tr><td><b>자료 검색</b></td><td>Pixabay, 위키미디어, NASA</td><td>인터넷</td><td>검색 {comma(data.searches)}회</td><td>0원</td>
-              <td className={cx(setup && !setup.pixabay && css.bad)}>{setup && (setup.pixabay ? 'API 키 저장됨' : 'Pixabay API 키 없음')}</td>
+            {(!SITE || claude.calls > 0) && <tr><td><b>기획, 대본, 자료 고르기, 검토</b></td><td data-name="도구">Claude</td><td data-name="실행 위치">인터넷</td><td data-name="사용량">호출 {comma(claude.calls)}회<small>{tokens(claude.tokens)}</small></td><td data-name="비용">구독에 포함</td><td data-name="상태" className={cx(needed && plan && plan.login !== 'ok' && css.bad)}>{login}</td><td /></tr>}
+            {data.others.map((x) => <tr key={x.maker}><td><b>기획, 대본, 자료 고르기, 검토</b></td><td data-name="도구">{NAME[x.maker]}</td><td data-name="실행 위치">인터넷</td><td data-name="사용량">호출 {comma(x.calls)}회<small>{tokens(x.tokens)}</small></td><td data-name="비용">{x.maker === 'gemini' ? '무료' : moneyText(x)}</td><td data-name="상태" /><td /></tr>)}
+            {data.speakers.map((x) => <tr key={x.maker}><td><b>내 목소리 더빙</b></td><td data-name="도구">{NAME[x.maker]}</td><td data-name="실행 위치">인터넷</td><td data-name="사용량">음성 {comma(x.calls)}개<small>{comma(x.chars)}자</small></td><td data-name="비용">{moneyText(x)}</td><td data-name="상태" /><td /></tr>)}
+            {data.web > 0 && <tr><td><b>웹 검색</b></td><td data-name="도구">Tavily</td><td data-name="실행 위치">인터넷</td><td data-name="사용량">검색 {comma(data.web)}회</td><td data-name="비용">무료 횟수에 포함</td><td data-name="상태" /><td /></tr>}
+            <tr><td><b>자료 검색</b></td><td data-name="도구">Pixabay, 위키미디어, NASA</td><td data-name="실행 위치">인터넷</td><td data-name="사용량">검색 {comma(data.searches)}회</td><td data-name="비용">0원</td>
+              <td data-name="상태" className={cx(setup && !setup.pixabay && css.bad)}>{setup && (setup.pixabay ? 'API 키 저장됨' : 'Pixabay API 키 없음')}</td>
               <td>{setup && !setup.pixabay && <Button size="small" onClick={() => showSection('keys')}>API 키로 이동</Button>}</td></tr>
-            <tr><td><b>기본 더빙</b></td><td>Supertonic 3</td><td>{HERE}</td><td>음성 {comma(data.voices)}개</td><td>0원</td><td className={cx(setup && !setup.voice && css.bad)}>{setup && (setup.voice ? '사용 가능' : '음성 모델 없음')}</td><td /></tr>
-            <tr className={css.here}><td><b>편집, 미리보기, 영상 만들기</b></td><td>Remotion</td><td>{HERE}</td><td>영상 {comma(data.films)}편</td><td>0원</td><td>사용 가능</td><td /></tr>
+            <tr><td><b>기본 더빙</b></td><td data-name="도구">Supertonic 3</td><td data-name="실행 위치">{HERE}</td><td data-name="사용량">음성 {comma(data.voices)}개</td><td data-name="비용">0원</td><td data-name="상태" className={cx(setup && !setup.voice && css.bad)}>{setup && (setup.voice ? '사용 가능' : '음성 모델 없음')}</td><td /></tr>
+            <tr className={css.here}><td><b>편집, 미리보기, 영상 만들기</b></td><td data-name="도구">Remotion</td><td data-name="실행 위치">{HERE}</td><td data-name="사용량">영상 {comma(data.films)}편</td><td data-name="비용">0원</td><td data-name="상태">사용 가능</td><td /></tr>
           </tbody>
         </table>
       ) : data.videos.length === 0 ? <p className={css.checking}>{name}에는 사용 기록이 없습니다.</p> : (
-        <table className={cx(css.table, css.plain)}>
+        <table className={cx(css.table, css.plain, css.stack)}>
           <thead><tr><th>영상</th><th>글 AI</th><th>자료 검색</th><th>더빙, 영상 만들기</th><th>비용</th></tr></thead>
-          <tbody>{data.videos.map((v) => <tr key={v.id}><td><b>{v.title}</b></td><td>{(v.claude.calls > 0 || !v.others.length) && <>Claude 구독 {comma(v.claude.calls)}회<small>{tokens(v.claude.tokens)}</small></>}{v.others.map((x) => <span key={x.maker} className={css.each}>{NAME[x.maker]} {comma(x.calls)}회<small>{tokens(x.tokens)}</small></span>)}</td><td>{comma(v.searches + v.web)}회</td><td>{HERE}, 0원{v.speakers.map((x) => <span key={x.maker} className={css.each}>{NAME[x.maker]} {comma(x.chars)}자</span>)}</td><td>{moneyText(v)}</td></tr>)}</tbody>
+          <tbody>{data.videos.map((v) => <tr key={v.id}><td><b>{v.title}</b></td><td data-name="글 AI">{(v.claude.calls > 0 || !v.others.length) && <>Claude 구독 {comma(v.claude.calls)}회<small>{tokens(v.claude.tokens)}</small></>}{v.others.map((x) => <span key={x.maker} className={css.each}>{NAME[x.maker]} {comma(x.calls)}회<small>{tokens(x.tokens)}</small></span>)}</td><td data-name="자료 검색">{comma(v.searches + v.web)}회</td><td data-name="더빙, 영상 만들기">{HERE}, 0원{v.speakers.map((x) => <span key={x.maker} className={css.each}>{NAME[x.maker]} {comma(x.chars)}자</span>)}</td><td data-name="비용">{moneyText(v)}</td></tr>)}</tbody>
         </table>
       )}
       <p className={css.total}><b>{name} 사용 금액</b><b>{moneyText(data)}</b></p>
@@ -162,8 +168,8 @@ function Saving() {
         <dl className={css.save}>
           {!SITE && <><dt>저장 위치</dt><dd><code>{data.storage.folder}</code> <Button size="small" icon="fold" onClick={() => void act(server.open.$post())}>폴더 열기</Button></dd></>}
           <dt>용량</dt><dd>영상 {comma(data.storage.videos)}편, {sizeText(data.storage.bytes)}</dd>
-          <dt>백업</dt><dd>{SITE ? <><Button size="small" icon="down" onClick={() => location.assign('/api/backup.tar')}>백업 파일 다운로드</Button><small className={ui.s} style={{display: 'block', marginTop: 4}}>영상, 설정, 사용량을 파일 하나로 받습니다. API 키는 들어가지 않습니다. 여러 편이면 몇 GB가 될 수 있습니다.</small></> : <>지금은 <code>data</code> 폴더를 통째로 복사해 주세요. 백업 파일 만들기와 가져오기는 나중에 추가합니다.</>}</dd>
-          <dt>휴지통</dt><dd>{data.storage.trash.length === 0 ? '비어 있음' : <>{data.storage.trash.map((t) => <p key={t.id}><span>{t.title}{data.trash_days !== null && t.at && <small className={ui.s} style={{display: 'block'}}>{dayText(new Date(t.at + data.trash_days * 86_400_000).toISOString())} 저절로 삭제</small>}</span><Button size="small" onClick={() => void restore(t.id)}>복원</Button><Button size="small" aria-label={`${t.title} 완전히 삭제`} onClick={() => setGone(t)}>완전히 삭제</Button></p>)}{data.storage.trash.length > 1 && <p><Button size="small" icon="trash" onClick={() => setGone('all')}>휴지통 비우기</Button></p>}</>}</dd>
+          <dt>백업</dt><dd>{SITE ? <><Button size="small" icon="down" onClick={() => download('/api/backup.tar')}>백업 파일 다운로드</Button><small className={ui.s} style={{display: 'block', marginTop: 4}}>영상, 설정, 사용량을 파일 하나로 받습니다. API 키는 들어가지 않습니다. 여러 편이면 몇 GB가 될 수 있습니다.</small></> : <>지금은 <code>data</code> 폴더를 통째로 복사해 주세요. 백업 파일 만들기와 가져오기는 나중에 추가합니다.</>}</dd>
+          <dt>휴지통</dt><dd>{data.storage.trash.length === 0 ? '비어 있음' : <>{data.storage.trash.map((t) => <p key={t.id}><span>{t.title}{data.trash_days !== null && t.at && <small className={ui.s} style={{display: 'block'}}>{trashText(t, t.at + data.trash_days * 86_400_000)}</small>}</span><Button size="small" onClick={() => void restore(t.id)}>복원</Button><Button size="small" aria-label={`${t.title} 완전히 삭제`} onClick={() => setGone(t)}>완전히 삭제</Button></p>)}{data.storage.trash.length > 1 && <p><Button size="small" icon="trash" onClick={() => setGone('all')}>휴지통 비우기</Button></p>}</>}</dd>
         </dl>
       )}
       {data?.limits && <Limits {...data.limits} />}
@@ -194,36 +200,10 @@ function SignedIn() {
       {how === 'google' && me && <p><b>{me.name || '이름 없음'}</b> {me.email}</p>}
       <p>함께 쓰는 PC에서는 다 쓴 뒤 로그아웃해 주세요. 진행 중인 작업은 로그아웃해도 서버에서 계속됩니다.</p>
       <div className={ui.row} style={{gap: 8, marginTop: 12, flexWrap: 'wrap'}}><LeaveButtons /></div>
+      {me?.owner && <p style={{marginTop: 14}}><Link href="/admin">운영 현황</Link>에서 가입과 완성, 실패한 작업의 수를 볼 수 있습니다.</p>}
       {how === 'google' && me && !me.owner && <><h3 style={{marginTop: 22}}>계정 삭제</h3><p>내 영상, 목소리, API 키, 사용 기록과 계정을 모두 지웁니다. 되돌릴 수 없습니다.</p><div style={{marginTop: 10}}><Button icon="trash" onClick={() => setRemoving(true)}>계정 삭제</Button></div></>}
       {removing && <RemoveAccount onClose={() => setRemoving(false)} />}
     </section>
   );
 }
 
-const SURE = '삭제';
-/** 되돌릴 수 없어, 무엇이 없어지는지 보이고 글자를 직접 적게 한다 */
-function RemoveAccount({onClose}: {onClose: () => void}) {
-  const [typed, setTyped] = useState(''), [busy, setBusy] = useState(false), [why, setWhy] = useState<ApiError | null>(null), left = why?.code === 'voice_left';
-  const remove = async (e: FormEvent) => {
-    e.preventDefault();
-    setBusy(true);
-    setWhy(null);
-    try { await read(server.account.$delete({query: {sure: '1', ...(left && {anyway: '1'})}})); startOver('/?login=removed'); } catch (x) {
-      if (!(x instanceof ApiError)) throw x;
-      setWhy(x);
-      setBusy(false);
-    }
-  };
-  return (
-    <Dialog title="계정을 삭제할까요?" width={480} onClose={onClose}>
-      <form onSubmit={remove}>
-        <p>지금 진행 중인 작업을 멈추고 아래의 것을 모두 지웁니다.</p>
-        <ul className={css.erased}><li>내 영상과 휴지통, 완성한 영상 파일</li><li>내 목소리의 녹음과, 음성 회사에 만든 목소리</li><li>API 키, 영상 템플릿, 사용 기록, 이름과 이메일</li></ul>
-        <p className={css.note}>필요한 영상은 먼저 다운로드해 주세요. 운영자가 따로 받아 둔 백업 파일에는 남아 있을 수 있습니다.</p>
-        <label className={css.sure}><span>계속하려면 “{SURE}”라고 적어 주세요</span><input className={ui.input} autoComplete="off" value={typed} disabled={busy} onChange={(e) => setTyped(e.target.value)} /></label>
-        {why && <div style={{marginTop: 12}}><Notice tone="bad" icon="warn" title={why.message}>{why.next}</Notice></div>}
-        <div className={ui.row} style={{gap: 8, marginTop: 16}}><Button disabled={busy} onClick={onClose}>취소</Button><span className={ui.gap} />{busy && <Spinner told />}<Button type="submit" look="warn" icon="trash" disabled={busy || typed.trim() !== SURE}>{busy ? '삭제하는 중' : left ? '그래도 계정 삭제' : '계정 삭제'}</Button></div>
-      </form>
-    </Dialog>
-  );
-}

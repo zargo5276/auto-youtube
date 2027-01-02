@@ -1,7 +1,8 @@
-import {useEffect, useRef, useSyncExternalStore, type ButtonHTMLAttributes, type CSSProperties, type ReactNode} from 'react';
+import {useEffect, useLayoutEffect, useRef, useSyncExternalStore, type ButtonHTMLAttributes, type CSSProperties, type ReactNode} from 'react';
+import {createPortal} from 'react-dom';
 import css from './ui.module.css';
 
-/** 여러 화면이 함께 쓰는 부품. 모양은 시안 4를 그대로 옮겼다 */
+/** 여러 화면이 함께 쓰는 부품. 모양은 1.3 시안을 따른다 */
 export {css as ui};
 export const cx = (...names: (string | false | undefined)[]) => names.filter(Boolean).join(' ');
 
@@ -69,7 +70,7 @@ export const Spinner = ({told}: {told?: boolean}) => <span className={cx(css.spi
 
 /* ───────── 버튼과 고르기 ───────── */
 
-type ButtonProps = ButtonHTMLAttributes<HTMLButtonElement> & {icon?: IconName; look?: 'primary' | 'warn' | 'ghost' | 'on'; size?: 'small' | 'large'};
+type ButtonProps = ButtonHTMLAttributes<HTMLButtonElement> & {icon?: IconName; /** line은 테두리만 있는 버튼 */ look?: 'primary' | 'warn' | 'ghost' | 'on' | 'line'; size?: 'small' | 'large'};
 export const Button = ({icon, look, size, className, children, ...rest}: ButtonProps) => (
   <button type="button" className={cx(css.button, look && css[look], size && css[size], className)} {...rest}>{icon && <Icon name={icon} />}{children}</button>
 );
@@ -97,10 +98,11 @@ export const Notice = ({title, tone, icon = 'info', children}: {title: string; t
 
 export function Dialog({title, width, foot, onClose, children}: {title: string; width?: number; foot?: ReactNode; onClose: () => void; children: ReactNode}) {
   const ref = useRef<HTMLDialogElement>(null);
-  useEffect(() => { ref.current?.showModal(); }, []);
+  // 창이 열리고 닫히면 알림도 그 창의 안이나 밖으로 옮겨 간다
+  useEffect(() => { ref.current?.showModal(); tell({}); return () => tell({}); }, []);
   return (
-    <dialog ref={ref} className={css.dialog} style={width ? {width} : undefined} aria-label={title} onClose={onClose}>
-      <div className={css.dialogHead}><h1>{title}</h1><span className={css.gap} /><IconButton icon="x" label="닫기" onClick={onClose} /></div>
+    <dialog ref={ref} data-paper="" className={css.dialog} style={width ? {width} : undefined} aria-label={title} onClose={onClose}>
+      <div className={css.dialogHead}><h2>{title}</h2><span className={css.gap} /><IconButton icon="x" label="닫기" onClick={onClose} /></div>
       <div className={css.dialogBody}>{children}</div>
       {foot && <div className={css.dialogFoot}>{foot}</div>}
     </dialog>
@@ -108,28 +110,38 @@ export function Dialog({title, width, foot, onClose, children}: {title: string; 
 }
 
 type Message = {text: string; undo?: () => void};
-let message: Message | null = null, timer = 0;
+/** 알림 둘: 잘된 일은 잠깐 뜨고, 안 된 일은 닫을 때까지 남는다 */
+let told: {said: Message | null; failed: Message | null} = {said: null, failed: null}, timer = 0;
 const watchers = new Set<() => void>();
-function setMessage(next: Message | null) {
-  message = next;
+function tell(next: Partial<typeof told>) {
+  told = {...told, ...next};
   for (const watcher of watchers) watcher();
 }
 /** 화면 아래에 잠깐 뜨는 알림. undo를 주면 "되돌리기"가 함께 나온다 */
 export function toast(text: string, undo?: () => void) {
-  setMessage({text, undo});
+  tell({said: {text, undo}});
   clearTimeout(timer);
-  timer = window.setTimeout(() => setMessage(null), undo ? 8000 : 4200);
+  timer = window.setTimeout(() => tell({said: null}), undo ? 8000 : 4200);
 }
+/** 안 된 일과 그다음에 할 일. 읽기 전에 사라지지 않게 닫을 때까지 둔다 */
+export const alarm = (text: string) => tell({failed: {text}});
+/** 열린 창 밖의 것은 누를 수 없어서, 창이 열려 있으면 알림을 그 창 안에 그린다 */
 export function Toast() {
-  const now = useSyncExternalStore((watcher) => { watchers.add(watcher); return () => void watchers.delete(watcher); }, () => message);
-  if (!now) return null;
-  return (
-    // popover로 띄워야 열린 창 위에도 보인다
-    <div key={now.text} ref={(el) => { if (el && !el.matches(':popover-open')) el.showPopover(); }} popover="manual" className={css.toast} role="status">
-      <span>{now.text}</span>
-      {now.undo && <button type="button" onClick={() => { now.undo?.(); setMessage(null); }}>되돌리기</button>}
-    </div>
-  );
+  const {said, failed} = useSyncExternalStore((watcher) => { watchers.add(watcher); return () => void watchers.delete(watcher); }, () => told), ref = useRef<HTMLDivElement>(null);
+  const over = [...document.querySelectorAll<HTMLElement>('dialog[open]')].at(-1) ?? document.body;
+  useLayoutEffect(() => {
+    const el = ref.current!;
+    // 알림이 든 창이 같은 때 닫혔다. 창이 닫히며 부르는 tell이 밖에 다시 그린다
+    if (!el.isConnected) return;
+    // 나중에 열린 것이 위에 놓이므로 말이 바뀔 때마다 다시 올린다
+    if (el.matches(':popover-open')) el.hidePopover();
+    if (said || failed) el.showPopover();
+  }, [said, failed, over]);
+  return createPortal(
+    <div ref={ref} popover="manual" className={css.toasts}>
+      <div role="alert">{failed && <p key={failed.text} className={cx(css.toast, css.toastBad)}><Icon name="warn" /><span>{failed.text}</span><button type="button" onClick={() => tell({failed: null})}>닫기</button></p>}</div>
+      <div role="status">{said && <p key={said.text} className={css.toast}><span>{said.text}</span>{said.undo && <button type="button" onClick={() => { said.undo?.(); tell({said: null}); }}>되돌리기</button>}</p>}</div>
+    </div>, over);
 }
 
 /* ───────── 글로 바꾸기 ───────── */

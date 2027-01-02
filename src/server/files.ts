@@ -21,9 +21,9 @@ export const LEAVING = path.join(DATA, 'leaving');
 /* ───────── 오류 ───────── */
 
 const STATUS = {
-  bad_input: 400, signed_out: 401, wrong_password: 401, blocked: 403, not_found: 404, busy: 409, changed: 409, not_ready: 409, newer_version: 409, too_large: 413, bad_file: 415,
-  /** 회원의 한도(limits.ts) */ limit: 409, /** 예시 영상은 볼 수만 있다 */ read_only: 403, /** 음성 회사에 목소리가 남아 계정을 지우지 못했다 */ voice_left: 409,
-  claude_limit: 429, ai_limit: 429, too_many: 429, pay: 402, source_limit: 429, broken: 500,
+  bad_input: 400, signed_out: 401, wrong_password: 401, blocked: 403, /** 나이와 약관을 확인하기 전이다(legal.ts) */ confirm_first: 403, not_found: 404, busy: 409, changed: 409, not_ready: 409, newer_version: 409, too_large: 413, bad_file: 415,
+  /** 회원의 한도(limits.ts) */ limit: 409, /** 그리던 창이 떠나 작업을 쉰다(visitor.ts) */ resting: 409, /** 예시 영상은 볼 수만 있다 */ read_only: 403, /** 음성 회사에 목소리가 남아 계정을 지우지 못했다 */ voice_left: 409,
+  claude_limit: 429, ai_limit: 429, too_many: 429, pay: 402, source_limit: 429, /** 화면은 5xx면 잠시 뒤 다시 보낸다(rooms.ts) */ crowded: 503, broken: 500,
 } as const;
 export type ErrorCode = keyof typeof STATUS;
 

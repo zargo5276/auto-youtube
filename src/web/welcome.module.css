@@ -1,0 +1,14 @@
+/* 왼쪽은 예시 영상의 장면, 오른쪽은 확인할 것. 쓰던 중이면 작업실을 덮는다 */
+.page{position:fixed;inset:0;z-index:60;height:auto;display:grid;grid-template-columns:minmax(0,1fr) minmax(480px,1.1fr)}
+.side{display:grid;grid-template-columns:1fr 1fr;grid-auto-rows:max-content;gap:4px;align-content:center;height:100vh;overflow:hidden;position:sticky;top:0}
+.side img{width:100%;aspect-ratio:16/9;object-fit:cover;display:block}
+.form{align-self:center;max-width:600px;padding:48px clamp(20px,5vw,72px);display:grid;gap:16px;font-size:17px;line-height:1.65}
+.form h1{font-size:clamp(28px,3.4vw,44px);line-height:1.25;text-wrap:balance}
+.check{display:flex;gap:12px;align-items:flex-start;padding:14px 0;border-top:1px solid var(--line);font-weight:600}
+.check+.check{border-bottom:1px solid var(--line);margin-top:-16px}
+.check input{width:22px;height:22px;margin:3px 0 0;flex:none;accent-color:var(--pri)}
+.check a{font-weight:400;margin-left:6px}
+.acts{display:flex;gap:10px;align-items:center;margin-top:8px}
+.out{display:flex;flex-wrap:wrap;gap:8px 18px;font-size:15px}
+@media(max-width:900px){.page{display:block}.side{display:none}.form{margin:0 auto;padding:36px 20px}}
+@media(max-width:480px){.acts{display:grid}.out>*{min-height:44px;display:flex;align-items:center}}

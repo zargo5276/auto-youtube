@@ -1,6 +1,8 @@
 import type {Job, JobKind, Project} from '../schema.ts';
 import {unsearched, waitsRefine} from './asks.ts';
+import {BY_VISITOR} from './account.ts';
 import {AppError, listProjects, lostVideos, readFilm, readJob, readProject} from './files.ts';
+import {filmLeft} from './limits.ts';
 import {spentAll} from './usage.ts';
 import {partsOf, viewOf} from './view.ts';
 
@@ -16,7 +18,7 @@ const WORKING: Record<JobKind, Say> = {
   research: ['자료 조사 중', '자료를 조사하고 있습니다', '끝나면 이야기 방향 3개가 나옵니다.'], more: ['자료 검색 중', '자료를 더 찾고 있습니다', '끝나면 찾은 자료에 더해집니다.'],
   outline: ['구성 작성 중', '제목과 구성을 만들고 있습니다', '끝나면 순서와 길이를 고칠 수 있습니다.'], script: ['대본 작성 중', '대본을 작성하고 있습니다', '끝나면 문장을 고치고 사실을 확인합니다.'],
   facts: ['사실 확인 중', '문장마다 근거를 찾고 있습니다', '끝나면 맞는 문장을 한꺼번에 확인할 수 있습니다.'],
-  dub: ['더빙 중', '대본을 더빙하고 있습니다', '끝나면 대사의 시각이 확정됩니다.'], refine: ['요청 정리 중', '요청을 검색 내용으로 정리하고 있습니다', '끝나면 검색할 내용을 확인합니다.'], compare: ['자료 비교 중', '바뀔 장면의 자료를 비교하고 있습니다', '끝나면 바꿀 장면을 고릅니다.'], find: ['검색 중', '장면마다 자료를 찾고 있습니다', '끝나면 고른 자료를 확인합니다.'], render: ['영상 만드는 중', '영상을 만들고 있습니다', '창을 닫아도 계속 진행됩니다.'],
+  dub: ['더빙 중', '대본을 더빙하고 있습니다', '끝나면 대사의 시각이 확정됩니다.'], refine: ['요청 정리 중', '요청을 검색 내용으로 정리하고 있습니다', '끝나면 검색할 내용을 확인합니다.'], compare: ['자료 비교 중', '바뀔 장면의 자료를 비교하고 있습니다', '끝나면 바꿀 장면을 고릅니다.'], find: ['검색 중', '장면마다 자료를 찾고 있습니다', '끝나면 고른 자료를 확인합니다.'], render: ['영상 만드는 중', '영상을 만들고 있습니다', BY_VISITOR ? '만드는 창을 열어 두면 계속 진행됩니다.' : '창을 닫아도 계속 진행됩니다.'],
 };
 
 export function stateOf(project: Project, job: Job | null, parts = partsOf(project), view = viewOf(parts)) {
@@ -61,7 +63,7 @@ function cardOf(id: string) {
   const first = parts.scenes?.scenes.map((s) => parts.media.media.find((m) => m.id === s.pick)).find((m) => m?.thumb);
   return {
     thumb: first?.id ?? null,
-    id, title, format, updated, /** 이 쇼츠를 만든 롱폼의 제목 */ from: project.origin?.title ?? null, seconds: view.dubbed ? Math.round(view.total) : target_seconds, ...stateOf(project, job, parts, view),
+    id, title, format, updated, /** 이 쇼츠를 만든 롱폼의 제목 */ from: project.origin?.title ?? null, seconds: view.dubbed ? Math.round(view.total) : target_seconds, /** 완성 영상이 저절로 지워지는 때와 남은 날. 지우지 않는 영상은 null */ film_left: filmLeft(id), ...stateOf(project, job, parts, view),
     progress: job && job.total > 0 ? {done: job.done, total: job.total} : null,
   };
 }

@@ -7,6 +7,7 @@ import {canPlay, Extend, groupsOf, mediaOf, NextAction, LeftToCheck, readAgain, 
 import {ProjectFrame} from '../frame.tsx';
 import {useKeys} from '../keys.tsx';
 import {AiMark, KINDS, part, RELATIONS, SOURCES, Thumb, useDraft, usePlaces} from '../parts.tsx';
+import {LiveClip, Loop} from '../picture.tsx';
 import {stage, useFilm, useStage, type Draft} from '../player.tsx';
 import {useCurrent, type Media} from '../project.tsx';
 import {FilmStrip} from '../timeline.tsx';
@@ -57,7 +58,7 @@ export function Material() {
     <ProjectFrame action={<NextAction />} strip={<FilmStrip {...{props, control, fonts}} full at={row.id} onPick={t.setScene} onDraft={setDraft} onCommit={commit} />}>
       <div className={css.edit}>
         <Map at={row.id} onPick={t.setScene} />
-        <section className={stage.stage} aria-label="미리보기">
+        <section data-sheet="" className={stage.stage} aria-label="미리보기">
           <div className={stage.bar}>
             <b>{at + 1}번 장면</b><span className={stage.quiet}>{clock(now.from / FPS)}, {(now.frames / FPS).toFixed(1)}초</span>{hover && <span className={cx(ui.tag, ui.tagAsk)}>비교 중</span>}{t.busy?.startsWith('pick-') && <><Spinner told /><span className={stage.quiet}>자료를 받는 중</span></>}<span className={ui.gap} />
             <IconButton icon="prev" label="이전 장면 ←" disabled={!before} onClick={() => open(at - 1)} /><IconButton icon="next" label="다음 장면 →" disabled={!after} onClick={() => open(at + 1)} />
@@ -92,9 +93,9 @@ function Map({at, onPick}: {at: string; onPick: (id: string) => void}) {
   const t = useCurrent(), {data} = t, many = data.view.board.length > 40, box = useRef<HTMLDivElement>(null);
   useEffect(() => { box.current?.querySelector('[aria-current=true]')?.scrollIntoView({block: 'nearest'}); }, [at]);
   return (
-    <aside className={cx(part.pane, part.left)}>
-      <div className={part.head} style={{paddingLeft: 8}}><Button size="small" icon="grid" onClick={() => t.go('scenes')}>전체 장면</Button><span className={ui.gap} /><span className={ui.s} style={{paddingRight: 8}}>확인 필요 {toCheck(data).length}</span></div>
-      <div ref={box} className={part.scroll} style={{padding: '10px 12px'}}>
+    <aside className={cx(part.pane, part.left, css.side)} data-sheet="">
+      <div className={css.all}><Button size="small" icon="grid" onClick={() => t.go('scenes')}>전체 장면</Button><span className={ui.s}>확인 필요 {toCheck(data).length}</span></div>
+      <div ref={box} className={part.scroll} style={{padding: '4px 12px 12px'}}>
         {groupsOf(data).map((g) => <section key={g.key}><h3 className={css.group}>{g.name}</h3><div className={cx(css.map, data.project.format === 'short' && css.tall, many && css.many)}>{g.rows.map(({row, at: n}) => {
           const {picked} = mediaOf(data, row);
           return <button key={row.id} type="button" className={row.why === null ? undefined : picked ? css.flag : css.bad} aria-current={row.id === at} aria-label={`${n + 1}번 장면${row.why === null ? '' : picked ? ', 확인 필요' : ', 자료 없음'}`} title={`${n + 1}번. ${row.text}`} onClick={() => onPick(row.id)}>{picked ? <Thumb of={picked} bare /> : <span className={css.none}><Icon name="search" /></span>}{row.why !== null && <i className={css.mark}><Icon name={picked ? 'flag' : 'warn'} /></i>}</button>;
@@ -146,8 +147,7 @@ function Card({choice: {m, relation}, n, p}: {choice: Choice; n?: number; p: Pic
   return (
     <div className={css.card}>
       <button type="button" role="radio" aria-checked={on} disabled={p.locked} title={m.title} onClick={() => p.pick(m)} onMouseEnter={() => { if (!on) p.setHover(m.id); }} onMouseLeave={() => p.setHover(null)}>
-        <span className={css.check}><Icon name="check" /></span>
-        <Thumb of={m} bare><span className={css.kind}><span className={cx(ui.tag, ui.tagDark)}><Icon name={KINDS[m.kind][1]} />{KINDS[m.kind][0]}</span></span></Thumb>
+        <span className={css.photo}><Thumb of={m} bare>{m.kind === 'clip' && m.file && <LiveClip src={`/api/media/${data.project.id}/asset/${m.id}`} />}<span className={css.kind}>{KINDS[m.kind][0]}</span></Thumb>{on && <Loop seed={p.at} />}</span>
         <span className={css.about}><b>{n && <kbd>{n}</kbd>}{m.title}</b><span>{m.ai ? <AiMark of={m} /> : m.source === 'mine' ? <span className={cx(ui.tag, part.mine)}>내 자료</span> : m.drawn ? <span className={cx(ui.tag, ui.tagGood)}>직접 제작</span> : relation ? <span className={cx(ui.tag, part[relation])}>{RELATIONS[relation]}</span> : <span className={ui.tag}>{SOURCES[m.source]}</span>}{ask && <span className={cx(ui.tag, ui.tagAsk)}>조건 확인</span>}</span><small>{m.ai ? m.ai.tool : `무료, ${m.credit || m.title}`}</small></span>
       </button>
       {!on && !ask && scene?.pick && p.seconds >= 1.6 && <button type="button" className={css.insert} title="장면 뒷부분에 이 화면을 잠깐 보여 줍니다" disabled={p.locked || inserted} onClick={() => p.pick(m, Math.round(Math.min(p.seconds - 0.8, Math.max(0.8, p.seconds * 0.6)) * 10) / 10)}><Icon name={inserted ? 'check' : 'plus'} />{inserted ? '넣음' : '잠깐 넣기'}</button>}

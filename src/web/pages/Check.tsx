@@ -21,7 +21,7 @@ export function Check() {
     <ProjectFrame action={done ? <Button look="primary" onClick={() => t.go('scenes')}>찾은 장면 보기</Button> : <Button look="primary" icon="search" disabled={t.running !== null || !ids.length} onClick={t.search}>{view.board.some((b) => b.searched) && !view.asked ? '바뀔 장면 보기' : '자료 검색'}</Button>}>
       <div className={css.two}>
         <div className={part.work}>
-          <div className={css.heading}><h1>이 내용으로 검색합니다</h1><p className={ui.m}>왼쪽은 작성한 요청, 오른쪽은 실제로 검색할 내용입니다. 의도와 다르면 수정해 주세요.</p></div>
+          <div className={css.heading}><h2 className={part.title}>이 내용으로 검색합니다</h2><p className={ui.m}>왼쪽은 작성한 요청, 오른쪽은 실제로 검색할 내용입니다. 의도와 다르면 수정해 주세요.</p></div>
           {row({scope: 'video', target: null}, '영상 전체', '장면마다 어울리는 자료를 종류에 상관없이 찾습니다.', undefined, true)}
           {script.sections.map((s) => row({scope: 'section', target: s.id}, s.name, showsOf(s.id) || `${s.name} 구간의 대사에 맞는 자료`))}
           {apart.length > 0 && <div className={css.apart}><h2>따로 확인할 장면 {apart.length}개</h2><span className={ui.s}>요청을 적었거나 맞는 자료가 적은 장면입니다. 나머지 {view.board.length - apart.length}개는 구간의 내용을 따릅니다</span></div>}

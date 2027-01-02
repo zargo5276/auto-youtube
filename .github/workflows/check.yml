@@ -1,0 +1,32 @@
+# 올린 코드를 볼 때마다 형과 시험을 확인한다. 브라우저, 음성 모델, API 키, 로그인 없이 되는 것만 돌린다. 비밀 값은 하나도 쓰지 않는다.
+name: check
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+# 읽기만 한다. 저장소에 쓰거나 글을 남기지 못한다
+permissions:
+  contents: read
+concurrency:
+  group: check-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  check:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      # 태그는 나중에 다른 것을 가리킬 수 있어 커밋 번호로 적는다
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 26
+          cache: npm
+      - run: npm ci --ignore-scripts
+      - run: npm run typecheck
+      # 서버의 시험이 화면의 글을 읽는다
+      - run: npx vite build --logLevel warn
+      - run: npm run test:ci
+      - run: npm audit --audit-level=high

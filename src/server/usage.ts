@@ -28,6 +28,9 @@ function readAll(): UsageLine[] {
   return [...all.values()].filter((l) => l.ref === undefined || l.count > 0);
 }
 
+/** 완성한 영상. 영상을 지워도 남는다 */
+export const filmsMade = () => readAll().flatMap((l) => (l.tool === 'film' && l.ok ? [{project: l.project, at: l.at}] : []));
+
 /** 오늘 이 도구로 한 횟수. 하루는 서버의 시각으로 자정부터다 */
 export const countToday = (tool: UsageLine['tool']) => { const from = new Date().setHours(0, 0, 0, 0); return readAll().filter((l) => l.tool === tool && Date.parse(l.at) >= from).reduce((n, l) => n + l.count, 0); };
 

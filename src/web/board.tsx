@@ -3,6 +3,8 @@ import css from './frame.module.css';
 import {part} from './parts.tsx';
 import {useCurrent, type SceneChange, type Tools} from './project.tsx';
 import {act, server} from './api.ts';
+import {canDraw, takeOver} from './draw.ts';
+import {DRAWS} from './site.ts';
 import {Button, toast, ui} from './ui.tsx';
 
 /** 자료 단계의 화면들이 함께 쓰는 장면의 차례 */
@@ -69,7 +71,10 @@ export async function readAgain(t: Tools, lines: string[]) {
 export const openScene = (t: Tools, id: string) => { t.setScene(id); t.go('material'); };
 export async function makeFilm(t: Tools) {
   const {asks} = t.data.state;
+  if (DRAWS && !(await canDraw())) return;
   if (!(await t.run('render'))) return;
+  // 시작한 뒤에 맡는다. 거절된 창이 나중에 다른 창의 그리기를 가져가지 않게 한다
+  if (DRAWS) takeOver();
   t.go('done');
   if (asks) toast(`검색하지 않은 요청 ${asks}개는 이번 영상에 들어가지 않습니다`);
 }

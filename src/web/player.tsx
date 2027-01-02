@@ -89,7 +89,7 @@ export function useStage(props: FilmProps, first = 0, idle = false) {
   };
   /** over는 화면 위에 겹쳐 놓을 것이다 */
   const stageWith = (over?: ReactNode) => (
-    <Fit tall={props.orientation === 'portrait'}>{fonts && !idle && <Player ref={ref} {...film} {...sizeOf(props.orientation)} inputProps={props} durationInFrames={Math.max(1, props.timeline.frames)} initialFrame={Math.max(0, Math.min(last, start.current))} playbackRate={rate} acknowledgeRemotionLicense style={{width: '100%', height: '100%'}} />}{over}</Fit>
+    <Fit tall={props.orientation === 'portrait'}>{fonts && !idle && <div aria-hidden="true" style={{display: 'contents'}}><Player ref={ref} {...film} {...sizeOf(props.orientation)} inputProps={props} durationInFrames={Math.max(1, props.timeline.frames)} initialFrame={Math.max(0, Math.min(last, start.current))} playbackRate={rate} acknowledgeRemotionLicense style={{width: '100%', height: '100%'}} /></div>}{over}</Fit>
   );
   return {control, stage: stageWith(), stageWith, rate, setRate, fonts};
 }
@@ -119,6 +119,6 @@ export function useVideo(ref: RefObject<HTMLVideoElement | null>, src: string | 
 }
 
 /** 남은 자리에 영상의 비율대로 가장 크게 놓는다 */
-export const Fit = ({tall, children}: {tall: boolean; children: ReactNode}) => <div className={css.fit}><div data-film className={tall ? css.portrait : undefined}>{children}</div></div>;
+export const Fit = ({tall, children}: {tall: boolean; children: ReactNode}) => <div className={css.fit}><div data-film role="group" aria-label="영상 화면" className={tall ? css.portrait : undefined}>{children}</div></div>;
 export const nextRate = (rate: number) => (rate === 1 ? 1.5 : rate === 1.5 ? 2 : 1);
 export {css as stage};

@@ -1,3 +1,6 @@
 # 리눅스 상자에서 도는 것은 줄 끝이 LF여야 한다
 *.sh text eol=lf
 Dockerfile text eol=lf
+# 지문을 기록해 두고 견주는 파일이다. PC마다 줄 끝이 달라지면 바뀐 파일로 본다. 예시 그림은 만든 그대로 둔다
+samples/space-sandwich/assets/*.svg -text
+*.json text eol=lf

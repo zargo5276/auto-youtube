@@ -27,8 +27,8 @@ export function Voices() {
   const v = data.voices.find((x) => x.id === picked) ?? data.voices[0], add = <Button look="primary" icon="mic" onClick={() => setAdding(true)}>내 목소리 추가</Button>;
   return (
     <HomeFrame title="목소리" action={data.voices.length > 0 && add}>
-      <div className={v ? css.page : undefined}>
-        <div className={v && part.work} style={v ? undefined : {background: 'var(--work)', minHeight: '100%'}}><div className={css.list}>
+      <div className={css.page}>
+        <div className={part.work}><div className={css.list}>
           {data.broken.length > 0 && <div style={{marginBottom: 16}}><Notice tone="bad" icon="warn" title={`읽지 못한 목소리가 ${data.broken.length}개 있습니다`}>data\voices 폴더의 {data.broken.join(', ')}에 있는 voice.json이 없거나 깨졌습니다. 녹음 파일은 그대로 두었습니다.</Notice></div>}
           {v ? <>
             <h2>내 목소리</h2>
@@ -46,7 +46,7 @@ export function Voices() {
           <p className={ui.s}>{HERE}에서 읽어 비용이 없습니다. 영상마다 더빙에서 고릅니다.</p>
           {VOICES.map((x) => <div key={x.id} className={css.row}><Listen src={`/api/voices/${x.id}`} label={x.name} /><span><b>{x.name}</b><small>{x.about}</small></span></div>)}
         </div></div>
-        {v && <Detail key={v.id} voice={v} />}
+        {v ? <Detail key={v.id} voice={v} /> : <How />}
       </div>
     </HomeFrame>
   );
@@ -55,6 +55,24 @@ function stateText({here, clones, measured, script}: Mine) {
   if (!here) return clones.every((c) => c.state === 'lost') ? '회사에서 찾지 못함' : '회사에 남아 있음';
   const on = clones.filter((c) => c.state === 'ready').map((c) => NAME[c.maker]);
   return on.length ? `${on.join(', ')}에서 사용 가능` : clones.length ? '상태 확인 필요' : worst(checksOf({measured, script})) === 'bad' ? '다시 녹음 필요' : '목소리 만들기 전';
+}
+
+/** 아직 내 목소리가 없을 때. 무엇을 하게 되는지와 읽을 대본의 첫 문단을 미리 보인다 */
+function How() {
+  return (
+    <aside className={cx(part.pane, part.right)} aria-label="내 목소리를 만드는 순서">
+      <div className={part.head}><h2>만드는 순서</h2></div>
+      <div className={part.scroll}>
+        <ol className={css.how}>
+          <li><b>대본을 읽어 녹음합니다</b><span>{Object.values(SCRIPTS).map((s) => s.name).join('이나 ')}을 고릅니다. 가지고 있는 녹음 파일도 됩니다.</span></li>
+          <li><b>녹음을 검사합니다</b><span>길이, 음량, 잡음을 확인하고 고칠 것을 알려 드립니다.</span></li>
+          <li><b>목소리를 만들 회사를 고릅니다</b><span>{SPEAKERS.map((m) => NAME[m]).join(', ')} 가운데 하나만 있어도 됩니다. 그 회사의 API 키가 필요합니다.</span></li>
+          <li><b>한 문장을 들어 보고 씁니다</b><span>영상의 더빙에서 내 목소리를 고릅니다.</span></li>
+        </ol>
+        <div className={part.box}><h3>{SCRIPTS.one.name}의 첫 문단</h3><p className={css.read}>{SCRIPTS.one.paragraphs[0]}</p></div>
+      </div>
+    </aside>
+  );
 }
 
 /* ───────── 목소리 하나 ───────── */

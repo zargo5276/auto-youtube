@@ -158,6 +158,8 @@ test('숨은 브라우저가 두 번 멈추면 예비 방식으로 끝까지 만
   const {film, job} = await render();
   assert.equal(job.state, 'done', JSON.stringify(job.error));
   assert.deepEqual([film.way, film.problems], ['backup', []]);
+  const told = async (file: string) => JSON.parse((await ff('ffprobe', ['-v', 'error', '-show_entries', 'format_tags=comment', '-of', 'json', file])).stdout).format.tags?.comment as string;
+  assert.match(await told(path.join(folder(), 'film.mp4')), /^AI로 만든 음성이 들어 있습니다\. 영상 작업실에서 만듦\./, '예비 방식도 파일에 AI 표시를 넣는다');
   assert.match(film.why, /^1번째 구간: /);
   assert.ok(job.log.some((l: any) => l.text.includes('예비 방식')));
   for (let at = 0.5; at < film.seconds; at += film.seconds / 8) {

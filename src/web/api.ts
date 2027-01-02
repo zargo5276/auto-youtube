@@ -10,16 +10,17 @@ import type {Quote} from '../server/quote.ts';
 import {askPay} from './pay.tsx';
 import {EXAMPLE_ID} from '../example/id.ts';
 import {askSigned, isSigned, isStillMe, setSigned, SITE, useSigned} from './site.ts';
-import {toast} from './ui.tsx';
+import {alarm} from './ui.tsx';
 
 /** 서버의 오류. 무슨 일인지(message)와 다음에 할 일(next)이 들어 있다 */
 export class ApiError extends Error {
   code: string;
   next: string;
-  constructor({code, message, next}: {code: string; message: string; next: string}) {
+  constructor({code, message, next, id}: {code: string; message: string; next: string; /** 서버의 기록과 같은 번호. 문의할 때 알려 준다 */ id?: string}) {
     super(message);
     this.code = code;
-    this.next = next;
+    // 오류를 보이는 모든 자리가 next를 함께 적으므로 번호도 여기에 붙인다
+    this.next = SITE && id ? `${next} (문의 번호 ${id})` : next;
   }
 }
 const OFFLINE = SITE ? {code: 'offline', message: '서버에 연결하지 못했습니다', next: '인터넷 연결을 확인하고 잠시 뒤 다시 시도해 주세요.'} : {code: 'offline', message: '작업실이 꺼져 있습니다', next: '바탕의 검은 창이 닫혔다면 시작.cmd를 다시 실행해 주세요.'};
@@ -33,7 +34,7 @@ const get = async (input: RequestInfo | URL, init?: RequestInit): Promise<Respon
   // 다른 탭에서 다른 사람으로 로그인했다. 이 답은 그 사람의 것이라 화면에 넣지 않는다
   if (SITE && !isStillMe(res.headers.get('x-who'))) return new Promise(() => {});
   if (res.ok) return res;
-  const body = (await res.json().catch(() => null)) as {error?: typeof OFFLINE & {quote?: Quote}} | null, quote = body?.error?.quote;
+  const body = (await res.json().catch(() => null)) as {error?: typeof OFFLINE & {id?: string; quote?: Quote}} | null, quote = body?.error?.quote;
   // 돈이 나가는 요청은 금액을 보여 주고, 확인하면 같은 요청을 그 번호와 함께 다시 보낸다. 누르는 곳마다 따로 만들지 않아 빠지는 곳이 없다
   if (res.status === 402 && quote) {
     if (!(await askPay(quote))) throw new ApiError({code: 'canceled', message: '취소했습니다', next: '시작하지 않았고 요금은 나가지 않았습니다.'});
@@ -42,6 +43,8 @@ const get = async (input: RequestInfo | URL, init?: RequestInit): Promise<Respon
     return get(input, {...init, headers});
   }
   if (body?.error?.code === 'signed_out') setSigned(false);
+  // 쓰는 동안 약관이 바뀌었다. 로그인을 다시 읽으면 확인 화면이 위에 덮인다 (login.tsx)
+  if (body?.error?.code === 'confirm_first') void askSigned();
   throw new ApiError(body?.error ?? OFFLINE);
 };
 export const server = hc<Api>('/api', {headers: {'x-app': '1'}, fetch: get});
@@ -53,7 +56,7 @@ export const client = new QueryClient({defaultOptions: {queries: {retry: false}}
 export const sorry = (e: unknown) => {
   if (!(e instanceof ApiError)) throw e;
   // 로그인 화면이 이미 덮었다. 같은 말을 위에 또 띄우지 않는다
-  if (e.code !== 'signed_out') toast(`${e.message}. ${e.next}`);
+  if (e.code !== 'signed_out') alarm(`${e.message}. ${e.next}`);
   return e.code;
 };
 /** 버튼이 시키는 일. 실패하면 까닭과 다음에 할 일을 알린다. onFail을 주면 알리지 않고 그쪽에 맡긴다 */
@@ -80,6 +83,12 @@ export const useTemplates = () => useQuery({queryKey: ['templates'], queryFn: ()
 export const useUsage = (month: string | undefined) => useQuery({queryKey: ['usage', month], queryFn: () => read(server.usage.$get({query: {month}})), placeholderData: (old) => old, enabled: useSigned()});
 export const usePlan = () => useQuery({queryKey: ['plan'], queryFn: () => read(server.plan.$get()).then((r) => r.plan), enabled: useSigned()});
 
+/** 저절로 지워지는 때와 남은 날. 지우지 않는 것은 null이다. 서버가 아직 주지 않는 이름이라 형을 여기에 적는다. 합친 뒤에는 서버의 형을 쓴다 */
+export type Left = {until: string; days_left: number} | null;
+export const filmLeft = (x: object): Left => (x as {film_left?: Left}).film_left ?? null;
+/** 완성 파일의 AI 표시. text는 올리는 사람에게 보이는 글이다 */
+export const aiNotice = (x: object) => (x as {ai_notice?: {marked: boolean; scenes: number[]; text: string} | null}).ai_notice ?? null;
+
 /** 답으로 받은 새 내용을 화면에 넣는다. 그 전에 떠난 읽기 요청의 옛 답이 덮지 않게 먼저 거둔다 */
 export async function setProject(p: string, change: (old: ProjectData) => ProjectData) {
   await client.cancelQueries({queryKey: ['project', p]});
@@ -93,7 +102,7 @@ export async function upload(p: string, file: File, allowed: boolean, credit = '
     return ((await res.json()) as {id: string}).id;
   } catch (e) {
     if (!(e instanceof ApiError)) throw e;
-    toast(`${file.name}: ${e.message}. ${e.next}`);
+    alarm(`${file.name}: ${e.message}. ${e.next}`);
   }
 }
 
@@ -143,6 +152,12 @@ export const useOnline = () => useSyncExternalStore(watch, () => online);
 /** 서버와 이어진 횟수. 늘면 저장하지 못한 글을 다시 보낼 때다 */
 export const useJoined = () => useSyncExternalStore(watch, () => joined);
 
+/** 서버가 지금 하는 내 일. 어느 영상의 화면에 있든 안다 */
+let doing: News['job'] = null;
+export const nowDoing = () => doing;
+export const watchDoing = watch;
+export const useDoing = () => useSyncExternalStore(watch, nowDoing);
+
 /** 탭마다 연결 하나. 바뀌었다는 알림이 오면 그 자료를 다시 받는다 */
 export function connect() {
   let events = new EventSource('/api/events'), lost = 0;
@@ -164,7 +179,8 @@ export function connect() {
       if (SITE) void askSigned().then(again); else again();
     };
     events.onmessage = ({data}: MessageEvent<string>) => {
-      const {changed} = JSON.parse(data) as News;
+      const {job, changed} = JSON.parse(data) as News;
+      if (JSON.stringify(job) !== JSON.stringify(doing)) { doing = job; tellAll(); }
       if (!changed.length) return;
       for (const p of changed) void client.invalidateQueries({queryKey: ['project', p]});
       for (const key of ['home', 'usage', 'settings', 'templates']) void client.invalidateQueries({queryKey: [key]});

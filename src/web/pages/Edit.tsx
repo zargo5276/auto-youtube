@@ -62,13 +62,12 @@ export function Edit() {
   return (
     <ProjectFrame action={<NextAction />} strip={<FilmStrip {...{props, control, fonts}} full sound={(scene) => { setMenu('sound'); setTrying(null); const n = board.findIndex((b) => b.id === scene); if (n >= 0) open(n); setOne(n >= 0); }} still={comparing} at={row.id} onPick={(id) => open(board.findIndex((b) => b.id === id))} onDraft={(d) => setPeek(d && {scenes: [d]})} onCommit={(d) => void ('insert' in d ? t.editScenes([d]).then(() => setPeek(null)) : e.setScenes([d]))} />}>
       <div className={css.edit}>
-        <nav className={cx(part.pane, part.left)} aria-label="편집 메뉴">
-          <div className={part.head}><h2>편집</h2></div>
+        <nav className={cx(part.pane, part.left, css.side)} data-sheet="" aria-label="편집 메뉴">
           <div className={css.menu} style={{'--at': MENU.findIndex((m) => m.id === menu)} as CSSProperties}>{MENU.map((m) => <button key={m.id} type="button" aria-current={menu === m.id ? 'page' : undefined} onClick={() => { setMenu(m.id); setTrying(null); }}><Icon name={m.icon} /><span><b>{m.name}</b><small>{about[m.id]}</small></span></button>)}</div>
           <div className={css.own}>{own ? <><b>장면마다 따로 정한 것</b><p className={ui.s}>{own}개 장면. 타임라인에 연필로 표시됩니다.</p></> : <b>모든 장면이 같은 모양입니다</b>}<Unsearched className={css.asks} /></div>
         </nav>
         {comparing ? <Compare ask={ask} e={e} /> : (
-          <section className={stage.stage} aria-label="미리보기">
+          <section data-sheet="" className={stage.stage} aria-label="미리보기">
             <div className={stage.bar}><b>{at + 1}번 장면</b><span className={stage.quiet}>{group?.name}</span>{trying && <span className={cx(ui.tag, ui.tagAsk)}>“{trying.name}” 비교 중</span>}<span className={ui.gap} /><IconButton icon="prev" label="이전 장면 ←" disabled={!at} onClick={() => open(at - 1)} /><IconButton icon="next" label="다음 장면 →" disabled={at === board.length - 1} onClick={() => open(at + 1)} /><Segmented label="화면 방향" value={side} options={ORIENTATIONS} onChange={setSide} /></div>
             {stageWith(fonts && <>{guide && <Area {...{props}} />}{!plain && !trying && <Handle {...{e, props}} onStart={() => setMenu('caption')} />}</>)}
             <div className={css.tools}><Button size="small" icon="play" onClick={() => control.play(0, data.view.total)}>처음부터 보기</Button><Button size="small" icon="swap" aria-pressed={plain} {...hold}>누르고 있으면 템플릿 모양</Button><span className={ui.gap} /><label><span>{side === 'portrait' ? '쇼츠에서 가려지는 영역' : '자막이 놓이는 범위'}</span><input type="checkbox" role="switch" className={part.switch} checked={guide} onChange={(x) => setGuide(x.target.checked)} /></label></div>

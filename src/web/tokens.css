@@ -1,60 +1,88 @@
-/* 색, 글꼴, 바탕. 색 번호는 이 파일에만 적는다 */
+/* 색, 글꼴, 바탕. 색 번호는 이 파일에만 적는다.
+   흰 종이는 글과 정하는 곳, 검은 인화지는 그림이 있는 곳이다. 면이 바뀌면 같은 이름의 색이 함께 바뀐다:
+   검은 면에는 data-sheet, 그 안의 흰 종이와 창에는 data-paper를 적는다. 노란색은 표시에만 쓴다(형광 칠, 그림 위의 선) */
 @font-face{font-family:Pretendard;font-weight:400;src:url(../video/fonts/Pretendard-Regular.woff2) format("woff2")}
 @font-face{font-family:Pretendard;font-weight:600;src:url(../video/fonts/Pretendard-SemiBold.woff2) format("woff2")}
 @font-face{font-family:Pretendard;font-weight:700;src:url(../video/fonts/Pretendard-Bold.woff2) format("woff2")}
 /* 로그인 전 화면의 글자만 담은 작은 글꼴 */
 @font-face{font-family:"Studio First";font-weight:400;font-display:swap;src:url(./fonts/first-Regular.woff2) format("woff2")}
 @font-face{font-family:"Studio First";font-weight:600;font-display:swap;src:url(./fonts/first-SemiBold.woff2) format("woff2")}
-@font-face{font-family:"Studio First";font-weight:700;font-display:swap;src:url(./fonts/first-Bold.woff2) format("woff2")}
+@font-face{font-family:"Studio First Display";font-weight:700;font-display:swap;src:url(./fonts/first-Display.woff2) format("woff2")}
+/* 위의 글꼴을 받는 동안 대신 그리는 글자. 폭을 맞춰, 받은 뒤에 줄이 다시 나뉘며 화면이 밀리지 않게 한다 */
+@font-face{font-family:"Studio Wait";font-weight:400;src:local("Malgun Gothic");size-adjust:86.5%}
+@font-face{font-family:"Studio Wait";font-weight:600 700;src:local("Malgun Gothic Bold"),local("MalgunGothicBold"),local("Malgun Gothic");size-adjust:87.5%}
 @font-face{font-family:"Gowun Batang";font-weight:700;src:url(../video/fonts/GowunBatang-Bold.woff2) format("woff2")}
 @font-face{font-family:"Gowun Dodum";font-weight:400;src:url(../video/fonts/GowunDodum-Regular.woff2) format("woff2")}
 
-:root{
-  /* 바탕 네 가지가 구역의 뜻이다. 이동: nav, 읽고 쓰기: work, 고르고 정하기: pane, 그림: stage */
-  --nav:#ECEEF1; --work:#FFF; --pane:#F6F7F8; --board:#DEE1E6; --stage:#15171B; --stage2:#24272E; --screen:#23272E;
+:root,[data-paper]{
+  /* 면 */
+  --nav:#F2F2F0; --work:#FFF; --pane:#FFF; --pane2:#F2F2F0;
   /* 글자 */
-  --ink:#1A1D21; --sub:#565C66; --quiet:#3C424B; --hint:#686E78; --off:#6A707A; --on-dark:#FFF; --on-dark-sub:#B4BBC7;
+  --ink:#141414; --sub:#5B5B58; --quiet:#3A3A38; --hint:#6E6E6A; --off:#73736F;
   /* 선 */
-  --line:#D2D6DC; --edge:#868D98; --edge-soft:#B9BFC8; --strong:#59606B; --step:#868D98; --slot:#A2A9B4;
-  /* 뜻이 있는 색 */
-  --pri:#0D665B; --prih:#0A5249; --prid:#073D36; --soft:#DCEDEA; --glow:rgba(13,102,91,.18);
-  --asks:#FFF2D2; --asks-ink:#4C3200; --bad:#B3261E; --bads:#FBE8E6; --bads-ink:#6E140E; --link-dark:#7FDCCD;
-  /* 누르는 것 */
-  --hov:rgba(26,29,33,.07); --press:#D3D7DD; --nav-on:#D5DAE0; --btn-hov:#F0F2F4; --btn-press:#E3E6EA; --off-bg:#E9EBEE; --off-line:#DADDE2;
-  --seg:#E4E7EB; --seg-ink:#3F454E; --seg-hov:rgba(255,255,255,.45); --note:#E9ECF0; --meter:#EDEFF2; --play:#2A2E35; --play-off:#C3C8D0; --badge:rgba(15,17,20,.82); 
-  --toast-hov:#363B44; --backdrop:rgba(15,17,21,.5); --added:#CFE9E4; --band:rgba(16,19,28,.72); --covered:rgba(200,50,58,.3); --shade:rgba(10,12,16,.4); --lift:rgba(0,0,0,.18); --scroll:#B4BAC4; --caption-line:#000;
-  /* 확인 표시의 선과 바탕. 벽에서 4.00, 타임라인에서 4.51, 흰 아이콘과 5.24 */ --ask-line:#946200; --ask:#E5A71F; --ask-ink:#231700; --warn-line:#C98F12; --warn-ink:#5E3C00; --warn-hov:#FFE7AE; --mark:#FFE29A; --mark-bad:#F7C6C1;
-  /* 어두운 구역(그림) 안의 버튼과 선 */
-  --dark-btn:#30343D; --dark-edge:#565D6A; --dark-hov:#3F4550; --dark-off:#646B77; --dark-line:#444B57; --dark-cell:#3A3F49; --dark-cap:#2A2E36; --head:#C8323A; --wave:#7C8490; --inner:#F4D35E;
+  --line:#D9D9D5; --edge:#8A8A86; --edge-soft:#8A8A86; --strong:#5B5B58; --step:#8A8A86; --slot:#A8A8A4; --sec-line:#8A8A86;
+  /* 누르는 것. pri는 그 면에서 가장 진한 것이다: 종이에서 검정, 인화지에서 흰색 */
+  --pri:#141414; --prih:#3A3A38; --prid:#5B5B58; --on-pri:#FFF; --link:#141414; --soft:#F2F2F0;
+  --btn:#F2F2F0; --btn-hov:#E4E4E0; --btn-press:#D9D9D5; --hov:rgba(20,20,20,.07); --press:#D9D9D5; --row-hov:#F7F7F5; --nav-on:#E4E4E0;
+  --off-bg:#F2F2F0; --off-line:#E4E4E0; --seg:#F2F2F0; --seg-ink:#5B5B58; --seg-hov:rgba(20,20,20,.05); --seg-on:#FFF; --seg-on-ink:#141414;
+  /* 사람이 볼 것과 잘못된 것 */
+  --ask:#B93815; --ask-ink:#FFF; --asks:#FBE9E3; --asks-ink:#8F2A0E; --ask-hov:#F6D8CD; --bad:#B3261E; --bads:#FBE8E6; --bads-ink:#6E140E;
+  /* 채우는 면 */
+  --note:#F2F2F0; --meter:#E4E4E0; --meter-off:#D9D9D5; --bone:#E4E4E0; --bone2:#D9D9D5; --planned:#F2F2F0; --planned-line:#8A8A86; --planned-ink:#5B5B58; --fill:#141414; --scroll:#B9B9B4; --track:#BDBDB8; --cell:#E4E4E0; --wave:#8A8A86;
+}
+[data-sheet]{
+  --nav:#141414; --work:#141414; --pane:#1E1E1E; --pane2:#1E1E1E;
+  --ink:#FFF; --sub:#A8A8A4; --quiet:#D9D9D5; --hint:#A8A8A4; --off:#8F8F8B;
+  --line:#3A3A38; --edge:#777774; --edge-soft:#5B5B58; --strong:#A8A8A4; --step:#777774; --slot:#777774; --sec-line:#777774;
+  --pri:#FFF; --prih:#DCDCD8; --prid:#BDBDB8; --on-pri:#141414; --link:#FFF; --soft:#2B2B2A;
+  --btn:#2B2B2A; --btn-hov:#40403E; --btn-press:#50504D; --hov:rgba(255,255,255,.12); --press:#40403E; --row-hov:#1E1E1E; --nav-on:#2B2B2A;
+  --off-bg:#232322; --off-line:#232322; --seg:#2B2B2A; --seg-ink:#C4C4C0; --seg-hov:rgba(255,255,255,.08); --seg-on:#FFF; --seg-on-ink:#141414;
+  --ask:#FF8A5C; --ask-ink:#141414; --asks:#3B211A; --asks-ink:#FFB597; --ask-hov:#50291E; --bad:#FF8F84; --bads:#401C19; --bads-ink:#FFC9C3;
+  --note:#2B2B2A; --meter:#40403E; --meter-off:#40403E; --bone:#2B2B2A; --bone2:#232322; --planned:#1E1E1E; --planned-line:#777774; --planned-ink:#C4C4C0; --fill:#FFF; --scroll:#5B5B58; --track:#5B5B58; --cell:#2B2B2A; --wave:#A8A8A4;
+  color:var(--ink);background:var(--work)
+}
+[data-paper]{color:var(--ink);background:var(--work)}
+:root{
+  /* 면이 바뀌어도 그대로인 것: 표시하는 색, 그림 위에 얹는 것, 영상의 바탕 */
+  --mark:#FFD230; --mark-ink:#141414; --mark-bad:#F7C6C1; --sheet:#141414; --sheet2:#1E1E1E; --screen:#2B2B2A; --black:#000;
+  --on-dark:#FFF; --on-dark-sub:#C4C4C0; --badge:rgba(0,0,0,.72); --band:rgba(16,19,28,.72); --covered:rgba(200,50,58,.3); --inner:#F4D35E; --flag:#FF8A5C;
+  --backdrop:rgba(0,0,0,.6); --shade:rgba(0,0,0,.4); --lift:rgba(0,0,0,.12); --rim:rgba(0,0,0,.6); --tile:#666C77; --round:rgba(255,255,255,.94);
   /* Google이 정한 로그인 버튼의 색 */
   --google:#FFF; --google-line:#747775; --google-ink:#1F1F1F; --google-hov:#F8F9FA;
-  /* 자료의 종류 */
-  --real:#D5E3F3; --real-ink:#143E6B; --ref:#FBE3CF; --ref-ink:#6B3200; --ai-note:#EDF0F3; --ai-ink:#46505C;
-  /* 칸과 줄 */
-  --tile:#666C77; --planned:#F1F3F5; --planned-line:#98A0AC; --planned-ink:#454C56; --bone:#DDE1E6; --bone2:#CDD2D9; --meter-off:#CFD4DB; --paper-line:#C6CBD3; --row-hov:#E9ECF0; --clip-on:#B9DAD4; --me:#DDE3EA; --step-done:#4A505A; --sec-line:#7C8490; --round:rgba(255,255,255,.92); --paper:rgba(20,24,30,.1);
+  /* 글꼴. 로그인 전 화면은 작은 글꼴로 바꿔 쓴다 */
+  --text:Pretendard,"Malgun Gothic",sans-serif; --disp:"Studio Display",Pretendard,"Malgun Gothic",sans-serif;
   /* 아래 타임라인의 높이. 화면이 재서 넣고(frame.tsx), 알림이 그 위에 뜬다 */
   --strip:0px;
-  /* 움직임 */
-  /* 나타날 때, 사라질 때, 자리를 옮길 때. 길이는 반응, 창과 선택, 화면 이동이다 */
-  --in:cubic-bezier(0,0,.38,.9); --out:cubic-bezier(.2,0,1,.9); --mv:cubic-bezier(.2,0,.38,.9); --t1:.1s; --t2:.2s; --t3:.32s;
+  /* 움직임은 셋이다: 선이 그어진다, 훑는다, 밝아진다. 나타날 때, 사라질 때, 자리를 옮길 때. 길이는 반응, 창과 선택, 화면 이동, 색연필 */
+  --in:cubic-bezier(0,0,.38,.9); --out:cubic-bezier(.2,0,1,.9); --mv:cubic-bezier(.2,0,.38,.9); --t1:.1s; --t2:.2s; --t3:.32s; --draw:.42s;
 }
 
 *{box-sizing:border-box;margin:0}
 html,body,#root{height:100%;overflow:hidden}
-body{font:400 14px/1.5 Pretendard,"Malgun Gothic",sans-serif;color:var(--ink);background:var(--nav);word-break:keep-all;overflow-wrap:break-word;font-variant-numeric:tabular-nums}
+/* 숫자 폭을 여기서 맞추지(tabular-nums) 않는다. 미리보기가 물려받아 완성 영상과 글자 폭이 달라진다. 시각처럼 필요한 곳에만 적는다 */
+body{font-family:var(--text);font-size:15px;line-height:1.55;font-weight:400;color:var(--ink);background:var(--work);word-break:keep-all;overflow-wrap:break-word}
 button,input,textarea,select{font:inherit;color:inherit}
 button{cursor:pointer}
-b,h1,h2,h3{font-weight:600}
-h1{font-size:22px;line-height:1.35;font-weight:700}
-h2{font-size:16px;line-height:1.4}
-h3{font-size:14px}
-a{color:var(--prih)}
+b{font-weight:600}
+h1,h2,h3{font-family:var(--disp);font-weight:700;letter-spacing:-.01em;text-wrap:balance}
+h1{font-size:32px;line-height:1.25}
+h2{font-size:18px;line-height:1.35}
+h3{font-size:15px;line-height:1.45}
+a{color:var(--link);text-underline-offset:4px;text-decoration-thickness:1px}
+a:hover{text-decoration-thickness:2px}
 img,video{display:block}
-code{font:13px Consolas,monospace;background:var(--meter);padding:1px 5px;border-radius:3px}
-kbd{font:600 12px/18px Pretendard;border:1px solid currentColor;border-radius:3px;padding:0 5px;opacity:.75}
-summary{cursor:pointer}
+code{font:13px Consolas,monospace;background:var(--note);padding:1px 5px;border-radius:3px}
+kbd{font:600 12px/18px var(--text);border:1px solid currentColor;border-radius:3px;padding:0 5px;opacity:.75}
+summary{cursor:pointer;min-height:24px}
 summary::marker{color:var(--sub)}
+input[type=range]{appearance:none;height:24px;background:none;cursor:pointer;margin:0}
+input[type=range]::-webkit-slider-runnable-track{height:4px;border-radius:2px;background:var(--track)}
+input[type=range]::-moz-range-track{height:4px;border-radius:2px;background:var(--track)}
+input[type=range]::-webkit-slider-thumb{appearance:none;width:18px;height:18px;margin-top:-7px;border-radius:50%;background:var(--pri)}
+input[type=range]::-moz-range-thumb{width:18px;height:18px;border:0;border-radius:50%;background:var(--pri)}
 :focus-visible{outline:2px solid var(--pri);outline-offset:2px;border-radius:3px}
+/* 옮긴 화면의 제목은 읽어 주려고 초점을 받지만, 누르는 것이 아니어서 테두리를 그리지 않는다 */
+h1[tabindex]:focus-visible{outline:0}
 ::-webkit-scrollbar{width:10px;height:10px}
 ::-webkit-scrollbar-thumb{background:var(--scroll);border-radius:6px;border:2px solid transparent;background-clip:padding-box}
 ::-webkit-scrollbar-thumb:hover{background-color:var(--edge)}
@@ -64,9 +92,9 @@ summary::marker{color:var(--sub)}
 ::view-transition-group(*){animation-duration:var(--t3);animation-timing-function:var(--mv)}
 ::view-transition-old(*),::view-transition-new(*),::view-transition-group(root){animation-duration:var(--t2)}
 /* 누른 그림이 큰 그림으로 이어진다 */
-::view-transition-group(film){z-index:3}
-::view-transition-old(film),::view-transition-new(film){width:100%;height:100%;object-fit:cover}
+::view-transition-group(film){z-index:3;animation-duration:.38s;animation-timing-function:cubic-bezier(.2,0,.1,1)}
+::view-transition-old(film),::view-transition-new(film){width:100%;height:100%;object-fit:cover;overflow:clip}
 /* 카드가 먼저 사라지고 나머지가 그 자리를 채운다 */
 ::view-transition-group(*.card){animation-duration:var(--t2);animation-delay:.15s}
 ::view-transition-old(*.card),::view-transition-new(*.card){animation-duration:.15s}
-@media(prefers-reduced-motion:reduce){*,::before,::after,::view-transition-group(*),::view-transition-old(*),::view-transition-new(*){animation:none!important;transition:none!important}}
+@media(prefers-reduced-motion:reduce){*,::before,::after,::view-transition-group(*),::view-transition-old(*),::view-transition-new(*){animation:none!important;transition:none!important;scroll-behavior:auto!important}}

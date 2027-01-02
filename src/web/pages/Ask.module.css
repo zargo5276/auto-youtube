@@ -1,12 +1,12 @@
 .ask{display:grid;grid-template-columns:400px minmax(0,1fr)}
 .two{display:grid;grid-template-columns:minmax(0,1fr) 400px}
 .whole{display:block;width:100%;border:1.5px solid var(--strong);border-radius:6px;background:var(--work);padding:14px 16px;font-size:15px;line-height:1.55;resize:none;min-height:94px}
-.whole:focus{outline:0;border-color:var(--pri);box-shadow:inset 0 0 0 1px var(--pri),0 0 0 3px var(--glow)}
+.whole:focus{outline:0;border-color:var(--pri);box-shadow:inset 0 0 0 1px var(--pri)}
 .whole::placeholder{color:var(--hint);opacity:1}
 .quick{display:flex;flex-wrap:wrap;gap:6px;margin-top:10px}
 .quick button{border:1px solid var(--step);background:var(--work);border-radius:6px;height:30px;padding:0 10px;display:flex;align-items:center;gap:6px;font-size:13px}
 .quick button:hover{background:var(--btn-hov);border-color:var(--ink)}
-.quick [aria-pressed=true]{background:var(--soft);border-color:var(--pri);color:var(--prih);font-weight:600}
+.quick [aria-pressed=true]{background:var(--soft);border-color:var(--pri);color:var(--link);font-weight:600}
 .quick svg{width:14px;height:14px}
 .exclude{display:block;margin-top:8px}
 .written{display:flex;align-items:flex-start;gap:8px;padding:8px 0;border-bottom:1px solid var(--line)}
@@ -42,7 +42,7 @@ button.scene:hover{background:var(--btn-hov)}
 .apart{display:flex;align-items:baseline;gap:12px;padding:18px 24px 8px;border-bottom:1px solid var(--line)}
 .panel{overflow:auto;min-height:0}
 .group{padding:16px;border-bottom:1px solid var(--line)}
-.option{display:grid;grid-template-columns:minmax(0,1fr) 18px;gap:12px;align-items:center;width:100%;border:1px solid var(--paper-line);border-radius:6px;background:var(--work);padding:9px 10px 9px 12px;text-align:left;margin-top:8px}
+.option{display:grid;grid-template-columns:minmax(0,1fr) 18px;gap:12px;align-items:center;width:100%;border:1px solid var(--line);border-radius:6px;background:var(--work);padding:9px 10px 9px 12px;text-align:left;margin-top:8px}
 .option:hover{border-color:var(--ink)}
 .option[aria-checked=true]{border-color:var(--pri);box-shadow:inset 0 0 0 1px var(--pri)}
 .pictured{grid-template-columns:104px minmax(0,1fr) 18px;padding:6px 10px 6px 6px}

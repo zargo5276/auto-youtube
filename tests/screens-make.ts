@@ -177,9 +177,9 @@ test('조사: 도는 것을 보고, 새로 고쳐도 이어지고, 방향을 고
   await look('brief-conflict');
   await button('이야기 방향 보기').click();
   await page.getByRole('radio', {name: /우주 비행사는 왜/}).click();
-  await page.getByRole('heading', {level: 1, name: /우주 비행사는 왜/}).waitFor();
+  await page.getByRole('heading', {name: /우주 비행사는 왜/}).nth(1).waitFor();
   await page.getByRole('radio', {name: /샌드위치 하나가/}).click();
-  await page.getByRole('heading', {level: 1, name: /샌드위치 하나가/}).waitFor();
+  await page.getByRole('heading', {name: /샌드위치 하나가/}).nth(1).waitFor();
   const first = page.locator('[aria-pressed=false]:has(img)').first();
   await first.click();
   await page.locator('[aria-pressed=true]:has(img)').waitFor();
@@ -232,7 +232,7 @@ test('구성: 만들고, 고치고, 순서를 바꾸고, 되돌린다. 템플릿
   await page.getByRole('group', {name: '장면 길이'}).getByRole('button', {name: '보통'}).click();
   await page.getByRole('combobox', {name: '영상 템플릿'}).selectOption({label: '이야기 해설'});
   await saved((p) => p.edit.template.id === 'tale' && p.project.style.pace === 'mid');
-  await page.getByRole('heading', {name: '구성', exact: true}).waitFor();
+  await page.locator('main').getByRole('heading', {name: '구성', exact: true}).waitFor();
 });
 
 test('대본: 받고, 고치고, 근거를 확인하고, AI 도움과 템플릿을 쓴다', async () => {

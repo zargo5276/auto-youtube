@@ -105,7 +105,7 @@ function Detail({direction: d, onMore}: {direction: Direction; onMore?: () => vo
     <div className={part.work}><div className={css.detail}>
       <Lacking what="구성을" />
       <AiNote>찾은 자료를 바탕으로 AI가 작성</AiNote>
-      <h1 style={{marginTop: 6}}>{d.title}</h1><p style={{fontSize: 15, marginTop: 4}}>{d.summary}</p><p className={ui.m}>{d.reason}</p>
+      <h2 className={part.title}>{d.title}</h2><p style={{fontSize: 15, marginTop: 4}}>{d.summary}</p><p className={ui.m}>{d.reason}</p>
       {research.premise && !research.premise.ok && <div style={{marginTop: 14}}><Notice tone="ask" icon="warn" title="적은 내용이 조사한 사실과 다릅니다">{research.premise.note}</Notice></div>}
       <Conflicts />
       <div className={css.found}><h2>찾은 자료 {all.length}개</h2>{from && <span className={ui.s}>찾은 곳: {from}</span>}<span className={ui.gap} />{onMore && <Button icon="search" onClick={onMore}>자료 더 찾기</Button>}</div>
@@ -208,7 +208,7 @@ function Searching() {
         <div className={part.foot}><Button size="small" icon="x" onClick={t.stop}>중지</Button><span className={ui.s}>창을 닫아도 계속 진행됩니다</span></div>
       </div>
       <div className={part.work}><div className={css.detail}>
-        <h1>자료를 조사하고 있습니다</h1>
+        <h2 className={part.title}>자료를 조사하고 있습니다</h2>
         <p className={ui.m} style={{marginTop: 4}}>자료가 있는 이야기만 방향으로 추천합니다. 보통 몇 분 걸립니다.{job?.total ? ` 검색어 ${job.done}/${job.total}` : ''}</p>
         <div style={{margin: '14px 0 18px', maxWidth: 420}}><Todo steps={steps.map(([, name]) => name)} at={at} /></div>
         {research.pages.length > 0 && <p className={ui.s} style={{marginBottom: 10}}>읽을 글 {research.pages.length}개, 찾은 사진과 영상 {media.length}개</p>}
@@ -227,7 +227,7 @@ function Short() {
   return (
     <div className={css.two}>
       <div className={part.work}><div className={css.short}>
-        <h1>{t.data.job?.state === 'done' || research.status === 'need_material' ? '이 주제는 자료가 부족합니다' : '조사를 끝내지 못했습니다'}</h1>
+        <h2 className={part.title}>{t.data.job?.state === 'done' || research.status === 'need_material' ? '이 주제는 자료가 부족합니다' : '조사를 끝내지 못했습니다'}</h2>
         <p className={ui.m} style={{marginTop: 4, fontSize: 15}}>{research.status === 'need_material' ? `사실을 확인할 글을 ${texts}개 찾았습니다. 이대로 만들면 사실과 다른 내용이 섞일 수 있어 멈췄습니다. 사용한 비용은 없습니다.` : '지금까지 찾은 것은 저장되어 있습니다. 다시 조사하면 이어서 합니다.'}</p>
         <div className={css.topic}>{t.project.topic}</div>
         {research.premise && !research.premise.ok && <div style={{marginTop: 14}}><Notice tone="ask" icon="warn" title="적은 내용이 조사한 사실과 다릅니다">{research.premise.note}</Notice></div>}

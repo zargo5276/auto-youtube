@@ -44,7 +44,7 @@ test('남은 확인을 한곳에 보이고, 확인할 장면은 색이 아닌 �
   await heading(2);
   assert.match(await page.title(), /^장면별 자료, .+, 영상 작업실$/);
   // 편집과 미리보기에서 알림이 뜨는 자리
-  const clear = async (name: string) => { const box = (await page.locator('[popover][role=status]').boundingBox())!, strip = (await page.locator('footer').boundingBox())!; assert.ok(box.y + box.height <= strip.y, `${name}: 알림 ${box.y + box.height}, 타임라인 ${strip.y}`); assert.ok(strip.y - box.y - box.height < 30, name); };
+  const clear = async (name: string) => { const box = (await page.locator('[popover]:popover-open').boundingBox())!, strip = (await page.locator('footer').boundingBox())!; assert.ok(box.y + box.height <= strip.y, `${name}: 알림 ${box.y + box.height}, 타임라인 ${strip.y}`); assert.ok(strip.y - box.y - box.height < 30, name); };
   // 떠날 때 보내는 저장은 막히지 않아 글이 바뀐다. 사본으로 본다
   const copy = await make();
   await page.route('**/api/**', (route) => (route.request().method() === 'GET' ? route.continue() : route.fulfill({status: 500, json: {error: {code: 'broken', message: '시험용 실패', next: '다시 시도해 주세요.'}}})));
@@ -291,7 +291,7 @@ test('편집, 자막 메뉴: 대 보기, 끌기, 방향키, 배경, 내 이미�
   await page.getByText(/이미지를 넣기 전에는/).waitFor();
   assert.equal((await data()).edit.look.caption.back.kind, 'box');
   await page.getByLabel('내 이미지 넣기').last().setInputFiles(path.join(import.meta.dirname, '../src/web/mark.svg'));
-  await page.getByRole('status').filter({hasText: /PNG나 JPG/}).first().waitFor();
+  await page.getByRole('alert').filter({hasText: /PNG나 JPG/}).first().waitFor();
   screen.wrong.splice(0, screen.wrong.length, ...screen.wrong.filter((w) => !/ 4\d\d /.test(w)));
   await page.getByLabel('내 이미지 넣기').last().setInputFiles(path.join(import.meta.dirname, '../docs/design/media/s65-10971.jpg'));
   await until('이미지', (p) => p.edit.look.caption.back.kind === 'image' && p.edit.look.caption.back.file !== null);
@@ -813,6 +813,20 @@ test('270장면: 장면을 넘기며 재생해도 1초에 28장 이상이고, �
   await drawn();
   assert.deepEqual(asked.filter((u) => u.includes('/asset/')), []);
   await look('scenes-many');
+  // 움직임을 켠 채로 벽과 타임라인을 넘긴다. 확인할 장면의 어두움이나 밝아지는 움직임이 화면을 끊지 않는지 본다
+  await page.emulateMedia({reducedMotion: 'no-preference'});
+  for (const [what, across] of [['벽', false], ['타임라인', true]] as const) {
+    const {rate, worst} = await page.evaluate(async (side) => {
+      const all = [...document.querySelectorAll<HTMLElement>('body *')], box = side ? document.querySelector<HTMLElement>('footer [class*=wide]')! : all.find((e) => e.querySelector('[id^=cell-]') && e.scrollHeight > e.clientHeight + 200 && ['auto', 'scroll'].includes(getComputedStyle(e).overflowY))!;
+      const gaps: number[] = [], began = performance.now();
+      let last = began;
+      await new Promise<void>((done) => { const step = (now: number) => { gaps.push(now - last); last = now; const k = (now - began) / 4000, far = Math.abs(Math.sin(k * Math.PI * 2)); if (side) box.scrollLeft = far * (box.scrollWidth - box.clientWidth); else box.scrollTop = far * (box.scrollHeight - box.clientHeight); if (k < 1) requestAnimationFrame(step); else done(); }; requestAnimationFrame(step); });
+      return {rate: gaps.length / 4, worst: Math.max(...gaps.slice(2))};
+    }, across);
+    console.log(`270장면 ${what} 넘기기: 1초에 ${rate.toFixed(1)}장, 가장 긴 한 장 ${worst.toFixed(0)}ms`);
+    assert.ok(rate >= 28, `${what}: 1초에 ${rate.toFixed(1)}장`);
+  }
+  await page.emulateMedia({reducedMotion: 'reduce'});
   await page.locator(`#cell-${lines[134]!.id}a`).click();
   await heading(135);
   await drawn();

@@ -12,6 +12,8 @@ export const ROOT = path.resolve(import.meta.dirname, '../..');
 export const DATA = process.env.DATA_DIR ? path.resolve(process.env.DATA_DIR) : path.join(ROOT, 'data');
 /** 인터넷에 올린 서버로 켰는가. 이 PC에서 켜면 언제나 거짓이다. 나머지 설정은 site.ts가 본다 */
 export const SERVER_MODE = process.env.SERVER_MODE === '1';
+/** 영상의 그림을 접속한 사람의 브라우저가 그리는가. 서버 모드의 기본이다. 메모리가 넉넉한 서버에서 FILM_BY=server로 켜면 이 PC에서처럼 서버가 숨긴 브라우저로 그린다 */
+export const BY_VISITOR = SERVER_MODE && process.env.FILM_BY !== 'server';
 
 export type Account = {id: string; /** 이 사람의 자료 폴더 */ dir: string};
 /** 이 PC의 나. 서버 모드에서는 비밀번호로 들어온 운영자다. 이미 있는 자료를 옮기지 않게 자료 폴더를 그대로 쓴다 */

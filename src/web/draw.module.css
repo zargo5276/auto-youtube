@@ -1,0 +1,4 @@
+/* 영상을 그리는 숨은 화면. display:none이면 브라우저가 그리지 않으므로 보이지 않게만 둔다 */
+.canvas{position:fixed;right:0;bottom:0;width:320px;height:180px;border:0;opacity:0;pointer-events:none;z-index:-1}
+.chip{position:fixed;right:18px;bottom:18px;z-index:30;display:flex;align-items:center;gap:8px;padding:9px 14px;border-radius:6px;background:var(--work);color:var(--ink);box-shadow:0 6px 24px var(--shade);text-decoration:none;font-weight:600}
+@media(max-width:760px){.chip{right:12px;bottom:76px}}

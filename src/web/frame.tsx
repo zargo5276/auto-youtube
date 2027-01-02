@@ -25,6 +25,7 @@ const MENU: {name: string; icon: IconName; to?: string}[] = [
   {name: '목소리', icon: 'mic', to: '/voices'},
   {name: '영상 템플릿', icon: 'frame', to: '/template'},
   {name: '설정', icon: 'gear', to: '/settings'},
+  {name: '도움말', icon: 'info', to: '/help'},
 ];
 
 /** 좁은 화면에서는 메뉴를 접어 두고, 화면을 옮기면 다시 접는다 */
@@ -33,22 +34,39 @@ function Side({compact}: {compact?: boolean}) {
   useEffect(() => setOpen(false), [here]);
   return (
     <nav className={cx(css.side, open && css.opened)} aria-label="주 메뉴">
+      <a href="#main" className={css.skip} onClick={(e) => { e.preventDefault(); document.getElementById('main')!.focus(); }}>본문으로 건너뛰기</a>
       <Link href="/" className={css.brand} aria-label="영상 작업실, 처음으로"><img src={mark} alt="" /><span>영상 작업실</span></Link>
       <button type="button" className={css.burger} aria-expanded={open} onClick={() => setOpen(!open)}><Icon name={open ? 'x' : 'menu'} />{open ? '메뉴 닫기' : '메뉴 열기'}</button>
       {/* 로그인하지 않고 예시를 둘러볼 때는 갈 수 있는 곳만 둔다 */}
       {(signed ? MENU : [{name: '처음으로', icon: 'film', to: '/'} as const]).map(({name, icon, to}) => to
-        ? <Link key={name} href={to} className={css.nav} aria-current={here === to ? 'page' : undefined} aria-label={name} title={compact ? name : undefined}><Icon name={icon} /><span>{name}</span></Link>
+        ? <Link key={name} href={to} className={css.nav} aria-current={here === to ? 'page' : compact && to === '/' ? 'true' : undefined}><Icon name={icon} /><span>{name}</span></Link>
         : <span key={name} className={css.nav} role="link" aria-disabled="true" aria-label={`${name}, 준비 중`} title={compact ? `${name} (준비 중)` : undefined}><Icon name={icon} /><span>{name}</span><small>준비 중</small></span>)}
-      {compact && <><span className={css.spare} /><button type="button" className={css.nav} aria-label="단축키" title="단축키" onClick={() => setKeys(true)}><Icon name="keys" /></button></>}
+      {compact && <><span className={css.spare} /><button type="button" className={css.nav} aria-label="단축키" onClick={() => setKeys(true)}><Icon name="keys" /><span>단축키</span></button></>}
       {SITE && signed && <Me compact={compact} />}
       {keys && <KeysDialog onClose={() => setKeys(false)} />}
     </nav>
   );
 }
 
-export function HomeFrame({title, action, children}: {title: string; action?: ReactNode; children: ReactNode}) {
+/** 처음 연 화면에서는 초점을 옮기지 않는다 */
+let first: string | null = location.pathname;
+/** 화면을 옮기면 제목으로 초점을 옮긴다. 누른 버튼이 사라져 초점을 잃은 때만이고, 글 칸이 먼저 받았으면 그대로 둔다 */
+function useArrival() {
+  const ref = useRef<HTMLHeadingElement>(null);
+  useEffect(() => {
+    const lost = document.activeElement === null || document.activeElement === document.body;
+    if (location.pathname !== first) first = null;
+    if (first === null && lost) ref.current?.focus({preventScroll: true});
+  }, []);
+  return ref;
+}
+
+/** bare이면 제목은 읽어 주기만 한다. 화면이 제 첫머리를 따로 그린다 */
+export function HomeFrame({title, action, bare, children}: {title: string; action?: ReactNode; bare?: boolean; children: ReactNode}) {
+  const heading = useArrival();
   useTitle(title);
-  return <div className={cx(css.app, css.home)}><Side /><header className={css.top}><h1>{title}</h1>{action && <><span className={ui.gap} />{action}</>}</header><main className={css.main}>{children}</main></div>;
+  const h1 = <h1 ref={heading} tabIndex={-1} className={bare ? css.only : undefined}>{title}</h1>;
+  return <div className={cx(css.app, css.home, bare && css.bareTop)}><Side />{!bare && <header className={css.top}>{h1}{action && <><span className={ui.gap} />{action}</>}</header>}<main id="main" tabIndex={-1} className={css.main}>{bare && h1}{children}</main></div>;
 }
 
 const lengthName = (seconds: number) => (seconds % 60 ? `${seconds}초` : `${seconds / 60}분`);
@@ -81,7 +99,7 @@ function useStripHeight() {
 export function ProjectFrame({action, strip, plan, at: scene, onPick, quiet, children}: StripUse & {/** 멈춘 까닭을 화면이 직접 보인다 */ quiet?: boolean; action?: ReactNode; /** 재생 화면이 있는 단계가 제 화면에 이은 타임라인. 없으면 모든 단계가 같은 것을 쓴다 */ strip?: ReactNode; children: ReactNode}) {
   const [slot, setSlot] = useState<HTMLElement | null>(null), monitor = useMemo(() => ({slot, setSlot}), [slot]);
   const t = useCurrent(), {project, state, script} = t.data, at = ['done', 'shorts'].includes(t.page) ? 4 : ['edit', 'play'].includes(t.page) ? 3 : ['ask', 'check', 'compare', 'scenes', 'material'].includes(t.page) ? 2 : t.page === 'script' ? 1 : 0, far = {topic: 0, script: 1, scenes: 2, edit: 3, done: 4}[state.step];
-  const bottom = useStripHeight(), tour = isTour(t.id), main = useRef<HTMLElement>(null);
+  const heading = useArrival(), bottom = useStripHeight(), tour = isTour(t.id), main = useRef<HTMLElement>(null);
   // 예시 영상의 글 칸은 읽고 선택할 수만 있다
   useEffect(() => {
     const el = main.current!, stop = (e: Event) => { e.preventDefault(); viewOnly(); };
@@ -120,13 +138,13 @@ export function ProjectFrame({action, strip, plan, at: scene, onPick, quiet, chi
     <Slot value={monitor}><div className={cx(css.app, css.project)}>
       <Side compact />
       <header className={css.top}>
-        <div className={css.title}><b>{t.project.title}</b><span>{tour ? '예시, 보기 전용' : {saved: '자동 저장됨', saving: '저장 중', failed: '저장하지 못함'}[t.saving]}</span></div>
+        <div className={css.title}><h1 ref={heading} tabIndex={-1} className={css.only}>{PAGES[t.page]}</h1><b title={t.project.title}>{t.project.title}</b><span className={t.saving === 'failed' ? css.lost : undefined}>{tour ? '예시, 보기 전용' : {saved: '자동 저장됨', saving: '저장 중', failed: '저장하지 못함'}[t.saving]}</span></div>
         <ol className={css.steps} aria-label="제작 단계">
           {steps.map(({name, note, to}, i) => {
-            const done = isDone(i), inside = <><em className={done && newly(t.id, count, i) ? css.drawn : undefined}>{done ? <Icon name="check" /> : i + 1}</em><span><b>{name}</b><span>{note}</span></span></>;
-            return <li key={name} className={done ? css.done : undefined}>{to
-              ? <button type="button" className={done ? css.done : undefined} aria-current={i === at ? 'step' : undefined} title={i === at ? `${name} 처음으로` : undefined} onClick={() => t.go(to)}>{inside}</button>
-              : <div aria-current={i === at ? 'step' : undefined}>{inside}</div>}</li>;
+            const done = isDone(i), current = i === at ? 'step' as const : undefined, inside = <><b>{done && !current && <i className={newly(t.id, count, i) ? css.drawn : undefined}><Icon name="check" /></i>}{name}</b><span>{note}</span></>, look = i > far && !current ? css.later : undefined;
+            return <li key={name}>{to
+              ? <button type="button" className={look} aria-current={current} title={current ? `${name} 처음으로` : undefined} onClick={() => t.go(to)}>{inside}</button>
+              : <div className={look} aria-current={current}>{inside}</div>}</li>;
           })}
         </ol>
         <div className={css.tools}>
@@ -136,7 +154,7 @@ export function ProjectFrame({action, strip, plan, at: scene, onPick, quiet, chi
         </div>
         {here && !tour && action}
       </header>
-      <main className={cx(css.main, tour && css.touring)} ref={main}>{tour && <TourBar page={t.page} />}{!quiet && !tour && <Stopped />}{here ? children : <OnPc />}</main>
+      <main id="main" tabIndex={-1} className={cx(css.main, tour && css.touring)} ref={main}>{tour && <TourBar page={t.page} />}{!quiet && !tour && <Stopped />}{here ? children : <OnPc />}</main>
       <footer ref={bottom} className={css.strip}>{here && !(phone && t.page === 'topic') && <>{!phone && !tour && <Remaining />}{strip ?? <CommonStrip plan={plan} at={scene} onPick={onPick} />}</>}</footer>
     </div></Slot>
   );
@@ -148,7 +166,7 @@ function OnPc() {
   return (
     <div className={css.onpc}>
       {film ? <video controls playsInline preload="metadata" src={`/api/media/${t.id}/film/mp4?v=${encodeURIComponent(film.made)}`} /> : first && <img src={`/api/media/${t.id}/thumb/${first.id}`} alt="" />}
-      <h1>{PAGES[t.page]} 화면은 PC에서 열어 주세요</h1>
+      <h2>{PAGES[t.page]} 화면은 PC에서 열어 주세요</h2>
       <p>지금 상태는 “{state.stage}”입니다. 만든 내용은 저장되어 있고, PC에서 열면 그대로 이어집니다.</p>
       {data.view.board.length > 0 && <ol>{data.view.board.map((row) => <li key={row.id}><span>{clock(row.start)}</span>{row.text}</li>)}</ol>}
       <div>{film && <Button look="primary" size="large" onClick={() => t.go('done')}>완성 화면 보기</Button>}<Link href="/">내 영상으로 돌아가기</Link></div>
@@ -210,7 +228,7 @@ const Player = ({text}: {text: string}) => (
 
 /** 구성이 생기기 전에는 빈 칸만 보인다 */
 export const EmptyStrip = ({seconds, count, started}: {seconds: number; count: number; started?: boolean}) => (
-  <div className={css.bar}>
+  <div className={css.bar} data-sheet="">
     <Player text={`약 ${clock(seconds)}`} />
     <div className={css.track}><p>{started ? `타임라인. 약 ${count}개 장면이 들어갑니다` : '타임라인. 구성을 만들면 여기에 화면이 순서대로 채워집니다'}</p><div className={css.slots} style={{'--space': count > 60 ? '1px' : '3px'} as CSSProperties}>{Array.from({length: count}, (_, i) => <span key={i} />)}</div></div>
   </div>
@@ -222,7 +240,7 @@ export function Strip({sections, clips, total, at, onPick}: {sections: {id: stri
   const place = (start: number, seconds: number, gap = 0) => ({left: `${(start / total) * 100}%`, width: `calc(${(seconds / total) * 100}% - ${gap}px)`});
   const inside = ({text}: Clip) => text && <span>{text[0]}<br />{text[1]}</span>;
   return (
-    <div className={css.bar}>
+    <div className={css.bar} data-sheet="">
       <Player text={`약 ${clock(total)}`} />
       <div className={css.track}>
         <div className={css.sections}>{sections.map((s) => <span key={s.id} style={place(s.start, s.seconds)}><b>예상 {clock(s.start)}</b> {s.name}</span>)}</div>

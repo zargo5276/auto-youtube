@@ -7,7 +7,7 @@ import {act, server, upload, useSettings, type ProjectData} from '../api.ts';
 import {mediaOf, type Row} from '../board.tsx';
 import {part, Thumb, useDraft} from '../parts.tsx';
 import {useCurrent, type Media} from '../project.tsx';
-import {Button, cx, Dialog, Icon, IconButton, Notice, Segmented, Spinner, toast, ui} from '../ui.tsx';
+import {alarm, Button, cx, Dialog, Icon, IconButton, Notice, Segmented, Spinner, toast, ui} from '../ui.tsx';
 import css from './MakeTab.module.css';
 
 /** AI로 이미지와 영상 클립을 만드는 곳. 주문 글을 복사해 밖에서 만들어 넣거나(0원), 유료 키로 바로 만든다. 만든 것은 이 장면의 후보로만 들어간다 */
@@ -37,7 +37,7 @@ export function MakeTab({row, locked, onSearch, children}: {row: Row; locked: bo
   const add = async (file: File | undefined) => {
     const name = tool === '직접 입력' ? other.trim() : tool;
     if (!file || busy || locked || block) return;
-    if (!name) return toast('어디에서 만들었는지 적어 주세요');
+    if (!name) return alarm('어디에서 만들었는지 적어 주세요');
     setBusy('add');
     await wish.flush(); await draft.flush();
     const id = await upload(t.id, file, true, '', {tool: name, scene: row.id});
@@ -67,7 +67,7 @@ export function MakeTab({row, locked, onSearch, children}: {row: Row; locked: bo
   const copy = async (go: boolean) => {
     await wish.flush(); await draft.flush();
     const now = orderText(kind, aboutIn(t.now(), row.id)!).text;
-    try { await navigator.clipboard.writeText(now); toast('주문 글을 복사했습니다'); } catch { return toast('복사하지 못했습니다. 글을 선택해 Ctrl+C를 눌러 주세요'); }
+    try { await navigator.clipboard.writeText(now); toast('주문 글을 복사했습니다'); } catch { return alarm('복사하지 못했습니다. 글을 선택해 Ctrl+C를 눌러 주세요'); }
     if (go) window.open(GEMINI_APP, '_blank', 'noopener');
   };
   const make = async () => {

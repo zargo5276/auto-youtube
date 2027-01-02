@@ -2,7 +2,7 @@ import {useQuery} from '@tanstack/react-query';
 import {useEffect, useRef, useState, useSyncExternalStore, type ReactNode} from 'react';
 import {useLocation, useSearch} from 'wouter';
 import {lineOf, READ, shapeFrom, take, type Field, type FromVideo, type Option, type Reading, type Shape, type Told} from '../../draft.ts';
-import {LIMITS, type Side} from '../../look.ts';
+import {BASIC, LIMITS, type Side} from '../../look.ts';
 import type {Project, Template} from '../../schema.ts';
 import {LESSONS, readYoutube, startOf, WATCH, type LessonPart} from '../../youtube.ts';
 import {act, client, measure, read, server, useHome, useProject, useSettings} from '../api.ts';
@@ -62,7 +62,7 @@ export function NewTemplate() {
           <div hidden={how !== 'video'}><Video s={s} /></div>
           <div hidden={how !== 'youtube'}><Youtube s={s} /></div>
         </div></aside>
-        <section className={css.middle} aria-label="템플릿 미리보기">
+        <section className={css.middle} data-sheet={story ? undefined : ''} aria-label="템플릿 미리보기">
           {how === 'youtube' && s.tube && <div className={css.bar}><Tabs value={s.view} onChange={(view) => set({view})} options={[{value: 'look', text: '모양', icon: 'frame'}, {value: 'story', text: '구성에서 배울 점', icon: 'list'}]} /></div>}
           {story ? <Story tube={s.tube!} project={project} onDone={project && place !== 'edit' ? () => go(back) : undefined} /> : draft ? <>
             <div className={css.bar}><h2>{draft.name || '새 템플릿'}</h2><span className={ui.gap} /><Segmented label="화면 방향" value={side} options={[{value: 'landscape', text: '가로', icon: 'land'}, {value: 'portrait', text: '세로', icon: 'port'}]} onChange={setSide} />{how === 'words' && s.made && <Button size="small" icon="cl" onClick={() => { setDraft(how, () => null); set({told: null}); }}>다른 후보 보기</Button>}</div>
@@ -82,7 +82,8 @@ export function NewTemplate() {
   );
 }
 
-const Empty = ({title, children}: {title: string; children: ReactNode}) => <div className={css.empty}><h2>{title}</h2><p>{children}</p></div>;
+const Empty = ({title, children}: {title: string; children: ReactNode}) => <div className={css.empty}><h2>{title}</h2><p>{children}</p>
+  <div className={css.same} aria-hidden="true">{BASIC.slice(0, 4).map((x) => <span key={x.id}><Sample look={x.look} images={NO_IMAGES} caption={CAPTION} /><small>{x.name}</small></span>)}</div></div>;
 /** 고른 방향을 크게 움직여 보이고, 다른 방향은 멈춘 한 장으로 곁에 둔다 */
 function Preview({look, side}: {look: Shape['look']; side: Side}) {
   return side === 'landscape' ? <div className={css.pair}><div className={cx(ui.sample, css.big)} data-film><SamplePlayer look={look} images={NO_IMAGES} orientation="landscape" /></div><Sample look={look} images={NO_IMAGES} caption={CAPTION} orientation="portrait" /></div>

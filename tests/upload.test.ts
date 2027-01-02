@@ -67,8 +67,7 @@ test('디스크가 가득 차면 파일이 아니라 디스크 때문이라고 �
   const full = {code: 'broken', message: '디스크에 빈 공간이 없습니다', next: '필요 없는 파일을 지운 뒤 다시 시도해 주세요.'};
   fs.writeFileSync(at('full.txt'), '');
   try {
-    assert.deepEqual((await app.call('POST', '/projects', {topic: '새 영상', format: 'long'})).body.error, full);
-    assert.deepEqual((await put('flat.jpg')).body.error, full);
+    for (const {body} of [await app.call('POST', '/projects', {topic: '새 영상', format: 'long'}), await put('flat.jpg')]) { const {id, ...error} = body.error; assert.match(id, /^[0-9a-f]{10}$/); assert.deepEqual(error, full); }
     await app.call('POST', `/projects/${id}/job`, {kind: 'research'});
     for (let i = 0; i < 60 && (await app.call('GET', `/projects/${id}`)).body.job?.state === 'running'; i++) await wait(100);
     const {job} = (await app.call('GET', `/projects/${id}`)).body;

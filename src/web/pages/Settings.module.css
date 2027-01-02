@@ -1,23 +1,29 @@
-.page{display:grid;grid-template-columns:200px minmax(0,1fr)}
-.side{background:var(--pane);border-right:1px solid var(--line);padding:12px 10px}
+.page{display:grid;grid-template-columns:218px minmax(0,1fr)}
+.side{padding:12px 10px 12px 30px}
 .side button{display:flex;align-items:center;gap:11px;width:100%;height:38px;padding:0 10px;border:0;border-radius:6px;background:none;color:var(--quiet);text-align:left}
-.side button:hover{background:var(--hov)}
+.side button{font-weight:600}
+.side button:hover{background:var(--btn)}
 .work{background:var(--work);overflow:auto}
-.body{max-width:980px;padding:24px 32px 60px}
-.body section{padding:0 0 28px;margin-bottom:26px;border-bottom:1px solid var(--line)}
+.body{max-width:1040px;padding:16px 40px 64px 24px}
+.body section{padding:0 0 32px;margin-bottom:30px;border-bottom:1px solid var(--line)}
 .body section:last-child{border:0}
 .note{font-size:13px;color:var(--sub);margin-top:8px}
 .checking{display:flex;gap:9px;align-items:center;padding:14px 0;color:var(--sub)}
 .table{width:100%;border-collapse:collapse}
 .table th{font-size:13px;color:var(--sub);text-align:left;padding:6px 12px 6px 0;border-bottom:1px solid var(--line);font-weight:600}
 .table td{padding:9px 12px 9px 0;border-bottom:1px solid var(--line)}
-.table tr>:first-child{padding-left:10px}
 .table td:last-child{text-align:right}
 .table td:nth-last-child(2),.plain td:last-child{text-align:left}
 .table .here td{background:var(--planned)}
 .table small{display:block;font-size:13px;color:var(--sub)}
 .bad{color:var(--bad);font-weight:600}
-.total{display:flex;justify-content:space-between;font-size:16px;padding:14px 10px 6px}
+.connect{list-style:none;padding:0;margin-top:16px}
+.connect li{padding:16px 0;border-top:1px solid var(--line)}
+.connect h3{display:flex;align-items:center;gap:6px;font-size:18px}
+.connect h3 svg{width:18px;height:18px;stroke-width:2.4}
+.connect p{margin:2px 0 10px;color:var(--sub)}
+.connect li>p:last-child{margin-bottom:0}
+.total{display:flex;justify-content:space-between;font-size:16px;padding:14px 0 6px}
 .calls{margin-top:12px}
 .calls table{border-collapse:collapse;margin:8px 0}
 .calls th{text-align:left;font-weight:600;padding:6px 14px 6px 0;vertical-align:top;white-space:nowrap}
@@ -40,6 +46,17 @@
   .keys td,.keys tr>:first-child{padding:0;border:0;text-align:left}
   .keys tr>:first-child{grid-column:1/-1}
   .keys tr>td:nth-child(2),.keys tr>td:last-child{width:auto}
+  /* 나머지 표도 한 줄에 하나씩 이름을 붙여 쌓는다 */
+  .stack,.stack tbody{display:block}
+  .stack thead{display:none}
+  .stack tr{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:4px 12px;padding:14px 0;border-bottom:1px solid var(--line)}
+  .stack td,.stack td:last-child{display:block;padding:0;border:0;text-align:left;grid-column:1/-1}
+  .stack td:empty{display:none}
+  .stack td[data-name]{display:grid;grid-template-columns:104px minmax(0,1fr);column-gap:12px}
+  .stack td[data-name]::before{content:attr(data-name);color:var(--sub);grid-row:1/9}
+  .stack td[data-name]>*{grid-column:2}
+  .stack .here td{background:none}
+  .stack td:has(>button:only-child){margin-top:6px}
   .body button,.body input:not([type=checkbox],[type=radio]),.body select{min-height:40px}
   .save{grid-template-columns:minmax(0,1fr)}
   .save dd p{flex-wrap:wrap}

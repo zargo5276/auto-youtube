@@ -1,9 +1,11 @@
-import {useEffect, useRef, useState, useSyncExternalStore, type FormEvent, type ReactNode} from 'react';
-import {useLocation} from 'wouter';
+import {lazy, Suspense, useEffect, useRef, useState, useSyncExternalStore, type FormEvent, type ReactNode} from 'react';
+import {Redirect, useLocation} from 'wouter';
 import {EXAMPLE_ID} from '../example/id.ts';
+import {useAbout} from './about.ts';
 import {ApiError, client, connect, read, server} from './api.ts';
 import google from './google.svg';
 import {Landing} from './landing.tsx';
+import {infoOf} from './links.ts';
 import css from './login.module.css';
 import mark from './mark.svg';
 import {isPhone} from './media.ts';
@@ -20,22 +22,33 @@ function warm() {
   for (const weight of [400, 600, 700]) document.fonts.load(`${weight} 14px Pretendard`, '가').catch(() => {});
 }
 
+/** 이용 요금, 도움말, 약관 같은 글 화면. 그 주소를 열 때만 받는다 */
+const Info = lazy(() => import('./info/Info.tsx').then((m) => ({default: m.Info}), () => ({default: Missing})));
+const Welcome = lazy(() => import('./welcome.tsx').then((m) => ({default: m.Welcome}), () => ({default: Missing})));
+/** 글 화면의 주소면 작업실이나 첫 화면 대신 그것을 그린다. 로그인했는지는 묻지 않는다 */
+export function Gate({children}: {children: ReactNode}) {
+  const info = infoOf(useLocation()[0]);
+  return info ? <Suspense fallback={null}><Info at={info} /></Suspense> : children;
+}
+
 /** 서버 모드의 문. 쓰던 중에 로그인이 끝나면 화면을 닫지 않고 위에 덮는다. 다시 로그인하면 저장하지 못한 글이 그대로 이어진다 */
 export function Door({children}: {children: ReactNode}) {
-  const signed = useSyncExternalStore(watchSigned, isSigned), [opened, setOpened] = useState(false), [far, setFar] = useState(false), [path] = useLocation();
+  const signed = useSyncExternalStore(watchSigned, isSigned), [opened, setOpened] = useState(false), [far, setFar] = useState(false), [path] = useLocation(), {me} = useMe(), /** 가입한 뒤 나이와 약관을 확인했는가. 그 전에는 작업실을 열지 않는다 */ sure = (me?.confirmed ?? 'yes') === 'yes', ready = signed === true && sure;
   /** 로그인하지 않고 예시 영상을 둘러보는 중 */
   const touring = signed === false && !opened && path.startsWith(`/p/${EXAMPLE_ID}/`);
   const ask = () => { setFar(false); void askSigned().then((ok) => setFar(!ok)); };
   useEffect(ask, []);
-  useEffect(() => { if (signed && !opened) { setOpened(true); connect(); } else if (signed) void client.invalidateQueries(); }, [signed]);
+  useEffect(() => { if (ready && !opened) { setOpened(true); connect(); } else if (ready) void client.invalidateQueries(); }, [ready]);
   if (touring) return <div className={css.app}>{children}</div>;
+  if (ready && path === '/welcome') return <Redirect to="/" replace />;
   return (
-    <>
-      {opened && <div className={css.app} inert={!signed}>{children}</div>}
+    <Gate>
+      {opened && <div className={css.app} inert={!ready}>{children}</div>}
+      {signed && !sure && <Suspense fallback={null}><Welcome again={me?.confirmed === 'again'} /></Suspense>}
       {!signed && <main className={cx(css.page, signed === false && !opened && css.front)}>{signed === false ? (opened ? <Enter again /> : <Landing><Enter /></Landing>) : far
         ? <div className={css.card}><Notice tone="bad" icon="warn" title="서버에 연결하지 못했습니다">인터넷 연결을 확인해 주세요. 서버가 다시 시작되는 중이면 1분쯤 걸립니다.</Notice><Button onClick={ask}>다시 연결</Button></div>
         : <Spinner />}</main>}
-    </>
+    </Gate>
   );
 }
 
@@ -55,6 +68,7 @@ const REASONS: Record<string, {tone: 'ask' | 'bad'; title: string; text: string}
   canceled: {tone: 'ask', title: '로그인을 취소했습니다', text: '아래 버튼을 누르면 다시 시작합니다.'},
   expired: {tone: 'ask', title: '시간이 지나 로그인하지 못했습니다', text: '아래 버튼을 눌러 다시 시작해 주세요.'},
   failed: {tone: 'bad', title: '로그인하지 못했습니다', text: '잠시 뒤 다시 시도해 주세요.'},
+  quit: {tone: 'ask', title: '가입을 그만두었습니다', text: '방금 만든 계정을 지웠습니다. 다시 시작하려면 로그인해 주세요.'},
   removed: {tone: 'ask', title: '계정을 삭제했습니다', text: '영상과 목소리, API 키, 로그인 기록을 모두 지웠습니다.'},
 };
 type Reason = (typeof REASONS)[string];
@@ -70,7 +84,7 @@ function readReason() {
 
 /** 버튼의 모양, 글, 로고는 Google의 표시 규칙을 따른다 (developers.google.com/identity/branding-guidelines) */
 function Google({again}: {again?: boolean}) {
-  const [keep, setKeep] = useState(false), [busy, setBusy] = useState(false), [why, setWhy] = useState<Reason | null>(() => (again ? null : readReason())), [waiting, setWaiting] = useState(false);
+  const [keep, setKeep] = useState(false), [busy, setBusy] = useState(false), [why, setWhy] = useState<Reason | null>(() => (again ? null : readReason())), [waiting, setWaiting] = useState(false), about = useAbout(), /** 초대받은 계정만 받는 동안에는 눌러 보기 전에 알린다 */ invited = about.known && about.signup !== 'open';
   // 뒤로 가기로 돌아오면 브라우저가 누르던 모습 그대로 보여 줄 수 있다
   useEffect(() => { const back = (e: PageTransitionEvent) => { if (e.persisted) setBusy(false); }; addEventListener('pageshow', back); return () => removeEventListener('pageshow', back); }, []);
   // 새 탭에서 로그인을 마쳤는지 본다
@@ -103,9 +117,9 @@ function Google({again}: {again?: boolean}) {
         <h1>다시 로그인해 주세요</h1>
         <p className={css.say}>{waiting ? '새 탭에서 로그인을 마치면 이 화면이 저절로 이어집니다.' : '로그인한 시간이 끝났습니다. 새 탭에서 로그인하면 보던 화면이 그대로 이어집니다.'}</p></>}
       {why && <div className={css.why}><Notice tone={why.tone} icon={why.tone === 'bad' ? 'warn' : 'info'} title={why.title}>{why.text}</Notice></div>}
-      <button type="button" className={css.google} disabled={busy} onPointerEnter={warm} onFocus={warm} onClick={() => void enter()}><img src={google} alt="" width={20} height={20} /><span>{busy ? 'Google로 이동 중' : 'Google 계정으로 로그인'}</span></button>
+      <button type="button" className={css.google} disabled={busy} onPointerEnter={warm} onFocus={warm} onClick={() => void enter()}><img src={google} alt="" width={26} height={26} /><span>{busy ? 'Google로 이동 중' : 'Google 계정으로 로그인'}</span></button>
       <label className={css.keep}><input type="checkbox" checked={keep} disabled={busy} onChange={(e) => setKeep(e.target.checked)} /><span>이 기기에서 로그인 유지<small>30일 동안 유지합니다. 함께 쓰는 PC에서는 선택하지 마세요.</small></span></label>
-      {!again && <p className={css.terms}>처음이면 같은 버튼으로 가입됩니다. Google에서 이름과 이메일만 받아 누구인지 알아보는 데 씁니다.</p>}
+      {!again && <p className={css.terms}>처음이면 같은 버튼으로 가입됩니다. Google에서 이름, 이메일, 계정 번호를 받습니다.{invited && ' 지금은 초대받은 계정만 가입할 수 있습니다. 둘러보기는 누구나 할 수 있습니다.'}</p>}
     </section>
   );
 }

@@ -5,18 +5,29 @@ import os from 'node:os';
 import path from 'node:path';
 import {setTimeout as wait} from 'node:timers/promises';
 import {gzipSync} from 'node:zlib';
-import {FilmFile, Media, Project, Scenes, Script} from '../schema.ts';
+import {FilmFile, Media, Project, Research, Scenes, Script} from '../schema.ts';
 import {ff} from '../server/ffmpeg.ts';
 import {DATA, ROOT} from '../server/files.ts';
 import {makeHash} from '../server/login.ts';
-import {printPick, printScript} from '../server/view.ts';
+import {printCheck, printPick, printScript} from '../server/view.ts';
 import {EXAMPLE_ID, MADE, SAMPLE} from './where.ts';
 
 /**
  * 모두가 보는 예시 영상을 다시 만든다: npx vite build && node src/example/make.ts
  * samples/space-sandwich를 진짜 서버로 더빙하고 영상으로 만든 뒤, 그 결과 가운데 samples에 없는 것만 이 폴더의 made에 둔다.
+ * 대사와 화면은 그대로이고 근거의 글만 고쳤으면 --text를 붙인다. 더빙과 영상은 두고, 근거에 기대는 표시(made의 media.json, script.json)만 새로 적는다.
  * 기본 목소리와 이 PC의 프로그램만 쓰므로 돈이 들지 않는다. 첫 화면의 영상(src/web/sample/sandwich.mp4)도 함께 바뀌고, 장면의 시각은 sandwich.ts에 옮겨 적는다.
  */
+if (process.argv.includes('--text')) { textOnly(); process.exit(0); }
+function textOnly() {
+  const json = (dir: string, name: string) => JSON.parse(fs.readFileSync(path.join(dir, name), 'utf8')), old = Media.parse(json(MADE, 'media.json')), script = Script.parse(json(MADE, 'script.json')), {materials} = Research.parse(json(SAMPLE, 'research.json'));
+  // 대사가 달라졌으면 음성도 달라져야 한다
+  if (printScript(script.lines) !== printScript(Script.parse(json(SAMPLE, 'script.json')).lines)) throw new Error('대사나 근거의 번호가 바뀌었습니다. --text 없이 다시 만들어야 합니다');
+  const {media, ...rest} = Media.parse(json(SAMPLE, 'media.json'));
+  fs.writeFileSync(path.join(MADE, 'media.json'), JSON.stringify({...rest, media: media.map((m) => ({...m, thumb: old.media.find((x) => x.id === m.id)?.thumb ?? null}))}));
+  fs.writeFileSync(path.join(MADE, 'script.json'), `${JSON.stringify({...script, lines: script.lines.map((l) => (l.checked === null ? l : {...l, checked: printCheck(l, materials)}))}, null, 2)}\n`);
+}
+
 const PORT = 24319, SITE = `http://localhost:${PORT}`, home = fs.mkdtempSync(path.join(os.tmpdir(), 'studio-example-')), data = path.join(home, 'data'), folder = path.join(data, 'projects', EXAMPLE_ID), FILM = path.join(ROOT, 'src/web/sample/sandwich.mp4');
 const read = (name: string) => JSON.parse(fs.readFileSync(path.join(folder, name), 'utf8')), write = (name: string, value: unknown) => fs.writeFileSync(path.join(folder, name), JSON.stringify(value));
 
@@ -48,7 +59,7 @@ async function ok(method: string, url: string, body?: unknown) {
 }
 try {
   const password = randomBytes(18).toString('base64url');
-  child = spawn(process.execPath, [path.join(ROOT, 'src/server/main.ts')], {cwd: ROOT, stdio: 'inherit', env: {...process.env, SERVER_MODE: '1', SITE_URL: SITE, PORT: String(PORT), DATA_DIR: data, ENV_FILE: path.join(data, 'keys.env'), MODELS_DIR: process.env.MODELS_DIR ?? path.join(DATA, 'models'), FILM_OFFLINE: '1', GOOGLE_CLIENT_ID: '', GOOGLE_CLIENT_SECRET: '', KEYS_SECRET: '', LOGIN_HASH: await makeHash(password), LOGIN_SECRET: randomBytes(32).toString('base64url')}});
+  child = spawn(process.execPath, [path.join(ROOT, 'src/server/main.ts')], {cwd: ROOT, stdio: 'inherit', env: {...process.env, SERVER_MODE: '1', FILM_BY: 'server', SITE_URL: SITE, PORT: String(PORT), DATA_DIR: data, ENV_FILE: path.join(data, 'keys.env'), MODELS_DIR: process.env.MODELS_DIR ?? path.join(DATA, 'models'), FILM_OFFLINE: '1', GOOGLE_CLIENT_ID: '', GOOGLE_CLIENT_SECRET: '', KEYS_SECRET: '', LOGIN_HASH: await makeHash(password), LOGIN_SECRET: randomBytes(32).toString('base64url')}});
   for (let i = 0; !(await fetch(`${SITE}/health`).then((r) => r.ok, () => false)); i++) { if (child.exitCode !== null || i > 300) throw new Error('서버가 켜지지 않았다'); await wait(200); }
   await ok('POST', '/login', {password, keep: false});
   const P = `/projects/${EXAMPLE_ID}`;

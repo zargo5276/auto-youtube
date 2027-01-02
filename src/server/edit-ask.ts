@@ -34,6 +34,6 @@ export async function askEdit(id: string, text: string, target: Target, /** 보�
   });
   const named = target === null ? '영상 전체' : 'scene' in target ? `장면 ${target.scene}` : `구간 "${script.sections.find((s) => s.id === target.section)?.name ?? ''}"`;
   const {answer, problems, failed} = await twice((note) => ask('edit', message({target: named, now, scenes: rows, request: text}, {}, `부탁을 값으로 옮긴다.${note}`), {project: id}), (a) => answerProblems(a, before));
-  if (problems.length) { console.error(`편집 요청의 답을 쓰지 못했다: ${problems.join(' / ')}`); throw failed ?? new AppError('broken', 'AI의 답이 정한 범위를 벗어나 쓰지 않았습니다', '바뀐 것은 없습니다. 요청을 조금 바꿔 다시 적어 주세요.'); }
+  if (problems.length) { console.error(`편집 요청의 답을 쓰지 못했다: 문제 ${problems.length}개`); throw failed ?? new AppError('broken', 'AI의 답이 정한 범위를 벗어나 쓰지 않았습니다', '바뀐 것은 없습니다. 요청을 조금 바꿔 다시 적어 주세요.'); }
   return proposalOf(answer, before);
 }

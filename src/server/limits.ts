@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import {account, DATA, isOwner, SERVER_MODE} from './account.ts';
-import {AppError, KEEP, listProjects, listTrash, sizeOf} from './files.ts';
+import {account, DATA, isAccountId, isOwner, SERVER_MODE} from './account.ts';
+import {AppError, KEEP, listProjects, listTrash, sizeOf, storage} from './files.ts';
 import {countToday, record} from './usage.ts';
 
 /**
@@ -43,9 +43,20 @@ export function assertFile(size: number | null) {
   if (size === null) throw new AppError('bad_input', '파일의 크기를 알 수 없습니다', '화면을 새로 고친 뒤 다시 올려 주세요.');
   if (size > MEMBER.file) throw new AppError('too_large', '파일이 너무 큽니다', `${mb(MEMBER.file)}보다 작은 파일을 넣어 주세요.`);
 }
+/** 만들고 있는 영상들이 앞으로 쓸 크기 */
+const promised = new Map<symbol, number>();
+const spare = () => disk.free() - [...promised.values()].reduce((a, b) => a + b, 0);
 /** 서버의 디스크에 이만큼을 더 쓸 수 있는가. 저장하지 않고 재기만 하는 파일도 받는 동안에는 디스크를 쓴다 */
 export function assertDisk(size: number) {
-  if (SERVER_MODE && disk.free() - size < disk.spare) throw new AppError('limit', '서버의 저장 공간이 부족해 새로 넣을 수 없습니다', '만들어 둔 영상은 그대로 있습니다. 잠시 뒤 다시 시도하거나 운영자에게 알려 주세요.');
+  if (SERVER_MODE && spare() - size < disk.spare) throw new AppError('limit', '서버의 저장 공간이 부족해 새로 넣을 수 없습니다', '만들어 둔 영상은 그대로 있습니다. 잠시 뒤 다시 시도하거나 운영자에게 알려 주세요.');
+}
+/** 영상을 만드는 동안 쓸 자리를 잡아 둔다. 몇 분을 그린 뒤에 모자란 것을 알게 되지 않도록 먼저 본다. set은 남은 크기를 고치고, 0이면 푼다 */
+export function holdDisk(size: number): (left: number) => void {
+  if (!SERVER_MODE) return () => {};
+  if (spare() - size < disk.spare) throw new AppError('limit', `서버의 저장 공간이 부족해 영상을 만들 수 없습니다. 필요한 양 ${mb(size)}`, '만들어 둔 구간은 그대로 있습니다. 필요 없는 영상을 완전히 삭제하거나 운영자에게 알려 주세요.');
+  const key = Symbol();
+  promised.set(key, size);
+  return (left) => { if (left > 0) promised.set(key, left); else promised.delete(key); };
 }
 /** 사람마다 마지막으로 재는 것 */
 const sizing = new Map<string, Promise<unknown>>();
@@ -91,12 +102,29 @@ export async function limitsNow() {
   return {videos: {used: videosNow(), most: MEMBER.videos}, bytes: {used: await bytesNow(), most: MEMBER.bytes}, turns: {used: countToday('server'), most: MEMBER.turns}, file: MEMBER.file, film_days: MEMBER.filmDays};
 }
 
+/** 완성한 때. 완성하지 않고 둔 구간만 있으면 마지막 구간을 만든 때다 */
+function madeAt(folder: string) {
+  const at = (name: string) => fs.statSync(path.join(folder, name), {throwIfNoEntry: false})?.mtimeMs, all = fs.existsSync(folder) ? fs.readdirSync(folder).flatMap((name) => at(name) ?? []) : [];
+  return at('film.mp4') ?? (all.length ? Math.max(...all) : undefined);
+}
+/** 저절로 지워지는 때와 남은 날. 오늘 지워지면 0이다 */
+const leftOf = (from: number, days: number, now: number) => { const until = from + days * 86_400_000; return {until: new Date(until).toISOString(), days_left: Math.max(0, Math.ceil((until - now) / 86_400_000))}; };
+/** 회원의 완성 영상이 지워질 때. 운영자와 이 PC, 예시 영상은 지우지 않으므로 null이다 */
+export function filmLeft(id: string, now = Date.now()) {
+  if (!isLimited() || !isAccountId(account().id)) return null;
+  const folder = path.join(account().dir, 'projects', id, 'render');
+  return fs.existsSync(path.join(folder, 'film.mp4')) ? leftOf(madeAt(folder)!, MEMBER.filmDays, now) : null;
+}
+/** 휴지통에 넣은 영상이 지워질 때. 서버에서만 지운다. 넣은 때를 모르면 처음 본 날부터 세므로 아직 null이다 */
+const trashLeft = (at: number | null, now = Date.now()) => (SERVER_MODE && at !== null ? leftOf(at, TRASH_DAYS, now) : null);
+/** 설정의 저장에 보일 것 */
+export async function storageNow() { const {trash, ...rest} = await storage(); return {...rest, trash: trash.map((t) => ({...t, /** 저절로 지워지는 때와 남은 날 */ left: trashLeft(t.at)}))}; }
 /** 서버를 켤 때와 하루에 한 번, 사람마다. 회원의 완성 영상을 오래되면 지운다. 대본과 자료는 그대로라 다시 만들 수 있다. isBusy가 참인 영상은 쓰는 중이라 다음 날 다시 본다 */
 export function dropOldFilms(now: number, isBusy: (id: string) => boolean) {
   if (!isLimited()) return;
   for (const id of listProjects()) {
     if (isBusy(id)) continue;
-    const dir = path.join(account().dir, 'projects', id), made = fs.statSync(path.join(dir, 'render/film.mp4'), {throwIfNoEntry: false})?.mtimeMs;
+    const dir = path.join(account().dir, 'projects', id), made = madeAt(path.join(dir, 'render'));
     if (made === undefined || now - made < MEMBER.filmDays * 86_400_000) continue;
     for (const name of ['render', KEEP]) fs.rmSync(path.join(dir, name), {recursive: true, force: true});
   }

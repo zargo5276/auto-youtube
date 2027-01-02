@@ -1,0 +1,23 @@
+/* 예시는 눌러지지 않는다. 진짜 결과와 헷갈리지 않게 테두리 대신 옅은 바탕 위에 둔다 */
+.sample{margin-top:28px;padding:18px 20px 20px;background:var(--note);border-radius:6px}
+.head{display:flex;gap:10px;align-items:flex-start;color:var(--sub);font-size:13px;line-height:20px}
+.head>span{flex:none;background:var(--work);color:var(--ink)}
+.brief{display:grid;grid-template-columns:96px minmax(0,1fr);margin-top:12px}
+.brief dt{padding:11px 0;font-weight:600;border-top:1px solid var(--line);line-height:26px}
+.brief dd{display:flex;flex-wrap:wrap;gap:4px 14px;padding:11px 0;margin:0;border-top:1px solid var(--line);color:var(--sub);line-height:26px}
+.brief .on{color:var(--ink);font-weight:600}
+.brief b{margin-right:5px;color:var(--sub)}
+.outline{list-style:none;padding:0;margin-top:12px}
+.outline li{display:grid;grid-template-columns:48px minmax(160px,.8fr) minmax(0,1.4fr);gap:16px;padding:14px 0;border-top:1px solid var(--line)}
+.outline li>span,.outline p{color:var(--sub)}
+.outline p{font-size:13px;margin-top:2px}
+.shots{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:4px}
+.shots img{width:100%;aspect-ratio:16/9;object-fit:cover;display:block}
+@media(max-width:760px){
+  .sample{padding:14px 14px 16px}
+  .brief{display:block}
+  .brief dt{padding:12px 0 0}
+  .brief dd{border:0;padding:0 0 12px}
+  .outline li{grid-template-columns:44px minmax(0,1fr);gap:8px 10px}
+  .shots{grid-column:1/-1}
+}

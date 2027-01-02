@@ -6,7 +6,7 @@
 .mood{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px;align-items:start;margin:-8px 0}
 .title{display:flex;align-items:center;gap:6px;margin-bottom:6px;min-height:30px}
 .text{height:216px;overflow:auto;font-size:13px}
-.note{font-size:13px;color:var(--warn-ink);margin-top:6px}
+.note{font-size:13px;color:var(--ask);margin-top:6px}
 .way{display:grid;gap:10px;border-top:1px solid var(--line);padding-top:14px}
 .drop{display:flex;align-items:center;gap:12px;border:1.5px dashed var(--edge);border-radius:6px;padding:16px;background:var(--work);text-align:left;width:100%}
 .drop:hover:not(:disabled){border-color:var(--pri);background:var(--soft)}

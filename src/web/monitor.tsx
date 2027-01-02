@@ -30,7 +30,7 @@ function Monitored({at, onPick}: Omit<StripUse, 'plan'>) {
     if (onPick) onPick(id); else setOpen(true);
   };
   useKeys({Space: toggle});
-  const small = open && <section className={cx(css.monitor, props.orientation === 'portrait' && css.upright)} aria-label="작은 미리보기"><div><b>미리보기</b><IconButton icon="x" label="미리보기 닫기" onClick={close} /></div>{stage}</section>;
+  const small = open && <section className={cx(css.monitor, props.orientation === 'portrait' && css.upright)} data-sheet="" aria-label="작은 미리보기"><div><b>미리보기</b><IconButton icon="x" label="미리보기 닫기" onClick={close} /></div>{stage}</section>;
   return (
     <>
       {/* 자리가 없는 화면에서는 타임라인 위에 한 줄로 놓는다 */}

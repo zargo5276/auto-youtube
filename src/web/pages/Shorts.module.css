@@ -18,8 +18,8 @@
 .picking li>button:hover{background:var(--soft);color:var(--ink)}
 .lines mark{background:var(--mark);color:inherit;border-radius:3px;padding:0 2px}
 .lines .was{color:var(--sub);text-decoration:line-through}
-.why{margin:0 0 6px 56px;font-size:13px;color:var(--warn-ink)}
-.choice{margin:4px 0 10px 48px;background:var(--ai-note);border-radius:6px;padding:12px 10px 10px}
+.why{margin:0 0 6px 56px;font-size:13px;color:var(--ask)}
+.choice{margin:4px 0 10px 48px;background:var(--note);border-radius:6px;padding:12px 10px 10px}
 .choice>p{margin:0 0 4px 10px}
 .ask{margin:2px 0 10px 56px}
 

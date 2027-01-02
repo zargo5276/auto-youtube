@@ -151,7 +151,7 @@ function Refining() {
   return (
     <div className={css.two}>
       <div className={part.work}>
-        <div className={css.heading}><h1>요청을 검색 내용으로 정리하고 있습니다</h1><p className={ui.m}>대본과 비교해 빠진 정보를 채웁니다.</p></div>
+        <div className={css.heading}><h2 className={part.title}>요청을 검색 내용으로 정리하고 있습니다</h2><p className={ui.m}>대본과 비교해 빠진 정보를 채웁니다.</p></div>
         {rows.map(([name, place]) => { const raw = asks.find((a) => a.id === askId(place))?.raw; return <div key={askId(place)} className={css.pair}><b>{name}</b><p className={raw ? undefined : css.none}>{raw || '요청 없음'}</p>{raw ? <Spinner /> : <Icon name="cr" />}<div>{raw && <Bones widths={['92%', '58%']} />}</div><span /></div>; })}
       </div>
       <aside className={cx(part.pane, part.right)}>

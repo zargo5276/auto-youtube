@@ -17,7 +17,8 @@ import {toneFile} from './tone.ts';
  * 음성 모델, AI 회사, 자료처는 가짜다. 줄은 다른 사람(C)이 잡아 둔다.
  */
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'studio-test-')), DATA = path.join(dir, 'data'), MODELS = path.join(dir, 'models');
-Object.assign(process.env, {SERVER_MODE: '1', DATA_DIR: DATA, MODELS_DIR: MODELS, TEMP: dir, TMP: dir, CLAUDE_BIN: path.join(import.meta.dirname, 'fake-claude.ts')});
+// 서버가 그리는 방식에서는 영상 만들기가 처음부터 끝까지 줄에 선다. 접속한 브라우저가 그리는 방식은 visitor.test.ts가 본다
+Object.assign(process.env, {SERVER_MODE: '1', FILM_BY: 'server', DATA_DIR: DATA, MODELS_DIR: MODELS, TEMP: dir, TMP: dir, CLAUDE_BIN: path.join(import.meta.dirname, 'fake-claude.ts')});
 delete process.env.ENV_FILE;
 (await import('../src/server/vault.ts')).useVault(randomBytes(32).toString('base64url'));
 const {accountOf, inAccount} = await import('../src/server/account.ts'), {createApp} = await import('../src/server/app.ts'), files = await import('../src/server/files.ts'), heavy = await import('../src/server/heavy.ts'), jobs = await import('../src/server/jobs.ts');

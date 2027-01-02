@@ -12,13 +12,17 @@ export const morphFrom = (el: HTMLElement | null) => { from = el; };
 export function moveTo(change: () => void) {
   const start = from;
   from = null;
+  moveInto(change, start, () => document.querySelector<HTMLElement>('main [data-film]'));
+}
+/** start의 그림이 target의 자리로 간다 */
+export function moveInto(change: () => void, start: HTMLElement | null, target: () => HTMLElement | null) {
   if (isCalm()) return change();
   let end: HTMLElement | null = null;
   start?.style.setProperty(NAME, 'film');
   const moving = document.startViewTransition(() => {
     flushSync(change);
     start?.style.removeProperty(NAME);
-    if (start) end = document.querySelector<HTMLElement>('main [data-film]');
+    if (start) end = target();
     end?.style.setProperty(NAME, 'film');
   });
   // 넘어가는 중에 또 누르면 앞의 움직임은 건너뛴다. 그때 나오는 알림은 오류가 아니다

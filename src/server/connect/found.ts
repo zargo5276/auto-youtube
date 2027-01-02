@@ -72,7 +72,7 @@ async function searchNow(project: string, source: Source, q: string, signal: Abo
     } catch (e) {
       signal?.throwIfAborted();
       if (!(e instanceof Busy)) {
-        console.error(`${source} 검색 실패: ${e instanceof AppError ? e.message : (e as Error).name}`);
+        console.error(`${source} 검색 실패: ${e instanceof AppError ? e.code : (e as Error).name}`);
         return {state: 'failed', items: [], total: 0};
       }
       // Pixabay는 1분 단위로 세므로 한 번만 1분 쉰다

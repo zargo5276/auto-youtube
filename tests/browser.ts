@@ -23,7 +23,7 @@ export async function open(url: string, /** 브라우저를 켤 때 더할 것. 
         await page.setViewportSize(size);
         await page.evaluate(() => document.fonts.ready);
         await shot(name, size.width);
-        const over = await page.evaluate(() => [...document.querySelectorAll('button, h1, h2, dt, dd, td, th, header *, aside *, nav *')].filter((e) => e.scrollWidth > e.clientWidth + 1 && e.clientWidth > 0 && !['inline', 'contents'].includes(getComputedStyle(e).display) && getComputedStyle(e).textOverflow !== 'ellipsis' && !(e instanceof HTMLInputElement) && !e.closest('[data-film]')).map((e) => `${e.tagName} ${e.className} ${e.textContent?.slice(0, 30)}`));
+        const over = await page.evaluate(() => { /* 색연필로 그린 고리는 일부러 그림 밖으로 나간다 */ const drawn = [...document.querySelectorAll<SVGElement>('[data-drawn]')]; for (const d of drawn) d.style.display = 'none'; const found = [...document.querySelectorAll('button, h1, h2, dt, dd, td, th, header *, aside *, nav *')].filter((e) => e.scrollWidth > e.clientWidth + 1 && /* 1px은 낭독기에만 읽히는 글이다 */ e.clientWidth > 1 && !['inline', 'contents'].includes(getComputedStyle(e).display) && getComputedStyle(e).textOverflow !== 'ellipsis' && !(e instanceof HTMLInputElement) && !e.closest('[data-film]')).map((e) => `${e.tagName} ${e.className} ${e.textContent?.slice(0, 30)}`); for (const d of drawn) d.style.display = ''; return found; });
         assert.deepEqual(over, [], `${name} ${size.width}: 넘치는 글`);
         const text = await page.locator('body').innerText();
         assert.deepEqual(HIDDEN.filter((word) => text.includes(word)), [], `${name}: 1차에 숨길 말`);

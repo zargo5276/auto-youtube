@@ -44,14 +44,14 @@ const look = async (name: string, phone = true) => {
 };
 const google = () => page.getByRole('button', {name: 'Google 계정으로 로그인'}), enter = async (p: typeof person) => { person = p; await page.goto(URL_); await google().click(); };
 const P = `/p/${EXAMPLE_ID}`;
-/** 자료 폴더의 모든 파일. 쓰기 전용 기록(-wal, -shm)은 로그인 부품의 것이라 뺀다 */
-const printOf = () => Object.fromEntries(fs.readdirSync(app.data, {recursive: true, withFileTypes: true}).filter((f) => f.isFile() && !f.parentPath.includes('models') && !f.name.startsWith('auth.db')).map((f) => { const file = path.join(f.parentPath, f.name); return [file, createHash('sha256').update(fs.readFileSync(file)).digest('hex')]; }));
+/** 자료 폴더의 모든 파일. 쓰기 전용 기록(-wal, -shm)은 로그인 부품의 것이라 빼고, 요청마다 한 줄이 느는 서버의 기록(logs)도 뺀다 */
+const printOf = () => Object.fromEntries(fs.readdirSync(app.data, {recursive: true, withFileTypes: true}).filter((f) => f.isFile() && !f.parentPath.includes('models') && path.basename(f.parentPath) !== 'logs' && !f.name.startsWith('auth.db')).map((f) => { const file = path.join(f.parentPath, f.name); return [file, createHash('sha256').update(fs.readFileSync(file)).digest('hex')]; }));
 
-test('Google 값이 있으면 Google 버튼만 나온다. 로고는 20px이고 색과 글은 Google이 정한 대로다', async () => {
+test('Google 값이 있으면 Google 버튼만 나온다. 색과 글은 Google이 정한 대로이고, 크기는 정해진 비율 그대로 1.3배다', async () => {
   await page.goto(URL_);
   await google().waitFor();
   assert.equal(await page.locator('#password').count(), 0);
-  assert.deepEqual(await google().evaluate((b) => { const s = getComputedStyle(b), i = b.querySelector('img')!; return [s.backgroundColor, s.color, s.height, s.paddingLeft, i.width, i.height, i.naturalWidth > 0]; }), ['rgb(255, 255, 255)', 'rgb(31, 31, 31)', '40px', '12px', 20, 20, true]);
+  assert.deepEqual(await google().evaluate((b) => { const s = getComputedStyle(b), i = b.querySelector('img')!; return [s.backgroundColor, s.color, s.height, s.paddingLeft, i.width, i.height, i.naturalWidth > 0]; }), ['rgb(255, 255, 255)', 'rgb(31, 31, 31)', '52px', '15.6px', 26, 26, true]);
   await look('google-login');
 });
 
@@ -78,7 +78,7 @@ test('로그인하지 않고 예시의 모든 단계를 둘러본다. 고치려 
   await page.goto(URL_);
   page.on('request', seen);
   page.on('response', got);
-  await page.getByRole('link', {name: /예시의 대본과 편집 화면 둘러보기/}).click();
+  await page.getByRole('link', {name: '예시로 둘러보기', exact: true}).click();
   await screen.ready('예시 영상, 보기 전용');
   await page.getByText('발사 두 시간 전').first().waitFor();
   assert.doesNotMatch(await page.locator('body').innerText(), /내 영상으로 돌아가기|로그아웃/);

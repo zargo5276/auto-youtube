@@ -33,11 +33,12 @@ const now = () => new Date().toISOString();
 export async function twice<T>(call: (note: string) => Promise<T>, problems: (answer: T) => string[]): Promise<{answer: T; problems: string[]; failed: AppError | null}> {
   const answer = await call(''), found = problems(answer);
   if (!found.length) return {answer, problems: [], failed: null};
-  console.log(`AI 답을 다시 받습니다. ${found.slice(0, 5).join(' / ')}`);
+  // 문제의 글에는 제목, 주제, 이용자의 요청이 들어 있다. 수만 적는다
+  console.log(`AI 답을 다시 받습니다. 문제 ${found.length}개`);
   let again: T;
   try { again = await call(`\n먼저 낸 답에 이런 문제가 있었다. 고쳐서 다시 낸다.\n- ${found.slice(0, 20).join('\n- ')}`); } catch (e) {
     if (!(e instanceof AppError) || ['changed', 'pay'].includes(e.code)) throw e;
-    console.error(`다시 받지 못해 첫 답을 씁니다. ${e.message}`);
+    console.error(`다시 받지 못해 첫 답을 씁니다. ${e.code}`);
     return {answer, problems: found, failed: e};
   }
   return {answer: again, problems: problems(again), failed: null};

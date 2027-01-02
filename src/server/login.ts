@@ -97,12 +97,18 @@ const NAME = 'studio', OPTIONS = {prefix: 'host', path: '/', secure: true, httpO
 /** 로그인 유지를 고르면 30일, 아니면 브라우저를 닫을 때까지이고 길어도 12시간 */
 export const LONG = 30 * 24 * HOUR, SHORT = 12 * HOUR;
 
+/** 가입할 때의 확인(legal.ts). again은 확인한 뒤에 판이 바뀌어 다시 확인받아야 하는 것 */
+export type Confirmed = 'yes' | 'again' | 'no';
+export type Member = {account: Account; /** 가입한 때 */ joined: number; confirmed: boolean};
 /** 로그인하는 방법 하나. 비밀번호면 enter가, Google이면 start와 back이 있다 */
 export type Login = {
   /** 로그인했으면 누구인지. 아니면 null */ who: (c: Context) => Promise<Who | null>;
   /** 열려 있는 알림을 끊을지 본다 */ alive: (who: Who) => boolean;
   /** 거짓이면 저장하지 못해, 다시 켰을 때 되살아날 수 있다 */ leave: (c: Context, who: Who, everywhere: boolean) => boolean;
   /** 계정과 로그인한 기록을 지운다. Google로 가입했을 때만 있다 */ drop?: (id: string) => void;
+  /** 나이와 이용 조건을 확인했는가. 없으면 확인받을 사람이 없는 서버다 */ confirmed?: (who: Who) => Confirmed;
+  /** 확인한 것을 지금의 판과 함께 적는다 */ confirm?: (who: Who) => void;
+  /** 회원만. 운영자는 넣지 않는다. 운영 지표의 합계를 내는 데만 쓴다 */ members?: () => Member[];
   enter?: (c: Context, password: string, keep: boolean) => Promise<Who>;
   /** Google의 주소를 준다 */ start?: (c: Context, keep: boolean) => Promise<string>;
   /** Google에서 돌아온 요청에 답한다 */ back?: (c: Context) => Promise<Response>;

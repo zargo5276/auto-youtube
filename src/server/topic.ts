@@ -74,7 +74,7 @@ export async function recommend(id: string, {fields = [], like}: Wish, told: () 
 function countLater(id: string, cards: Idea[], told: () => void) {
   for (const {topic} of cards) counting.add(countKey(id, topic));
   told();
-  for (const card of cards) void count(id, card).catch((e: unknown) => console.error(`자료를 세지 못했다: ${(e as Error).message}`)).finally(() => { counting.delete(countKey(id, card.topic)); told(); });
+  for (const card of cards) void count(id, card).catch((e: unknown) => console.error(`자료를 세지 못했다: ${e instanceof AppError ? e.code : (e as Error).name}`)).finally(() => { counting.delete(countKey(id, card.topic)); told(); });
 }
 /** 카드 하나의 자료를 세고 작은 그림 하나를 받는다. 한 곳에 한 번에 하나씩만 묻고 바쁘면 쉬는 일은 search가 한다 */
 async function count(id: string, card: Idea) {

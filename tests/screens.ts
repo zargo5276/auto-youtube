@@ -27,7 +27,7 @@ const look = (name: string) => screen.look(name), button = (name: string | RegEx
 test('처음: 영상이 없으면 예시를 먼저 보이고 주제를 묻는다. 만들면 주제 화면으로 간다', async () => {
   await page.goto(app.url);
   await page.getByRole('heading', {name: '우주로 간 샌드위치'}).waitFor();
-  await ready('내 영상 만들기');
+  await ready('첫 영상까지 3단계');
   // 이 PC에서 로그인 없이 켜면 내 계정과 한도가 나오지 않는다
   assert.equal(await page.getByRole('region', {name: '내 계정'}).count(), 0);
   await look('home-empty');

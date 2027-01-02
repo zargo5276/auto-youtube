@@ -59,15 +59,15 @@ test('첫 화면: 로그인 전에는 작은 글꼴과 프로그램만 받고, �
   await page.waitForLoadState('networkidle');
   await page.waitForTimeout(1600);
   assert.deepEqual(got.filter((p) => /Pretendard|Gowun|App-|Film-|\.mp4/.test(p)), []);
-  assert.deepEqual(await page.evaluate(() => [...document.fonts].filter((f) => f.status === 'loaded').map((f) => f.family.replaceAll('"', ''))), ['Studio First', 'Studio First', 'Studio First']);
-  assert.equal(await page.locator('video').evaluate((v: HTMLVideoElement) => v.paused && v.currentTime === 0), true);
-  await page.getByText('발사 약 두 시간 전에 나온 스테이크 아침').waitFor();
+  assert.deepEqual(await page.evaluate(() => [...document.fonts].filter((f) => f.status === 'loaded' && /* 받지 않고 기기에 있는 것을 쓴다 */ !f.family.includes('Studio Wait')).map((f) => `${f.family.replaceAll('"', '')} ${f.weight}`).sort()), ['Studio First 400', 'Studio First 600', 'Studio First Display 700']);
+  assert.equal(await page.getByLabel('예시 영상', {exact: true}).evaluate((v: HTMLVideoElement) => v.paused && v.currentTime === 0), true);
+  await page.getByText('제미니-타이탄 3호의 조종사 존 W. 영이').first().waitFor();
   assert.deepEqual(await faint(page), []);
   // 장면을 누르면 그 장면에서 멈춘 그림과 근거가 나온다
   await page.getByRole('button', {name: /샌드위치는 다른 동료가/}).click();
-  await page.getByText('예비 조 선장 월리 시라가 샀다').waitFor();
-  await page.waitForFunction(() => document.querySelector('video')!.currentTime > 9);
-  assert.equal(await page.locator('video').evaluate((v: HTMLVideoElement) => v.paused), true);
+  await page.getByText('영은 동료 우주비행사이자 예비 조 선장인').first().waitFor();
+  await page.waitForFunction(() => document.querySelector<HTMLVideoElement>('video[aria-label="예시 영상"]')!.currentTime > 9);
+  assert.equal(await page.getByLabel('예시 영상', {exact: true}).evaluate((v: HTMLVideoElement) => v.paused), true);
   await page.setViewportSize({width: 390, height: 844});
   assert.deepEqual(await wide(page), []);
   await page.setViewportSize({width: 1440, height: 900});
@@ -77,19 +77,19 @@ test('첫 화면: 로그인 전에는 작은 글꼴과 프로그램만 받고, �
 });
 
 test('첫 화면의 움직임: 소리 없이 한 번 재생하고, 멈추면 근거가 나오고, 끝나면 되풀이하지 않는다', async () => {
-  const moving = await screen.browser.newPage({viewport: {width: 1280, height: 720}, reducedMotion: 'no-preference'}), button = (name: string) => moving.getByRole('button', {name, exact: true}), video = moving.locator('video');
+  const moving = await screen.browser.newPage({viewport: {width: 1280, height: 720}, reducedMotion: 'no-preference'}), button = (name: string) => moving.getByRole('button', {name, exact: true}), video = moving.getByLabel('예시 영상', {exact: true});
   await moving.goto(URL_);
   await button('멈추기').waitFor();
   assert.deepEqual(await video.evaluate((v: HTMLVideoElement) => [v.muted, v.loop]), [true, false]);
-  assert.equal(await moving.getByText('발사 약 두 시간 전에 나온 스테이크 아침').isVisible(), true, '첫 장면의 근거는 읽는 동안 남는다');
-  await moving.getByText('그런데 이 사람, 주머니에 샌드위치를 하나 챙겼어요.').waitFor();
-  assert.equal(await moving.getByText('화면에 쓴 자료', {exact: true}).count(), 0, '재생 중에는 대사와 출처만 바뀐다');
+  assert.equal(await moving.getByText('제미니-타이탄 3호의 조종사 존 W. 영이').first().isVisible(), true, '첫 장면의 근거가 함께 보인다');
+  await moving.getByText('그런데 이 사람, 주머니에 샌드위치를 하나 챙겼어요.').first().waitFor();
+  await moving.getByText('영은 발사대로 나가면서').first().waitFor();
   await button('멈추기').click();
-  await moving.getByText('발사대로 가면서 우주복 주머니에 넣었다').waitFor();
+  assert.equal(await moving.getByText('영은 발사대로 나가면서').first().isVisible(), true, '멈춰도 그 장면의 근거가 남는다');
   await button('이어서 보기').click();
   await video.evaluate((v: HTMLVideoElement) => { v.currentTime = v.duration - 0.4; });
   await button('소리와 함께 다시 보기').waitFor();
-  await moving.getByText('처음으로 여섯 번 우주에 간 사람이다').waitFor();
+  await moving.getByText('간 첫 우주비행사였다').first().waitFor();
   await moving.waitForTimeout(400);
   assert.equal(await video.evaluate((v: HTMLVideoElement) => v.paused && v.ended), true);
   await button('소리와 함께 다시 보기').click();

@@ -2,6 +2,8 @@ import {useSyncExternalStore} from 'react';
 
 /** 인터넷에 올린 서버가 준 화면인가. 서버가 index.html에 표시를 넣는다. 이 PC에서 켜면 언제나 거짓이다 */
 export const SITE = document.querySelector('meta[name="site"]')?.getAttribute('content') === 'server';
+/** 영상의 그림을 이 브라우저가 그리는가 (draw.tsx) */
+export const DRAWS = document.querySelector('meta[name="film"]')?.getAttribute('content') === 'browser';
 /** 자료가 있고 일을 하는 곳을 부르는 말 */
 export const HERE = SITE ? '서버' : '이 PC';
 
@@ -9,7 +11,7 @@ export const HERE = SITE ? '서버' : '이 PC';
 
 /** null은 아직 모르는 때다 */
 let signed: boolean | null = SITE ? null : true;
-export type Me = {name: string | null; email: string | null; /** 이 사이트의 운영자인가 */ owner: boolean};
+export type Me = {name: string | null; email: string | null; /** 이 사이트의 운영자인가 */ owner: boolean; /** 가입할 때의 확인을 마쳤는가. again은 약관이 바뀌어 다시 확인받는 것이고, 서버가 적지 않으면 마친 것으로 본다 */ confirmed?: 'yes' | 'again' | 'no'};
 /** 어떻게 들어오는 곳인지와 누구인지. 바뀔 때마다 새것으로 둔다 */
 let door: {how: 'none' | 'password' | 'google'; me: Me | null} = {how: 'none', me: null};
 const watchers = new Set<() => void>();

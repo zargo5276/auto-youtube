@@ -3,7 +3,7 @@ import {choiceFor, costOf, EPISODE, FREE_AI, isLight, isPaid, KEY_GROUPS, MAKERS
 import {act, ApiError, client, read, server, useSettings, type SettingsData} from '../api.ts';
 import {part, Radio} from '../parts.tsx';
 import {HERE, SITE} from '../site.ts';
-import {Button, cx, Dialog, Notice, Spinner, toast, ui} from '../ui.tsx';
+import {Button, cx, Dialog, Icon, Notice, Spinner, toast, ui} from '../ui.tsx';
 import css from './Settings.module.css';
 
 /** 글을 쓰고 고르는 AI를 고르고, 회사마다 API 키를 넣는다 (docs/30 6-4) */
@@ -29,7 +29,7 @@ function episode(ai: AiSet, role: Role, choice: Choice) {
 }
 
 export function Ai() {
-  const {data} = useSettings(), [open, setOpen] = useState<Role | 'free' | null>(null);
+  const {data} = useSettings(), [open, setOpen] = useState<Role | 'free' | null>(() => (/* 첫 영상까지의 안내에서 “연결하기”를 누르고 온 길 */ location.hash === '#connect' ? 'free' : null));
   if (!data) return <section id="ai" />;
   const {settings: {ai}, ai: {keys, plan}} = data, /** 서버에는 Claude 구독이 없어, 처음 값 그대로면 아직 고르지 않은 것이다 */ none = (c: Choice) => c.maker === 'claude' && !plan, used = ROLES.map(([role]) => ai[role]), free = used.every((c) => c.maker === 'gemini');
   const lost = [...new Set([...used.filter((c) => c.maker !== 'claude' && c.maker !== 'custom' && !keys[c.maker]).map((c) => c.maker as KeyName), ...(ai.main.maker !== 'claude' && !keys.tavily ? ['tavily' as const] : [])])];
@@ -37,11 +37,11 @@ export function Ai() {
     <section id="ai">
       <div className={ui.row}><h2>글 AI</h2><span className={ui.gap} />{!free && <Button size="small" onClick={() => setOpen('free')}>무료로 사용하기</Button>}</div>
       {lost.map((k) => <div key={k} style={{marginTop: 10}}><Notice tone="bad" icon="warn" title={`${NAME[k]} API 키가 없습니다`}>아래 “API 키”에서 키를 입력하거나 다른 AI를 골라 주세요. 그 전에는 이 AI를 쓰는 작업을 시작할 수 없습니다.</Notice></div>)}
-      <table className={css.table} style={{marginTop: 8}}>
+      <table className={cx(css.table, css.stack)} style={{marginTop: 8}}>
         <thead><tr><th>하는 일</th><th>AI</th><th>1분 영상 한 편</th><th /></tr></thead>
         <tbody>
-          {ROLES.map(([role, name]) => <tr key={role}><td><b>{name}</b></td>{none(ai[role]) ? <><td>아직 고르지 않음</td><td /></> : <><td>{nameOf(ai[role])}<small>{NAME[ai[role].maker]}</small></td><td>{episode(ai, role, ai[role])}</td></>}<td><Button size="small" aria-label={`${name} AI 변경`} onClick={() => setOpen(role)}>변경</Button></td></tr>)}
-          <tr><td><b>웹 검색</b></td><td>{none(ai.main) ? '아직 고르지 않음' : ai.main.maker === 'claude' ? 'Claude가 직접 검색' : 'Tavily'}</td><td>{none(ai.main) ? '' : ai.main.maker === 'claude' ? '구독에 포함' : '무료 횟수 약 26회'}</td><td className={ui.s}>위의 AI에 따라 정해짐</td></tr>
+          {ROLES.map(([role, name]) => <tr key={role}><td><b>{name}</b></td>{none(ai[role]) ? <><td data-name="AI">아직 고르지 않음</td><td /></> : <><td data-name="AI">{nameOf(ai[role])}<small>{NAME[ai[role].maker]}</small></td><td data-name="1분 영상">{episode(ai, role, ai[role])}</td></>}<td><Button size="small" aria-label={`${name} AI 변경`} onClick={() => setOpen(role)}>변경</Button></td></tr>)}
+          <tr><td><b>웹 검색</b></td><td data-name="도구">{none(ai.main) ? '아직 고르지 않음' : ai.main.maker === 'claude' ? 'Claude가 직접 검색' : 'Tavily'}</td><td data-name={none(ai.main) ? undefined : '1분 영상'}>{none(ai.main) ? '' : ai.main.maker === 'claude' ? '구독에 포함' : '무료 횟수 약 26회'}</td><td className={ui.s}>위의 AI에 따라 정해짐</td></tr>
         </tbody>
       </table>
       <p className={css.note}>{used.some(none) ? '무료로 시작하려면 “무료로 사용하기”를 눌러 주세요.' : used.some((c) => isPaid(c, ai.custom)) ? '비용이 드는 작업은 시작할 때마다 예상 금액을 먼저 보여 드립니다.' : '지금 고른 AI는 쓸 때마다 나가는 돈이 없습니다.'} 한도에 걸려도 다른 AI로 저절로 바뀌지 않습니다.</p>
@@ -192,13 +192,14 @@ async function choose(next: Pick<AiSet, Role>, agreed: boolean, done: () => void
   done();
 }
 
+const FREE_KEYS = [['gemini', 'Gemini 무료 키', '구글 AI Studio에서 만듭니다. 카드가 필요 없습니다.'], ['tavily', 'Tavily 무료 키', '웹에서 근거를 찾을 때 씁니다. 카드가 필요 없습니다.']] as const;
 function Free({data: {settings: {ai}, ai: {keys, plan}}, onClose}: {data: SettingsData; onClose: () => void}) {
   const known = [ai.main.maker, ai.light.maker].includes('gemini'), [agreed, setAgreed] = useState(known), ready = agreed && keys.gemini && keys.tavily;
   return (
     <Dialog title="무료로 사용하기" width={560} onClose={onClose} foot={<><Button onClick={onClose}>취소</Button><span className={ui.gap} /><Button look="primary" disabled={!ready} onClick={() => choose(FREE_AI, agreed, onClose)}>이 구성으로 바꾸기</Button></>}>
       <p>글은 Gemini 무료가 쓰고, 웹 검색은 Tavily가 합니다. 두 곳 모두 무료 횟수 안에서만 쓰며, 하루 횟수가 차면 작업을 멈추고 알립니다.</p>
       {!known && <Warning agreed={agreed} onAgree={setAgreed} />}
-      <Needs names={['gemini', 'tavily']} keys={keys} />
+      <ol className={css.connect}>{FREE_KEYS.map(([name, title, about], i) => <li key={name}><h3>{keys[name] && <Icon name="check" />}{i + 1} / {FREE_KEYS.length} {title}</h3>{keys[name] ? <p>저장됨{keys[name].tail && `, 끝 4자 ${keys[name].tail}`}</p> : <><p>{about}</p><KeyForm name={name} /></>}</li>)}</ol>
       <p className={css.note}>무료 횟수는 구글이 계정마다 다르게 정하고 미리 알려 주지 않습니다. 언제든 {plan ? 'Claude 구독으로 되돌릴' : '다른 AI로 바꿀'} 수 있습니다.</p>
     </Dialog>
   );
@@ -235,8 +236,10 @@ function Pick({role, data: {settings: {ai}, ai: {keys, plan}}, onClose}: {role: 
 }
 /** 다른 화면이 쓰는 한 줄: 이 일을 어떤 AI가 하고 돈이 드는가 */
 export function useAiNote(task: Parameters<typeof choiceFor>[1]) {
-  const ai = useSettings().data?.settings.ai;
+  const {data} = useSettings(), ai = data?.settings.ai;
   if (!ai) return '';
   const c = choiceFor(ai, task);
+  // 서버에는 Claude 구독이 없다. 처음 값 그대로면 아직 고르지 않은 것이다
+  if (c.maker === 'claude' && !data.ai.plan) return '글을 쓸 AI를 아직 고르지 않았습니다. 설정의 “글 AI”에서 먼저 골라 주세요.';
   return isPaid(c, ai.custom) ? `시작하기 전에 ${nameOf(c)}의 예상 금액을 보여 드립니다.` : `${c.maker === 'claude' ? 'Claude 구독을' : c.maker === 'custom' ? '직접 입력한 AI를' : `${NAME[c.maker]}를`} 쓰고 추가 비용은 없습니다.`;
 }

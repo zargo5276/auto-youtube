@@ -124,7 +124,7 @@ test('파일을 올리면 검사하고, 찢어지고 시끄러운 녹음은 다�
   await page.getByRole('alert').getByText('사용할 수 없는 녹음 파일입니다').waitFor();
   expectStatus(415);
   await page.getByLabel('녹음 파일').setInputFiles(path.join(r.dir, 'bad.wav'));
-  assert.equal(await page.getByRole('alert').count(), 0, '다른 파일을 고르면 앞의 까닭은 사라진다');
+  assert.equal(await page.getByRole('alert').filter({hasText: /./}).count(), 0, '다른 파일을 고르면 앞의 까닭은 사라진다');
   await look('voice-file');
   await button('검사하고 저장').click();
   await shown('다시 녹음해야 합니다');

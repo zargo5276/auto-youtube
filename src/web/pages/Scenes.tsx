@@ -4,6 +4,7 @@ import {ProjectFrame} from '../frame.tsx';
 import {act, server} from '../api.ts';
 import {morphFrom} from '../morph.ts';
 import {MonitorSlot} from '../monitor.tsx';
+import {LiveClip, picture} from '../picture.tsx';
 import {AiMark, FileDialog, KINDS, part, Planned, RELATIONS, Thumb} from '../parts.tsx';
 import {useCurrent, type Media} from '../project.tsx';
 import {Button, clock, cx, Icon, Notice, Segmented, Spinner, timeText, ui} from '../ui.tsx';
@@ -46,18 +47,22 @@ export function Scenes() {
 
 /* ───────── 장면 벽 ───────── */
 
+/** 영상 안에서의 움직임을 벽에서도 비슷하게 보인다 */
+const MOVES: Record<string, string> = {none: 'still', out: 'out', pan: 'pan', down: 'pan'};
+/** 벽을 처음 연 때에만 장면이 차례로 밝아진다 */
+let dawned = false;
 type Filter = 'all' | 'check' | 'changed';
 /** 제목이 없으면 장면을 골라 볼 수 있다 */
 function Wall({title, at, onPick}: {title?: string; at?: string; onPick?: (id: string) => void}) {
   const t = useCurrent(), [size, setSize] = useState(232), tall = t.data.project.format === 'short', [filter, setFilter] = useState<Filter>('all'), [making, setMaking] = useState(false), {board} = t.data.view, moved = (row: Row) => { const {scene} = mediaOf(t.data, row); return Boolean(scene && (scene.pick !== scene.first_pick || scene.insert)); }, shown = (row: Row) => filter === 'all' || (filter === 'check' ? row.why !== null : moved(row));
-  const groups = groupsOf(t.data).map((g) => ({...g, rows: g.rows.filter(({row}) => shown(row))})).filter((g) => g.rows.length), tiny = size < 120, plain = !tiny && t.data.view.board.length <= MANY;
+  const groups = groupsOf(t.data).map((g) => ({...g, rows: g.rows.filter(({row}) => shown(row))})).filter((g) => g.rows.length), tiny = size < 120, plain = !tiny && groups.length > 1 && t.data.view.board.length <= MANY, [dawn] = useState(() => { const first = !dawned && !title && board.length <= MANY; dawned = true; return first; });
   const cell = (row: Row, number: number) => <Cell key={row.id} row={row} number={number} tall={tall} current={row.id === at} onPick={onPick} />;
   return (
-    <div className={css.board}>
-      <div className={css.bar}>{title ? <h2>{title}</h2> : <Segmented label="보일 장면" value={filter} options={[{value: 'all', text: `전체 ${board.length}`}, {value: 'check', text: `확인 필요 ${toCheck(t.data).length}`}, {value: 'changed', text: `변경함 ${board.filter(moved).length}`}]} onChange={setFilter} />}<span className={ui.gap} />{!title && <><Button size="small" look="ghost" icon="photo" disabled={t.running !== null} onClick={() => setMaking(true)}>AI로 만들기</Button><Button size="small" look="ghost" icon="pen" disabled={t.running !== null} onClick={() => t.go('ask')}>자료 요청 수정</Button></>}<label className={part.row}><Icon name="photo" size={14} /><input type="range" min={58} max={340} value={size} aria-label="미리보기 크기" onChange={(e) => setSize(Number(e.target.value))} /><Icon name="photo" /></label></div>
+    <div className={cx(css.board, dawn && css.dawn)} data-sheet="">
+      <div className={css.bar}>{title ? <h2>{title}</h2> : <Segmented label="보일 장면" value={filter} options={[{value: 'all', text: `전체 ${board.length}`}, {value: 'check', text: `확인 필요 ${toCheck(t.data).length}`}, {value: 'changed', text: `변경함 ${board.filter(moved).length}`}]} onChange={setFilter} />}<span className={ui.gap} />{!title && <><Button size="small" icon="photo" disabled={t.running !== null} onClick={() => setMaking(true)}>AI로 만들기</Button><Button size="small" icon="pen" disabled={t.running !== null} onClick={() => t.go('ask')}>자료 요청 수정</Button></>}<label className={part.row}><Icon name="photo" size={14} /><input type="range" min={58} max={340} value={size} aria-label="미리보기 크기" onChange={(e) => setSize(Number(e.target.value))} /><Icon name="photo" /></label></div>
       <div className={cx(css.wall, tiny && css.tiny)} style={{'--side': `${tall ? Math.round(size * 0.62) : size}px`} as CSSProperties}>
         {!groups.length ? <div className={css.nothing}><div><Icon name="check" size={32} /><h2>{filter === 'check' ? '확인할 장면이 없습니다' : '변경한 장면이 없습니다'}</h2><Button onClick={() => setFilter('all')}>전체 보기</Button></div></div> : plain
-          ? <div className={cx(css.cells, css.flow)}>{groups.flatMap((g) => g.rows.map(({row, at: n}, i) => <div key={row.id} className={css.column}><h3 className={i ? css.on : undefined}>{!i && <><span>{g.name}</span><span className={ui.s}>{clock(g.start)}</span></>}</h3>{cell(row, n + 1)}</div>))}</div>
+          ? <div className={cx(css.cells, css.flow)}>{groups.flatMap((g) => g.rows.map(({row, at: n}, i) => <div key={row.id} className={css.column}>{i ? <i className={css.gap} /> : <h3><span>{g.name}</span><span className={ui.s}>{clock(g.start)}</span></h3>}{cell(row, n + 1)}</div>))}</div>
           : groups.map((g) => <section key={g.key}><h3 className={css.sticky}>{g.name}<span className={ui.s}>{clock(g.start)}, {g.rows.length}개 장면</span></h3><div className={css.cells}>{g.rows.map(({row, at: n}) => cell(row, n + 1))}</div></section>)}
       </div>
       {making && <MakeMany onClose={() => setMaking(false)} />}
@@ -69,19 +74,19 @@ function Cell({row, number, tall, current, onPick}: {row: Row; number: number; t
   const t = useCurrent(), {scene, picked} = mediaOf(t.data, row), missing = row.searched && !picked, making = t.data.makes.some((m) => m.scene === row.id && m.state !== 'failed' && !m.waiting), relation = scene?.candidates.find((c) => c.media === picked?.id)?.relation;
   const inside = (
     <>
-      <span className={cx(css.picture, tall && css.tall)}>
-        {picked ? <Thumb of={picked} bare /> : missing ? <span className={css.none}><Icon name="search" /></span> : t.running === 'find' ? <span className={cx(part.thumb, part.waiting)} /> : <Planned method={scene?.draw?.kind} clip={scene?.media === 'clip'} />}
-        {(missing || row.why || making) && <span className={css.top}>{making && <span className={cx(ui.tag, ui.tagDark)}><Icon name="clock" />AI로 만드는 중</span>}{missing ? <span className={cx(ui.tag, ui.tagBad)}><Icon name="warn" />자료 없음</span> : <span className={cx(ui.tag, ui.tagFlag)}><Icon name="flag" />확인 필요</span>}</span>}
+      <span className={cx(css.picture, picture.moving, tall && css.tall)} data-move={picked?.kind === 'clip' ? 'still' : MOVES[scene?.motion ?? '']}>
+        {picked ? <Thumb of={picked} bare>{picked.kind === 'clip' && picked.file && <LiveClip src={`/api/media/${t.id}/asset/${picked.id}`} from={scene?.start ?? 0} />}</Thumb> : missing ? <span className={css.none}><Icon name="search" /></span> : t.running === 'find' ? <span className={cx(part.thumb, part.waiting)} /> : <Planned method={scene?.draw?.kind} clip={scene?.media === 'clip'} />}
+        {(missing || row.why || making) && <span className={css.top}>{making && <span className={cx(ui.tag, ui.tagDark)}><Icon name="clock" />AI로 만드는 중</span>}{missing ? <span className={cx(ui.tag, ui.tagBad)}><Icon name="warn" />자료 없음</span> : <span className={css.need}><Icon name="flag" />확인 필요</span>}</span>}
         {(missing || row.why) && <i className={css.mark}><Icon name={missing ? 'warn' : 'flag'} /></i>}
         {picked && <span className={css.bottom}>{picked.ai && <AiMark of={picked} />}{relation && relation !== 'off' && relation !== 'real' && <span className={cx(ui.tag, part[relation])}>{RELATIONS[relation]}</span>}<Kind of={picked} /></span>}
       </span>
-      <p><span className={ui.s}>{clock(row.start)}</span> {row.text}</p>
+      <p><time>{clock(row.start)}</time>{row.text}</p>
     </>
   );
   const look = cx(css.cell, missing && css.missing, picked && row.why && css.flag, current && css.current), label = `${number}번 장면${missing ? ', 자료 없음' : row.why ? ', 확인 필요' : ''}: ${row.text}`, title = [picked?.title, row.why].filter(Boolean).join('\n') || undefined;
-  return onPick ? <button type="button" id={`cell-${row.id}`} className={look} aria-label={label} title={title} onClick={(e) => { if (e.detail) morphFrom(e.currentTarget.querySelector('img')); onPick(row.id); }}>{inside}</button> : <div id={`cell-${row.id}`} className={look} role="group" aria-label={label} title={title}>{inside}</div>;
+  return onPick ? <button type="button" id={`cell-${row.id}`} className={look} style={{'--k': number} as CSSProperties} aria-label={label} title={title} onClick={(e) => { if (e.detail) morphFrom(e.currentTarget.querySelector('img')); onPick(row.id); }}>{inside}</button> : <div id={`cell-${row.id}`} className={look} role="group" aria-label={label} title={title}>{inside}</div>;
 }
-const Kind = ({of: m}: {of: Media}) => <span className={cx(ui.tag, ui.tagDark)}><Icon name={KINDS[m.kind][1]} />{KINDS[m.kind][0]}</span>;
+const Kind = ({of: m}: {of: Media}) => <span className={css.kind}>{KINDS[m.kind][0]}</span>;
 
 /* ───────── 오른쪽: 찾는 동안, 멈췄을 때, 고를 때 ───────── */
 
@@ -159,7 +164,7 @@ function Queue() {
       <div className={part.scroll} style={{padding: '10px 12px'}}>
         {t.data.trials.undo > 0 && <div style={{marginBottom: 10}}><Notice icon="undo" title={`요청에 맞춰 ${t.data.trials.undo}개 장면을 바꿨습니다`}><Button size="small" disabled={t.running !== null} onClick={async () => { await act(server.projects[':p'].trials.undo.$post({param: {p: t.id}})); await t.refresh(); }}>한 번에 되돌리기</Button></Notice></div>}
         {!list.length && <Notice icon="check" title="모두 확인했습니다">장면을 누르면 언제든 바꿀 수 있습니다.</Notice>}
-        {list.map(({row, number}) => { const {picked} = mediaOf(t.data, row); return <button key={row.id} type="button" className={css.check} onClick={() => openScene(t, row.id)}>{picked ? <Thumb of={picked} bare /> : <span className={css.none}><Icon name="search" /></span>}<span><b>{number}번. {row.why}</b><span className={ui.s}>{row.text}</span></span></button>; })}
+        {list.map(({row, number}) => { const {picked} = mediaOf(t.data, row); return <button key={row.id} type="button" className={css.check} onClick={() => openScene(t, row.id)}>{picked ? <Thumb of={picked} bare /> : <span className={css.none}><Icon name="search" /></span>}<b>{number}번. {row.why}</b><span className={ui.s}>{row.text}</span></button>; })}
         <details style={{marginTop: 14}}><summary><b>검색 기록</b></summary><Log /></details>
       </div>
       <div className={part.foot} style={{display: 'block', padding: '11px 16px'}}><LeftToCheck /></div>

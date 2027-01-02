@@ -21,7 +21,7 @@ export function Templates() {
   return (
     <HomeFrame title="영상 템플릿" action={<Button look="primary" icon="plus" onClick={() => go('/template/new')}>템플릿 추가</Button>}>
       <div className={css.page}>
-        <div className={part.work}>
+        <div className={part.work} data-sheet="">
           {data.broken.length > 0 && <div className={css.broken}><BrokenTemplates list={data.broken} /></div>}
           <div className={css.grid} role="radiogroup" aria-label="영상 템플릿">{data.templates.map((x) => (
             <button key={x.id} type="button" role="radio" aria-checked={x.id === t.id} onClick={() => setPicked(x.id)}><Sample look={x.look} images={templateImages(x.id)} caption={CAPTION} /><b>{x.name}</b>{data.used === x.id && <span className={cx(ui.tag, ui.tagGood)}>새 영상의 기본</span>}{!x.basic && <span className={ui.tag}>내 템플릿</span>}<small>{x.say || `자막은 ${rowsOf(x.look)[0]![1]}, 색감은 ${TONES[x.look.tone]}`}</small></button>

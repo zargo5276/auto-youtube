@@ -368,6 +368,10 @@ const Drawn = z.union([
   z.strictObject({label: z.string(), value: z.string(), quote_part: z.string(), source_id: z.string(), /** 견줄 대상. 이 둘이 없는 것은 1.1 전에 만든 화면이고 그때 모양 그대로 그린다 */ versus: z.strictObject({label: z.string(), value: z.string()}).nullable().default(null), /** 뒤에 깐 사진의 번호 */ back: z.string().nullable().default(null)}),
 ]);
 /** AI로 만든 것의 기록. label은 완성 영상의 화면에 "AI로 만든 이미지"를 적는가 */
+/** 제어 글자를 뺀다. 파일 정보처럼 바깥 프로그램에 넘기는 글에 들어 있으면 그 프로그램이 켜지지 않는다 */
+export const plain = (text: string) => text.replace(/\p{Cc}+/gu, ' ').trim();
+/** 이용자가 적은 도구의 이름. 저장한 것을 읽을 때는 거절하지 않는다 */
+export const ToolName = z.string().overwrite(plain).min(1).max(LIMITS.tool);
 export const AiMade = z.strictObject({tool: z.string().trim().min(1).max(LIMITS.tool), model: z.string().nullable(), prompt: z.string().max(LIMITS.order), /** 어느 장면을 위해 만들었는가 */ scene: SceneId.nullable(), made: z.iso.date(), label: z.boolean()});
 export type AiMade = z.infer<typeof AiMade>;
 /** 찾은 것, 고른 것, 내 파일이 한 표에 있다. 고르면 같은 줄에 file이 채워진다 */
@@ -510,6 +514,8 @@ export const FilmFile = z.strictObject({
   voice: z.enum(['basic', 'self', 'allowed']).nullable().default(null),
   /** 만들 때의 유튜브 챕터. 그 뒤에 대사를 고쳐도 이 영상의 시각은 그대로다. 이 칸이 없던 때의 기록은 null */
   chapters: Chapters.nullable().default(null),
+  /** 파일의 정보에 AI로 만든 음성과 장면을 적었는가. 적지 않던 때에 만든 것은 거짓이다 */
+  marked: z.boolean().default(false),
   parts: z.array(z.strictObject({from: Print, first: z.int().min(0), last: z.int().min(0), file: FileName})),
 });
 export type FilmFile = z.infer<typeof FilmFile>;

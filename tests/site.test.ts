@@ -65,7 +65,7 @@ test('로그인하지 않으면 앱의 어떤 주소도 열리지 않는다', as
   for (const {method, path: at} of routes) {
     const url = at.replace(/:\w+/g, (k) => values[k] ?? '1').replace('*', 'x');
     for (const m of method === 'ALL' ? ['GET', 'POST', 'PUT', 'PATCH', 'DELETE'] : method === 'GET' ? ['GET', 'HEAD'] : [method]) {
-      if (url === '/api/login') continue;
+      if (url === '/api/login' || url === '/api/about') continue;
       for (const cookie of forged) {
         const res = await ask(url, {method: m, cookie});
         assert.equal(res.status, 401, `${m} ${url} ${cookie}`);

@@ -8,6 +8,7 @@ import {useCurrent, type SentSection} from '../project.tsx';
 import {ReferenceBox} from '../reference.tsx';
 import {Button, clock, cx, Icon, IconButton, Notice, Segmented, Spinner, toast, ui} from '../ui.tsx';
 import {Lacking, Rewrite} from './Directions.tsx';
+import {OutlineSample} from './Sample.tsx';
 import css from './Outline.module.css';
 
 const LEAST = 4;
@@ -54,7 +55,7 @@ export function Outline() {
           {t.project.brief && !script.lines.length && research.status === 'ok' && script.missing.length > 0 && <div className={css.notice}><Notice tone="ask" icon="warn" title="구성에 넣지 못한 내용이 있습니다">{script.missing.join(' ')}</Notice></div>}
           {script.lines.length > 0 && <div className={css.notice}><Notice tone="ask" icon="warn" title="이미 작성한 대본이 있습니다">여기서 바꾼 순서, 이름, 길이는 대본을 다시 작성해야 반영됩니다. 다시 작성하면 더빙도 처음부터 다시 정합니다.</Notice></div>}
           {Math.abs(total - t.project.target_seconds) > t.project.target_seconds * 0.15 && <p className={cx(ui.s, css.about)}>구간 길이의 합은 {clock(total)}이고 처음에 고른 길이는 {clock(t.project.target_seconds)}입니다. 대본의 길이는 처음에 고른 길이에 맞춥니다.</p>}
-          <div className={cx(css.row, css.columns)}><span /><span>예상 시각</span><span>내용</span><span>화면</span></div>
+          {sections.length > 0 && <div className={cx(css.row, css.columns)}><span /><span>예상 시각</span><span>내용</span><span>화면</span></div>}
           {placed.map((s, i) => (
             <section key={s.id} aria-label={s.name} className={cx(css.row, dragged === s.id && css.dragged, over === s.id && dragged !== s.id && css.over)}
               onDragOver={(e) => { if (dragged) { e.preventDefault(); setOver(s.id); } }} onDrop={(e) => { e.preventDefault(); if (dragged && dragged !== s.id) void move(dragged, i); }}>
@@ -73,6 +74,7 @@ export function Outline() {
               <div className={css.shows}>{s.shows.map((show, n) => <span key={n}><Planned /><span><b>{clock(s.start + (s.seconds * n) / s.shows.length)}</b> {show}</span></span>)}{!s.shows.length && <p className={ui.s}>대본을 쓸 때 정합니다</p>}</div>
             </section>
           ))}
+          {sections.length < 2 && <div className={css.notice}><OutlineSample /></div>}
         </div>
       </div>
       {asking && <Rewrite onClose={() => setAsking(false)} onYes={() => write(true)} />}

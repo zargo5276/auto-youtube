@@ -1,0 +1,28 @@
+/* 색연필 선: 종이에서도 사진에서도 보이게 검은 밑선을 둔다 */
+.loop{position:absolute;inset:-3.2% -2.2%;width:104.4%;height:106.4%;overflow:visible;pointer-events:none;z-index:2}
+.loop path{fill:none;stroke:var(--mark);stroke-width:1.5;stroke-linecap:round;stroke-linejoin:round}
+.loop .under{stroke:var(--sheet);stroke-width:2.7}
+.draw path{stroke-dasharray:1.02;stroke-dashoffset:1.02;animation:draw var(--draw) var(--mv) forwards}
+@keyframes draw{to{stroke-dashoffset:0}}
+@media(prefers-reduced-motion:reduce){.draw path{stroke-dasharray:none}}
+
+/* 훑어보기: 가로 위치가 곧 장면이다 */
+.scrub{position:relative;display:block;width:100%;aspect-ratio:16/9;overflow:hidden;background:var(--black)}
+.scrub img,.scrub video{position:absolute;inset:0;width:100%;height:100%;object-fit:cover}
+.scrub img{opacity:0}
+.scrub .shown{opacity:1}
+.tall img{object-fit:contain}
+.pos{position:absolute;inset:0 auto 0 0;width:2px;margin-left:-1px;background:var(--on-dark);box-shadow:0 0 0 1px var(--rim);opacity:0;z-index:1}
+.going .pos{opacity:1}
+
+/* 마우스를 올리면 그 장면이 영상 안에서처럼 움직인다 */
+.live{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;object-position:50% 25%;opacity:0}
+.live[data-on]{opacity:1}
+@keyframes zoom{to{transform:scale(1.1)}}
+@keyframes pan{from{transform:scale(1.1) translateX(2.4%)}to{transform:scale(1.1) translateX(-2.4%)}}
+@media(prefers-reduced-motion:no-preference){
+  :is(a,button):hover>.moving img{animation:zoom 5s linear both}
+  :is(a,button):hover>.moving[data-move=out] img{animation-direction:reverse}
+  :is(a,button):hover>.moving[data-move=pan] img{animation:pan 6s linear both}
+  :is(a,button):hover>.moving[data-move=still] img{animation:none}
+}

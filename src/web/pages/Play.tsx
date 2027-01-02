@@ -7,7 +7,7 @@ import {useKeys} from '../keys.tsx';
 import {nextRate, stage, useFilm, useStage} from '../player.tsx';
 import {useCurrent, type SceneChange} from '../project.tsx';
 import {FilmStrip} from '../timeline.tsx';
-import {Button, cx, Icon, toast, ui} from '../ui.tsx';
+import {Button, Icon, toast, ui} from '../ui.tsx';
 
 const MARK = '미리보기에서 수정하기로 표시했습니다';
 
@@ -35,11 +35,11 @@ export function Play() {
   const seek = (n: number) => { const s = scenes[n]; if (s) control.seek(s.from / FPS); };
   useKeys({Space: control.toggle, ArrowLeft: () => seek(at - 1), ArrowRight: () => seek(at + 1), KeyX: mark, Escape: () => t.go('edit')});
   return (
-    <ProjectFrame action={<Button look="primary" icon="check" disabled={t.running !== null} onClick={finish}>미리보기 완료</Button>} strip={<FilmStrip {...{props, control, fonts}} full dark at={row.id} onPick={(id) => seek(board.findIndex((b) => b.id === id))} />}>
-      <section className={stage.stage} aria-label="전체 미리보기">
+    <ProjectFrame action={<Button look="primary" icon="check" disabled={t.running !== null} onClick={finish}>미리보기 완료</Button>} strip={<FilmStrip {...{props, control, fonts}} full at={row.id} onPick={(id) => seek(board.findIndex((b) => b.id === id))} />}>
+      <section data-sheet="" className={stage.stage} aria-label="전체 미리보기">
         <div className={stage.bar}><Button size="small" icon="cl" onClick={() => t.go('edit')}>편집으로</Button><b>{at + 1}번 장면</b><Button size="small" icon="pen" onClick={() => openScene(t, row.id)}>자료 바꾸기</Button><span className={ui.gap} /><span className={stage.quiet}>수정할 장면은 표시만 하고 끝까지 볼 수 있습니다</span><Button size="small" onClick={() => setRate(nextRate(rate))}>{rate}배속</Button></div>
         {picture}
-        <div className={stage.mark}><Button className={cx(marked && stage.flagged)} aria-pressed={marked} disabled={!scene || t.running !== null} onClick={mark}><Icon name={marked ? 'check' : 'flag'} />{marked ? '수정하기로 표시함' : '이 장면 수정하기로 표시'}<kbd>X</kbd></Button></div>
+        <div className={stage.mark}><Button look={marked ? 'warn' : undefined} aria-pressed={marked} disabled={!scene || t.running !== null} onClick={mark}><Icon name={marked ? 'check' : 'flag'} />{marked ? '수정하기로 표시함' : '이 장면 수정하기로 표시'}<kbd>X</kbd></Button></div>
       </section>
     </ProjectFrame>
   );

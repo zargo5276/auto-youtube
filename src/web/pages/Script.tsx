@@ -1,4 +1,4 @@
-import {useEffect, useRef, useState, type KeyboardEvent} from 'react';
+import {useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent} from 'react';
 import {act, read, server} from '../api.ts';
 import {mediaOf} from '../board.tsx';
 import {ProjectFrame, Strip, type Clip} from '../frame.tsx';
@@ -75,8 +75,7 @@ export function Script() {
         <div className={part.work}><div className={cx(css.page, plain && css.plain)}>
           <input className={cx(part.bare, css.title)} aria-label="제목" maxLength={100} value={t.project.title} onChange={(e) => t.change({title: e.target.value})} onBlur={t.keepTitle} />
           <div className={css.about}>{t.project.pasted ? <AiNote><Icon name="copy" size={14} />직접 붙여넣은 대본</AiNote> : <AiNote>구성과 조사한 근거를 바탕으로 AI가 작성</AiNote>}<span className={ui.s}>{view.guess ? '시각은 예상이며 더빙하면 확정됩니다' : '더빙한 음성에 맞춘 시각입니다'}</span><span className={ui.gap} /><Button size="small" icon="list" onClick={() => setFacts(true)}>사실 확인 목록</Button><label className={cx(part.row, ui.s)}>글만 보기<input type="checkbox" className={part.switch} checked={plain} onChange={(e) => setPlain(e.target.checked)} /></label></div>
-          <div className={cx(css.line, css.columns)}><span>시각</span><span>대사</span><span>화면</span></div>
-          {groups.map((g, i) => <div key={`${g.id}${i}`}><h2>{g.name}</h2>{g.lines.map(({line: l, at: n}) => {
+          {groups.map((g, i) => <div key={`${g.id}${i}`}><h3 className={css.part}>{g.name}</h3>{g.lines.map(({line: l, at: n}) => {
             const {start, need, voice} = view.lines[n]!, scene = scenes.scenes.filter((s) => s.line_id === l.id)[0], row = view.board.find((b) => b.line_id === l.id), picked = row && mediaOf(t.data, row).picked;
             return (
               <div key={l.id} id={`line-${l.id}`} className={cx(css.line, l.id === line.id && css.on)} onClick={() => { if (l.id !== line.id) pick(l.id); }}>
@@ -87,7 +86,7 @@ export function Script() {
                     <Button look="ghost" size="small" className={css.hover} onClick={() => pick(l.id, 'ai')}>AI로 수정</Button>
                     {voice === 'stale' && !dubbing && <span className={cx(ui.tag, ui.tagAsk)}>음성 다시 만들기 필요</span>}
                   </div></div>
-                <span className={css.shows}>{picked ? <Thumb of={picked} bare /> : <Planned method={scene?.draw?.kind} clip={scene?.media === 'clip'} />}<span title={scene?.shows}>{scene?.shows ?? g.name}</span></span>
+                <span className={css.shows} title={scene?.shows}>{picked ? <Thumb of={picked} bare /> : <Planned method={scene?.draw?.kind} clip={scene?.media === 'clip'} />}<span className={picked ? css.only : undefined} title={scene?.shows}>{scene?.shows ?? g.name}</span></span>
               </div>
             );
           })}</div>)}
@@ -110,6 +109,9 @@ export function Script() {
 
 const setLine = (t: Tools, id: string, patch: Partial<SentLine>) => t.editLines((all) => all.map((l) => (l.id === id ? {...l, ...patch} : l)));
 
+/** 견주어 볼 숫자: 12,000이나 “두 시간”처럼 적은 것 */
+const NUMBER = /(\d[\d,.]*\d|\d|(?<![가-힣])(?:한|두|세|네|다섯|여섯|일곱|여덟|아홉|열|스무|수십|수백) ?(?:시간|분|초|명|개|번|살|달|해|마리|장|대|척|조각|입|사람|배|주))/;
+
 /** 바로 고치는 문장. 모두 지우면 문장을 없앤다. 쓰지 않을 때만 숫자에 표시를 한다 */
 function Sentence({line, number, need, before, onFocus}: {line: Line; number: number; need: string | null; /** AI가 바꾸기 전의 문장 */ before?: string; onFocus: () => void}) {
   const t = useCurrent(), ref = useRef<HTMLSpanElement>(null), [focus, setFocus] = useState(false);
@@ -131,7 +133,7 @@ function Sentence({line, number, need, before, onFocus}: {line: Line; number: nu
     }
     // 근거가 있는 문장의 숫자에는 고른 동안에만 밑줄이 보인다
     const mark = need === 'source' ? css.bad : need === 'check' ? css.ask : line.source_ids.length ? css.pair : null;
-    el.replaceChildren(...(mark ? text.split(/(\d[\d,.]*\d|\d)/) : [text]).map((x, i) => {
+    el.replaceChildren(...(mark ? text.split(NUMBER) : [text]).map((x, i) => {
       if (!mark || i % 2 === 0) return document.createTextNode(x);
       const node = document.createElement('mark');
       node.className = mark;
@@ -150,14 +152,30 @@ function Sentence({line, number, need, before, onFocus}: {line: Line; number: nu
 function Checked({need, done, onOpen}: {need: boolean; done: boolean; onOpen: () => void}) {
   const was = useRef(need), turned = was.current && !need;
   if (need) return <button type="button" className={css.need} onClick={onOpen}><Icon name="flag" />확인 필요</button>;
-  return done ? <span className={cx(css.sure, turned && css.turned)}><Icon name="check" />확인 완료</span> : null;
+  return done ? <span className={cx(css.sure, turned && css.turned)}><Icon name="check" /><i>확인 완료</i></span> : null;
 }
 
 /* ───────── 근거 ───────── */
 
+/** 근거를 고른 문장의 높이에 맞춘다. 아래로 넘치면 넘치지 않는 데까지만 내린다 */
+function useBeside(line: string) {
+  const ref = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const el = ref.current!, pane = el.parentElement!, row = document.getElementById(`line-${line}`), sheet = row?.closest(`.${part.work}`);
+    if (!row || !sheet) return;
+    const place = () => { const room = pane.clientHeight - el.offsetHeight - 32; el.style.translate = `0 ${Math.round(Math.max(0, Math.min(room, row.getBoundingClientRect().top - pane.getBoundingClientRect().top - 8)))}px`; };
+    place();
+    const size = new ResizeObserver(place);
+    size.observe(el); size.observe(pane); size.observe(row);
+    sheet.addEventListener('scroll', place, {passive: true});
+    return () => { size.disconnect(); sheet.removeEventListener('scroll', place); };
+  }, [line]);
+  return ref;
+}
+
 /** onChecked는 아직 확인하지 않은 다음 문장으로 넘어간다. 없으면 거짓이다 */
 function Why({line, number, issues, toAi, onChecked}: {line: Line; number: number; issues: NonNullable<Tools['data']['reviews']['script']>['issues']; toAi: () => void; onChecked: (needs: string[], skip: string) => boolean}) {
-  const t = useCurrent(), {research, scenes, view, script} = t.data, need = view.lines[number - 1]?.need, [adding, setAdding] = useState(false), [checking, setChecking] = useState(false);
+  const t = useCurrent(), {research, scenes, view, script} = t.data, need = view.lines[number - 1]?.need, beside = useBeside(line.id), [adding, setAdding] = useState(false), [checking, setChecking] = useState(false);
   const cards = line.source_ids.map((id) => research.materials.find((m) => m.id === id)).filter((m) => m !== undefined), hard = scenes.scenes.find((s) => s.line_id === line.id && s.hard)?.hard;
   const left = issues.map((issue, at) => ({...issue, at})).filter((i) => i.closed === null), open = left.filter((i) => i.severity === 'must_fix'), hints = left.filter((i) => i.severity === 'suggest' && i.target_id === line.id), doubts = (t.data.reviews.script?.for_human ?? []).filter((x) => x.target_id === line.id && need === 'check'), own = open.filter((i) => i.target_id === line.id), whole = open.filter((i) => !script.lines.some((l) => l.id === i.target_id));
   const accept = async (at: number) => { await act(server.projects[':p'].issues[':at'].accept.$post({param: {p: t.id, at: String(at)}})); await t.refresh(); };
@@ -173,7 +191,7 @@ function Why({line, number, issues, toAi, onChecked}: {line: Line; number: numbe
   const attach = (id: string) => setLine(t, line.id, {source_ids: line.source_ids.includes(id) ? line.source_ids.filter((x) => x !== id) : [...line.source_ids, id]});
   return (
     <>
-      <div className={part.scroll}>
+      <div className={part.scroll}><div ref={beside} className={css.beside}>
         {whole.map((i) => <div key={i.at} style={{marginBottom: 12}}><Notice tone="bad" icon="warn" title="대본 전체에서 고칠 점이 있습니다">{i.reason}<br />{i.fix}<div style={{marginTop: 8}}><Button size="small" onClick={() => accept(i.at)}>그대로 사용</Button></div></Notice></div>)}
         {need === 'source' && <Notice tone="bad" icon="warn" title={/\d/.test(line.text) ? '근거를 찾지 못한 숫자입니다' : '근거가 없는 문장입니다'}>조사한 자료와 연결되지 않았습니다. 숫자를 빼거나, 근거를 골라 연결하거나, 근거 자료를 추가해 주세요.</Notice>}
         {own.map((i) => <div key={i.at} style={{marginBottom: 12}}><Notice tone="bad" icon="warn" title={i.reason}>{i.fix}<div style={{marginTop: 8}}><Button size="small" onClick={() => accept(i.at)}>그대로 사용</Button></div></Notice></div>)}
@@ -181,19 +199,19 @@ function Why({line, number, issues, toAi, onChecked}: {line: Line; number: numbe
         {hints.map((i) => <div key={i.at} style={{marginBottom: 12}}><Notice title="이렇게 고치면 더 좋습니다">{i.reason}<br />{i.fix}</Notice></div>)}
         <FactOf id={line.id} />
         {!cards.length && !need && <Notice title="확인할 내용이 없는 문장입니다">숫자나 조사한 사실이 들어 있지 않습니다.</Notice>}
-        {cards.length > 0 && <><h3 style={{marginBottom: 4}}>대본의 문장</h3><p>{line.text}</p></>}
         {cards.map((m) => (
-          <div key={m.id}>
-            <h3 style={{margin: '14px 0 6px'}}>자료의 원문</h3>
-            <div className={css.paper}><div><Icon name="doc" size={15} /><Origin of={m} /></div><p><mark>{m.quote}</mark></p></div>
-            {m.quote_ko && <p style={{marginTop: 12}}><b>번역</b><br />{m.quote_ko}</p>}
+          <div key={m.id} className={css.paper}>
+            <h3 className={css.only}>자료의 원문</h3>
+            {m.quote_ko && m.quote_ko !== m.quote && <p className={css.ko}>{m.quote_ko}</p>}
+            <p className={m.quote_ko && m.quote_ko !== m.quote ? css.origin : css.ko}><mark>{m.quote}</mark></p>
+            <div><Origin of={m} /></div>
           </div>
         ))}
         {hard && <div style={{marginTop: 14}}><Notice icon="search" title="맞는 자료를 찾기 어려운 장면입니다">{hard}</Notice></div>}
         {research.materials.length > 0 && <details className={part.box}><summary><b>근거 연결하기</b> <span className={ui.s}>조사한 근거 {research.materials.length}개</span></summary>
           <div style={{marginTop: 8}}>{research.materials.map((m) => <label key={m.id} className={part.checkbox}><input type="checkbox" checked={line.source_ids.includes(m.id)} onChange={() => attach(m.id)} /><span>{m.claim}<small>{m.publisher}</small></span></label>)}</div>
         </details>}
-      </div>
+      </div></div>
       <div className={part.foot}>
         {need === 'check' && <Button look="primary" icon="check" disabled={checking} title="Ctrl+Enter" onClick={confirm}>사실 확인 완료</Button>}
         {need === 'source' && <Button look="primary" icon="file" onClick={() => setAdding(true)}>근거 자료 추가</Button>}
@@ -307,8 +325,8 @@ function Writing({groups}: {groups: ReturnType<typeof groupsOf>}) {
     <div className={css.three}>
       <nav className={cx(part.pane, part.left)}><div className={part.head}><h2>구간</h2></div><div className={part.scroll} style={{padding: '10px 8px'}}>{script.sections.map((s) => <div key={s.id} className={css.section}><b>{s.name}</b><span>{fresh ? `${script.lines.filter((l) => l.section_id === s.id).length}문장` : '작성 중'}</span></div>)}</div></nav>
       <div className={part.work}><div className={css.page}>
-        <h1>{t.project.title}</h1><div style={{marginTop: 6}}><AiNote>{fresh ? '대본을 다 쓰고 자료와 비교하는 중' : '구성과 조사한 근거를 바탕으로 AI가 작성하는 중'}</AiNote></div>
-        {fresh ? groups.map((g, i) => <div key={i}><h2>{g.name}</h2>{g.lines.map(({line, at: n}) => <div key={line.id} className={css.line}><i>{clock(view.lines[n]!.start)}</i><div>{line.text}</div></div>)}</div>)
+        <h2 className={part.title}>{t.project.title}</h2><div style={{marginTop: 6}}><AiNote>{fresh ? '대본을 다 쓰고 자료와 비교하는 중' : '구성과 조사한 근거를 바탕으로 AI가 작성하는 중'}</AiNote></div>
+        {fresh ? groups.map((g, i) => <div key={i}><h3 className={css.part}>{g.name}</h3>{g.lines.map(({line, at: n}) => <div key={line.id} className={css.line}><i>{clock(view.lines[n]!.start)}</i><div>{line.text}</div></div>)}</div>)
           : <div style={{padding: '14px 60px'}}><Bones widths={['88%', '64%', '92%', '58%', '80%', '70%']} /></div>}
       </div></div>
       <aside className={cx(part.pane, part.right)}><div className={part.head}><h2>진행 상황</h2><span className={ui.gap} /><Spinner /></div><MonitorSlot /><div className={part.scroll}><Todo steps={STEPS} at={at} /><p className={ui.s} style={{marginTop: 12}}>보통 몇 분 걸립니다. 창을 닫아도 계속 진행됩니다.</p></div><div className={part.foot}><Button size="small" icon="x" onClick={t.stop}>중지</Button></div></aside>

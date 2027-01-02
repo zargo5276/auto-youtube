@@ -1,6 +1,6 @@
 .none{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:12px}
 .mark{display:grid;gap:10px;margin-bottom:14px;padding-top:12px;border-top:1px solid var(--line)}
-.photo{position:relative;width:fit-content;max-width:100%;margin:0 auto;background:var(--stage);border-radius:3px;overflow:hidden;touch-action:none}
+.photo{position:relative;width:fit-content;max-width:100%;margin:0 auto;background:var(--sheet);overflow:hidden;touch-action:none}
 .photo img{max-width:100%;max-height:340px;user-select:none}
 /* 영상에 그리는 강조색과 같은 색이다 */
 .spot{position:absolute;cursor:move;outline-offset:4px}
@@ -9,5 +9,6 @@
 .underline::before{border:1px dashed var(--on-dark);border-bottom:3px solid var(--inner);box-shadow:0 1.5px 0 var(--ink)}
 .line::before{border:1px dashed var(--on-dark)}
 .line::after{content:"";position:absolute;left:50%;top:50%;width:12px;height:12px;margin:-6px 0 0 -6px;border-radius:50%;background:var(--inner);border:2px solid var(--ink);pointer-events:none}
-.photo i{position:absolute;width:18px;height:18px;margin:-9px 0 0 -9px;border-radius:50%;background:var(--pri);border:2px solid var(--on-dark);cursor:nwse-resize}
+.photo i{position:absolute;width:24px;height:24px;margin:-12px 0 0 -12px;cursor:nwse-resize;display:grid;place-items:center}
+.photo i::before{content:"";width:16px;height:16px;border-radius:50%;background:var(--ink);border:2px solid var(--on-dark)}
 .name{display:grid;grid-template-columns:40px minmax(0,1fr);gap:10px;align-items:center}

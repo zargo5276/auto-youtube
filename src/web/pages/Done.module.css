@@ -1,9 +1,9 @@
 .done{display:grid;grid-template-columns:minmax(0,1fr) 420px}
 .asks{margin-top:12px;font-size:13px}
-.still{width:100%;height:100%;object-fit:cover;filter:saturate(.62) contrast(1.05) sepia(.12)}
+.still{width:100%;height:100%;object-fit:cover}
 .dim{opacity:.35}
 .found{padding-left:18px;margin:4px 0}
-.offer{background:var(--ai-note);border-radius:6px;padding:12px 14px;margin-top:12px}
+.offer{background:var(--note);padding:12px 14px;margin-top:12px}
 .offer p{margin-top:6px}
 .sources,.files{width:100%;border-collapse:collapse;margin-top:8px}
 .sources td{padding:7px 8px 7px 0;border-bottom:1px solid var(--line);font-size:13px;vertical-align:top;overflow-wrap:anywhere}
@@ -13,26 +13,63 @@
 .files td{padding:9px 8px 9px 0;border-bottom:1px solid var(--line)}
 .files td:last-child{text-align:right;padding-right:0}
 @media(max-width:1340px){.done{grid-template-columns:minmax(0,1fr) 376px}}
-.heard{display:grid;place-items:center;width:64px;height:36px;border-radius:3px;background:var(--note);color:var(--quiet)}
+.heard{display:grid;place-items:center;width:64px;height:36px;background:var(--note);color:var(--quiet)}
 .linking{margin:8px 0;padding-left:20px;display:grid;gap:4px}
 
-/* 다 만들면 패널이 먼저 바뀌고, 이어서 영상이 나타난다 */
-.just>aside{animation:show .2s var(--in)}
-.just [data-film]{animation:show .4s var(--in) .2s backwards}
+/* 완성: 영상이 가장 크고, 옆에는 완성한 사람이 하는 일이 있다. 모든 장면은 아래의 타임라인에 있고, 올릴 때 쓰는 글은 종이에 있다 */
+.finished{overflow:auto}
+.top{display:grid;grid-template-columns:minmax(0,1fr) 320px}
+.top>section{height:min(calc((100vw - 396px)*9/16),calc(100vh - 240px));min-height:300px}
+.top>section>div{margin:0;background:var(--black)}
+.top video{cursor:pointer}
+.about{padding:32px 28px 24px;display:flex;flex-direction:column;align-items:flex-start;gap:12px;min-width:0}
+.about h2{font-size:40px;line-height:1.2;text-wrap:balance;overflow-wrap:anywhere}
+.about h2 mark{background:none;color:inherit}
+.about p{color:var(--sub);font-size:13px}
+.about p button{margin:-6px 0 -6px 2px}
+.acts{display:grid;gap:8px;width:100%}
+.acts:first-of-type{margin-top:auto}
+.acts+.acts{margin-top:10px}
+.acts h3{font-size:13px;font-weight:600;color:var(--sub)}
+.acts button{justify-content:flex-start;width:100%}
+.collect{display:block}
+.away{visibility:hidden}
+.info{display:grid;grid-template-columns:minmax(0,1fr) auto;padding:12px 40px 64px;max-width:1100px}
+.info>:first-child{padding-left:0}
+.info>:nth-child(3){grid-column:1/-1;padding:24px 0 0;overflow:visible}
+/* 넓은 화면에서는 영상 옆에 같은 버튼이 있다 */
+@media(min-width:761px){.info>:nth-child(4){display:none}}
+.info textarea,.info label{max-width:820px}
+.info .add{margin-inline:0;padding-inline:0}
+
+/* 다 만들면 영상이 밝아지고, 제목에 형광펜이 그어지고, 타임라인의 장면이 차례로 밝아진다 (Done.tsx) */
+@media(prefers-reduced-motion:no-preference){
+  .just [data-film]{animation:dawn .6s var(--in) .1s backwards}
+  .just h2 mark{background:linear-gradient(var(--mark),var(--mark)) 0 76%/100% 46% no-repeat;-webkit-box-decoration-break:clone;box-decoration-break:clone;animation:pen 2.6s var(--mv) .5s both}
+}
+@keyframes dawn{from{opacity:0}}
+@keyframes pen{0%{background-size:0 46%;color:inherit}22%,70%{background-size:100% 46%;color:var(--mark-ink)}100%{background-size:100% 46%;background-position:0 76%;color:inherit;background-image:none}}
 @keyframes show{from{opacity:0}}
 .copied svg{animation:show .1s var(--in)}
 .note{display:none}
+.ai{margin:0 0 14px;color:var(--sub);font-size:13px}
+@media(max-width:1340px){.top{grid-template-columns:minmax(0,1fr) 290px}.top>section{height:min(calc((100vw - 366px)*9/16),calc(100vh - 220px))}.about{padding:24px 22px 20px}.about h2{font-size:32px}}
 @media(max-width:760px){
   .done:not(.finished){display:block;overflow:auto;background:var(--work)}
   .done>section{display:block}
   .done>section>div:last-child{margin:0;height:56.25vw;container-type:size}
   .done>section:has([class*=portrait])>div:last-child{height:70vh}
-  .pc{display:none!important}
   .done>aside{display:block;border:0;background:var(--work)}
   .done>aside>div{overflow:visible}
-  .note{display:block;padding:12px 16px 0;color:var(--sub)}
-  .finished>aside{padding-bottom:64px}
-  .finished>aside>div:last-child{position:fixed;left:0;right:0;bottom:0;z-index:3;background:var(--pane);border-top:1px solid var(--line)}
-  .finished>aside>div:last-child button{flex:1;height:44px;padding:0 8px}
+  .pc{display:none!important}
+  .top{display:flex;flex-direction:column}
+  .top>section{height:56.25vw;min-height:0;width:100%}
+  .top>section:has([class*=portrait]){height:70vh}
+  .about{padding:18px 16px}
+  .about h2{font-size:28px}
+  .info{display:block;padding:8px 16px 80px}
+  .note{display:block;padding:12px 0 0;color:var(--sub)}
+  .info>:nth-child(4){position:fixed;left:0;right:0;bottom:0;z-index:3;background:var(--pane);border-top:1px solid var(--line);padding:10px 16px}
+  .info>:nth-child(4) button{flex:1;height:44px;padding:0 8px}
   .sources a,.files button{min-height:44px;display:inline-flex;align-items:center}
 }

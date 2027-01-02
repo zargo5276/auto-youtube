@@ -26,8 +26,8 @@ const SHORT = 0.8;
 /** 이만큼(px) 움직이면 누른 것이 아니라 끄는 것이다 */
 const DRAG = 4;
 
-export function FilmStrip({props, control, at, full: whole, sound, dark, still, fonts = false, onPick, onScrub, onDraft, onCommit, range = null}: {
-  props: FilmProps; control: Control; /** 고른 장면 */ at?: string; /** 자막과 음성, 경계까지 보인다 */ full?: boolean; /** 음악과 효과음을 누를 때. 있으면 소리가 없어도 두 줄을 보인다 */ sound?: (scene: string | null) => void; dark?: boolean; /** 재생할 화면이 없다 */ still?: boolean; fonts?: boolean; onPick: (id: string) => void; /** 시각을 옮기기 시작할 때 */ onScrub?: () => void;
+export function FilmStrip({props, control, at, full: whole, sound, still, fonts = false, onPick, onScrub, onDraft, onCommit, range = null}: {
+  props: FilmProps; control: Control; /** 고른 장면 */ at?: string; /** 자막과 음성, 경계까지 보인다 */ full?: boolean; /** 음악과 효과음을 누를 때. 있으면 소리가 없어도 두 줄을 보인다 */ sound?: (scene: string | null) => void; /** 재생할 화면이 없다 */ still?: boolean; fonts?: boolean; onPick: (id: string) => void; /** 시각을 옮기기 시작할 때 */ onScrub?: () => void;
   onDraft?: (draft: Draft) => void; onCommit?: (change: NonNullable<Draft>) => void; /** 이 구간만 밝게 두고 나머지는 어둡게 덮는다(초) */ range?: {start: number; end: number} | null;
 }) {
   const {data} = useCurrent(), {scenes, frames} = props.timeline, total = frames / FPS, many = scenes.length > MANY, track = useRef<HTMLDivElement>(null), [scrubbing, setScrubbing] = useState(false), dragged = useRef(false);
@@ -68,7 +68,7 @@ export function FilmStrip({props, control, at, full: whole, sound, dark, still, 
     if (!onCell) { begin(); seek(from); }
   };
   return (
-    <div ref={body} className={cx(css.bar, full && css.full, heard && css.heard, dark && css.dark)} style={full && height ? {'--clip': `${height}px`} as CSSProperties : undefined}>
+    <div ref={body} className={cx(css.bar, full && css.full)} data-sheet="" style={full && height ? {'--tall': `${height}px`} as CSSProperties : undefined}>
       {full && <Size body={body} />}
       <div className={css.player}><button type="button" className={css.play} aria-label={control.playing ? '일시 정지' : '재생'} title={still ? undefined : 'Space'} disabled={still} onClick={control.toggle}><Icon name={control.playing ? 'pause' : 'play'} /></button><span><Now control={control} /><span className={ui.s}> / {data.view.guess && '약 '}{clock(total)}</span></span>{whole && <button type="button" className={css.fold} aria-expanded={!folded} onClick={() => resizeStrip({folded: !folded})}><Icon name={folded ? 'cu' : 'cd'} />{folded ? '타임라인 펼치기' : '타임라인 접기'}</button>}</div>
       <div ref={track} className={cx(css.track, many && css.wide)}><div className={cx(css.inside, !still && css.scrub)} onPointerDown={scrub} onClickCapture={(e) => { if (dragged.current) { dragged.current = false; e.stopPropagation(); } }} style={many ? {width} : undefined}>
@@ -104,7 +104,7 @@ function Size({body}: {body: RefObject<HTMLDivElement | null>}) {
 type Place = {left: (seconds: number) => string; wide: (seconds: number) => string};
 function Cells({scenes, at, left, wide, onPick, own}: Place & {/** 모양을 따로 정한 장면에 연필을 그린다 */ own?: boolean; scenes: Scenes; at?: string; onPick: (id: string) => void}) {
   const {id, data, running} = useCurrent();
-  return <div className={css.clips}>{data.view.board.map((row, i) => {
+  return <div className={css.clips} data-clips="">{data.view.board.map((row, i) => {
     const {scene, picked, near} = mediaOf(data, row), s = scenes[i], shown = picked ?? (row.searched || running === 'find' ? undefined : near);
     if (!s) return null;
     const text = shown?.thumb ? null : row.old ? ['자료', '다시 찾기'] : row.searched ? null : running === 'find' ? null : plannedText(scene?.draw?.kind, scene?.media === 'clip');

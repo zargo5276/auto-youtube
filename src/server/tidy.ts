@@ -6,6 +6,7 @@ import {finishLeaving} from './goodbye.ts';
 import {isBusy, markInterrupted} from './jobs.ts';
 import {dropOldFilms, TRASH_DAYS} from './limits.ts';
 import {clearHalfVoices} from './my-voices.ts';
+import {saveCounts} from './stats.ts';
 
 /** 서버를 켠 뒤 한 번. 만들다 만 것과 지우다 만 것을 치우고, 돌던 일을 "중단됨"으로 바꾼다. 여러 사람이 쓰면 사람마다 한다. drop은 회원의 계정과 로그인 기록을 지우는 일이다 */
 export function tidy(drop?: (id: string) => void) {
@@ -22,6 +23,7 @@ export function tidy(drop?: (id: string) => void) {
   // 몇 달을 켜 두어도 기한이 지난 것이 지워지게 하루에 한 번 다시 본다
   void dropOld();
   setInterval(() => void dropOld(), 86_400_000).unref();
+  setInterval(saveCounts, 600_000).unref();
 }
 /** 서버에서만. 30일이 지난 휴지통과 회원의 완성 영상을 지운다. 이 PC에서는 스스로 지우지 않는다 */
 export async function dropOld(now = Date.now()) {

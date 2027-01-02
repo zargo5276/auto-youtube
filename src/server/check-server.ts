@@ -8,7 +8,7 @@ import {chromium} from 'playwright-core';
 import {Project, Scenes, Script} from '../schema.ts';
 import {ff} from './ffmpeg.ts';
 import {DATA, ROOT} from './files.ts';
-import {BROWSER} from './film.ts';
+import {BROWSER, limits} from './film.ts';
 import {makeHash} from './login.ts';
 import {freeMemory} from './memory.ts';
 import {printPick, printScript} from './view.ts';
@@ -39,10 +39,12 @@ function prepare() {
   return script.lines.map((l) => l.id);
 }
 
+/** 접속한 브라우저가 그리는 서버인가. 이 점검은 늘 서버 모드로 켠다 */
+const BY_BROWSER = process.env.FILM_BY !== 'server';
 let child: ChildProcess | null = null, cookie = '';
 const log: string[] = [];
 async function start(env: Record<string, string>) {
-  const mine = child = spawn(process.execPath, [path.join(ROOT, 'src/server/main.ts')], {cwd: ROOT, env: {...process.env, SERVER_MODE: '1', SITE_URL: SITE, PORT: String(PORT), DATA_DIR: data, ENV_FILE: path.join(data, 'keys.env'), MODELS_DIR: process.env.MODELS_DIR ?? path.join(DATA, 'models'), FILM_OFFLINE: '1', RAILWAY_ENVIRONMENT: '', RAILWAY_ENVIRONMENT_ID: '', RAILWAY_PUBLIC_DOMAIN: '', ...env}, stdio: ['ignore', 'pipe', 'pipe']});
+  const mine = child = spawn(process.execPath, [path.join(ROOT, 'src/server/main.ts')], {cwd: ROOT, env: {...process.env, SERVER_MODE: '1', FILM_BY: BY_BROWSER ? '' : 'server', SITE_URL: SITE, PORT: String(PORT), DATA_DIR: data, ENV_FILE: path.join(data, 'keys.env'), MODELS_DIR: process.env.MODELS_DIR ?? path.join(DATA, 'models'), FILM_OFFLINE: '1', RAILWAY_ENVIRONMENT: '', RAILWAY_ENVIRONMENT_ID: '', RAILWAY_PUBLIC_DOMAIN: '', ...env}, stdio: ['ignore', 'pipe', 'pipe']});
   for (const out of [mine.stdout!, mine.stderr!]) out.on('data', (b: Buffer) => log.push(String(b)));
   for (let i = 0; i < 300; i++) {
     if (await fetch(`${SITE}/health`).then((r) => r.ok, () => false)) return;
@@ -82,7 +84,10 @@ try {
     await ok('GET', '/home');
     return `켜는 데 ${took}. 로그인 전에는 막히고, 로그인한 뒤에 열립니다`;
   })) {
-    await look(`브라우저(${BROWSER})와 H.264 압축, 글꼴`, async () => {
+    // 접속한 사람의 브라우저가 그리는 서버에서는 이 상자의 브라우저가 그 사람을 대신한다. 메모리가 작은 상자에서는 브라우저를 켤 수 없어 건너뛴다
+    const poor = BY_BROWSER && freeMemory() < limits.memory;
+    if (poor) tell('브라우저와 글꼴', null, `빈 메모리가 ${mb(freeMemory())}라 이 상자에서 브라우저를 켜지 않았습니다. 그림은 접속한 사람의 브라우저가 그립니다`);
+    else await look(`브라우저(${BROWSER})와 H.264 압축, 글꼴`, async () => {
       const browser = await chromium.launch({channel: BROWSER, args: ['--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE localhost']});
       try {
         const page = await browser.newPage();
@@ -113,21 +118,31 @@ try {
       const {view} = await ok('GET', `/projects/${P}`);
       return `${lines.length}문장, ${view.total.toFixed(1)}초 분량을 ${seconds(from)}에 만듦`;
     });
-    if (voiced) await look('영상 한 편 만들기', async () => {
+    if (voiced && poor) tell('영상 한 편 만들기', null, `빈 메모리가 ${mb(freeMemory())}라 이 상자에서 브라우저를 켜지 않았습니다. PC의 Chrome으로 사이트를 열어 영상 하나를 만들어 확인하세요`);
+    else if (voiced) await look('영상 한 편 만들기', async () => {
       for (const l of (await ok('GET', `/projects/${P}`)).view.lines) if (l.need === 'check') await ok('POST', `/projects/${P}/lines/${l.id}/check`);
       await ok('POST', `/projects/${P}/confirm`, {what: 'watched'});
-      const from = Date.now();
-      await ok('POST', `/projects/${P}/job`, {kind: 'render'});
-      for (;;) {
-        const {job, film} = await ok('GET', `/projects/${P}`);
-        if (job.state === 'running') { must(Date.now() - from < 30 * 60_000, '30분이 지나도 끝나지 않았습니다'); await wait(1000); continue; }
-        must(job.state === 'done' && film, `${job.error?.message ?? job.state}. ${job.error?.next ?? ''}`);
-        const saved = path.join(OUT, 'film.mp4');
-        fs.copyFileSync(path.join(folder, 'render/film.mp4'), saved);
-        await ff('ffmpeg', ['-y', '-v', 'error', '-ss', '4', '-i', saved, '-frames:v', '1', path.join(OUT, 'frame.png')]);
-        must(film.way === 'web', `기본 방식이 되지 않아 예비 방식으로 만들었습니다(${seconds(from)}). ${film.why}`);
-        return `${film.seconds.toFixed(1)}초 영상을 ${seconds(from)}에 만듦, ${mb(film.size)}, 점검에서 찾은 것 ${film.problems.length}개. 글꼴과 화면은 ${path.join(OUT, 'frame.png')}에서 눈으로 확인하세요`;
-      }
+      const from = Date.now(), visitor = BY_BROWSER ? await chromium.launch({channel: BROWSER, args: ['--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE localhost']}) : null;
+      try {
+        await ok('POST', `/projects/${P}/job`, {kind: 'render'});
+        if (visitor) {
+          const page = await visitor.newPage();
+          await page.goto(SITE);
+          const entered = await page.evaluate(async (body) => (await fetch('/api/login', {method: 'POST', headers: {'x-app': '1', 'content-type': 'application/json'}, body})).status, JSON.stringify({password, keep: false}));
+          must(entered === 200, `그릴 브라우저가 로그인하지 못했습니다(${entered})`);
+          await page.goto(`${SITE}/p/${P}/done`);
+        }
+        for (;;) {
+          const {job, film} = await ok('GET', `/projects/${P}`);
+          if (job.state === 'running') { must(Date.now() - from < 30 * 60_000, '30분이 지나도 끝나지 않았습니다'); await wait(1000); continue; }
+          must(job.state === 'done' && film, `${job.error?.message ?? job.state}. ${job.error?.next ?? ''}`);
+          const saved = path.join(OUT, 'film.mp4');
+          fs.copyFileSync(path.join(folder, 'render/film.mp4'), saved);
+          await ff('ffmpeg', ['-y', '-v', 'error', '-ss', '4', '-i', saved, '-frames:v', '1', path.join(OUT, 'frame.png')]);
+          must(film.way === 'web', `기본 방식이 되지 않아 예비 방식으로 만들었습니다(${seconds(from)}). ${film.why}`);
+          return `${film.seconds.toFixed(1)}초 영상을 ${seconds(from)}에 만듦, ${mb(film.size)}, 점검에서 찾은 것 ${film.problems.length}개. 글꼴과 화면은 ${path.join(OUT, 'frame.png')}에서 눈으로 확인하세요`;
+        }
+      } finally { await visitor?.close(); }
     });
     await look('껐다 켜도 남아 있는가', async () => {
       const code = await stop();

@@ -3,6 +3,7 @@ import {account, inAccount, own, type Account} from './account.ts';
 import {AppError, FULL, isFull, listProjects, readJob, writeJob} from './files.ts';
 import {inHeavy} from './heavy.ts';
 import {spendTurn} from './limits.ts';
+import {count} from './stats.ts';
 
 /** 오래 걸리는 일은 한 사람에게 하나만 돈다. 이 PC에서 혼자 켜면 전체에서 하나다. 여러 사람의 무거운 일이 겹치지 않게 세우는 줄은 heavy.ts에 있다 */
 
@@ -125,12 +126,14 @@ export function startJob(project: string, kind: JobKind, run: Runner, options: J
     Object.assign(job, {ahead: null}, change);
     current.delete(who.id);
     save();
+    if (change.state === 'failed') count(`failed.${kind}`);
   };
   const end = Promise.resolve().then(() => run(work)).then(
     () => finish({state: stop.signal.aborted ? (closing ? 'interrupted' : 'canceled') : 'done'}),
     (e: unknown) => {
       if (stop.signal.aborted) return finish({state: closing ? 'interrupted' : 'canceled'});
       if (isFull(e)) return finish({state: 'failed', error: FULL.body});
+      if (e instanceof AppError && e.code === 'resting') return finish({state: 'interrupted', error: e.body});
       if (e instanceof AppError) return finish({state: e.code === 'claude_limit' || e.code === 'ai_limit' ? 'limited' : 'failed', error: e.body, resets_at: e.resetsAt});
       console.error(e);
       finish({state: 'failed', error: {code: 'broken', message: '작업 중에 오류가 났습니다', next: '끝난 부분은 저장되어 있습니다. 다시 시작해 주세요.'}});
@@ -152,9 +155,9 @@ export async function stopJob(project: string) {
 }
 
 /** 작업 안의 무거운 일. 앞사람이 있으면 기다리며 몇 명 남았는지 알린다. 기다리다 멈추면 줄에서 빠진다 */
-export const heavyPart = <T>(work: Work, task: string, run: () => Promise<T>): Promise<T> => {
+export const heavyPart = <T>(work: Work, task: string, run: () => Promise<T>, /** 하루 횟수를 센다. 한 작업에서 두 번째로 줄에 설 때는 세지 않는다 */ spend = true): Promise<T> => {
   let waited = false;
-  return inHeavy(() => { if (waited) work.wait(null); spendTurn(task, work.project); return run(); }, {signal: work.signal, onWait: (n) => {
+  return inHeavy(() => { if (waited) work.wait(null); if (spend) spendTurn(task, work.project); return run(); }, {signal: work.signal, onWait: (n) => {
     if (!waited) work.log('앞사람의 작업이 끝나면 저절로 시작합니다');
     waited = true;
     work.wait(n);

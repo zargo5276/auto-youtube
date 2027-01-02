@@ -1,6 +1,6 @@
 import {useEffect, useSyncExternalStore} from 'react';
 import css from './pages/Dub.module.css';
-import {IconButton, toast} from './ui.tsx';
+import {alarm, IconButton} from './ui.tsx';
 
 /** 짧은 소리를 한 번에 하나만 듣는다. 더빙과 목소리 화면이 함께 쓴다 */
 
@@ -19,7 +19,7 @@ function play(src: string) {
     // 다른 음성을 눌러 끊긴 것은 오류가 아니다
     if (e instanceof DOMException && e.name === 'AbortError') return;
     setPlaying(null);
-    toast('음성을 재생하지 못했습니다. 다시 눌러 주세요');
+    alarm('음성을 재생하지 못했습니다. 다시 눌러 주세요');
   });
 }
 export function Listen({src, label}: {src: string; label: string}) {

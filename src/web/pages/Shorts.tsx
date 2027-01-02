@@ -76,7 +76,7 @@ export function Shorts() {
 
   return (
     <ProjectFrame action={<Button look="primary" icon="port" disabled={off || !span || span.count < 2 || stop || picking !== null} onClick={make}>{busy === 'make' ? '저장하는 중' : '이 구간으로 만들기'}</Button>}
-      strip={<FilmStrip {...{props, fonts}} control={{...control, toggle: play}} range={picking === null ? span : null} at={view.board.find((b) => b.line_id === range?.from)?.id} dark onPick={(id) => { const row = view.board.find((b) => b.id === id); if (row) control.seek(row.start); }} />}>
+      strip={<FilmStrip {...{props, fonts}} control={{...control, toggle: play}} range={picking === null ? span : null} at={view.board.find((b) => b.line_id === range?.from)?.id} onPick={(id) => { const row = view.board.find((b) => b.id === id); if (row) control.seek(row.start); }} />}>
       <div className={css.shorts}>
         <aside className={cx(part.pane, part.left)}>
           <div className={part.head}><Button size="small" icon="cl" onClick={() => t.go('done')}>완성 화면</Button><h2>쇼츠로 만들 구간</h2></div>
@@ -115,7 +115,7 @@ export function Shorts() {
         </section>
 
         <aside className={cx(part.pane, part.right, css.side)}>
-          <section className={stage.stage} aria-label="세로 미리보기"><div className={stage.bar}><b>세로 화면</b><span className={ui.gap} />{span && <span className={stage.quiet}>고른 구간만 재생됩니다</span>}</div>{picture}</section>
+          <section data-sheet="" className={stage.stage} aria-label="세로 미리보기"><div className={stage.bar}><b>세로 화면</b><span className={ui.gap} />{span && <span className={stage.quiet}>고른 구간만 재생됩니다</span>}</div>{picture}</section>
           <div className={part.scroll}>
             <label className={part.field} style={{marginTop: 0}}><b>쇼츠 제목</b><input className={ui.input} value={name} maxLength={100} disabled={!span} onChange={(e) => setTitle(e.target.value)} /></label>
             {span && warnings.length > 0 && <div className={css.warnings}>{warnings.map((w) => <Notice key={w.title} tone={w.level === 'stop' ? 'bad' : w.level === 'ask' ? 'ask' : undefined} icon={w.level === 'note' ? 'info' : 'warn'} title={w.title}>{w.text}</Notice>)}</div>}

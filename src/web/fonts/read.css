@@ -1,0 +1,4 @@
+/* 글 화면(이용 요금, 도움말, 약관 등)과 가입 확인의 글자만 담은 글꼴. 그 화면을 열 때만 받는다 */
+@font-face{font-family:"Studio Read";font-weight:400;font-display:swap;src:url(./read-Regular.woff2) format("woff2")}
+@font-face{font-family:"Studio Read";font-weight:600 700;font-display:swap;src:url(./read-SemiBold.woff2) format("woff2")}
+@font-face{font-family:"Studio Read Display";font-weight:700;font-display:swap;src:url(./read-Display.woff2) format("woff2")}
